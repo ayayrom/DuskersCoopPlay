@@ -1,0 +1,87 @@
+using System;
+using System.Collections.Generic;
+using System.Reflection;
+using HarmonyLib;
+
+namespace CoopPlay
+{
+    // Protect the native action boundaries as well as the keyboard handlers. Leave
+    // initialization and the game's travel animations running on every computer.
+    internal static class NavigationGuard
+    {
+        internal static bool Applying;
+        internal static GalaxyMapManager Map;
+        static Session Game => NativePiloting.Game;
+        internal static bool HostAction => Applying || Game == null || Game.Hosting && Game.AllReady;
+
+        internal static void Install(DuskersAPI.ModContext mod)
+        {
+            mod.Patch(typeof(Actions));
+            mod.Patch(typeof(Selection));
+            mod.Patch(typeof(StartMission));
+            mod.Patch(typeof(LeaveMission));
+        }
+
+        static IEnumerable<MethodBase> Methods(Type type, params string[] names)
+        {
+            foreach (string name in names)
+            {
+                bool found = false;
+                foreach (var method in AccessTools.GetDeclaredMethods(type))
+                    if (method.Name == name) { found = true; yield return method; }
+                if (!found) throw new MissingMethodException(type.Name, name);
+            }
+        }
+
+        [HarmonyPatch]
+        static class Actions
+        {
+            static IEnumerable<MethodBase> TargetMethods()
+            {
+                foreach (var method in Methods(typeof(GalaxyMapManager), "BoardOrTravelButtonPressed",
+                    "ExecuteBoardOrTravel", "ReadyButtonPressed", "BoardCurrentDungeon", "TravelToDungeon", "TravelToStarSystem",
+                    "JumpButtonPressed", "StarGateJumpResult", "CancelButtonPressed", "UpgradesButtonPressed",
+                    "ShipUpgradesButtonPressed", "ModificationsButtonPressed", "ChoosePrevPreset", "ChooseNextPreset",
+                    "PauseMenuReset", "PauseMenuFullReset")) yield return method;
+                foreach (var method in Methods(typeof(BoardingConfigUi), "BoardShip", "SwapDroneSlots",
+                    "ProcessKeyPressesForBoardSection", "ProcessKeyPressesForUpperSection",
+                    "ProcessKeyPressesForLowerSection")) yield return method;
+                foreach (var method in Methods(typeof(UniverseMapManager), "BeginJumpToGalaxy",
+                    "BeginTravelMode", "JumpToHighlightedNode", "AttemptViewGalaxy")) yield return method;
+            }
+
+            [HarmonyPriority(Priority.First)]
+            static bool Prefix() => HostAction;
+        }
+
+        [HarmonyPatch]
+        static class Selection
+        {
+            static IEnumerable<MethodBase> TargetMethods()
+            {
+                foreach (var method in Methods(typeof(GalaxyMapManager), "SetSelectedDungeon",
+                    "SetSelectedStarSystem", "SetMapState", "ShowStarSystemView")) yield return method;
+                foreach (var method in Methods(typeof(UniverseMapManager), "set_selectedViewNode",
+                    "set_selectedTravelNode", "MoveToNodeTravelMode")) yield return method;
+            }
+
+            static bool Prefix() => HostAction || Map == null || Map != GalaxyMapManager.Instance;
+        }
+
+        [HarmonyPatch(typeof(DungeonManager), "StartMission")]
+        static class StartMission
+        {
+            static bool Prefix() => Game == null || Game.AllReady && (Game.Hosting || Applying);
+        }
+
+        [HarmonyPatch]
+        static class LeaveMission
+        {
+            static IEnumerable<MethodBase> TargetMethods() =>
+                Methods(typeof(DungeonManager), "ProcessCommandToLeaveDungeon", "BeginExit");
+
+            [HarmonyPriority(Priority.First)]
+            static bool Prefix() => HostAction;
+        }
+    }
+}

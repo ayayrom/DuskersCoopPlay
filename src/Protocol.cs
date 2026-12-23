@@ -15,6 +15,21 @@ namespace CoopPlay
         public const int MaxWorld = 1024 * 1024;
         static readonly Encoding Utf8 = new UTF8Encoding(false, true);
 
+        public static float Real(this BinaryReader reader, float min = -100000, float max = 100000)
+        {
+            float value = reader.ReadSingle();
+            if (!(value >= min && value <= max)) throw new InvalidDataException("Invalid numeric value.");
+            return value;
+        }
+
+        public static string GameName(this BinaryReader reader, int max = 100)
+        {
+            string name = reader.Text();
+            if (name.Length > max || name.IndexOfAny(new[] { '|', '=', ':', '<', '>', '\n', '\r', '\0' }) >= 0)
+                throw new InvalidDataException("Invalid gameplay name.");
+            return name;
+        }
+
         public static void Text(this BinaryWriter writer, string value)
         {
             byte[] bytes = Utf8.GetBytes(value ?? "");

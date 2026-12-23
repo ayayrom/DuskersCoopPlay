@@ -41,7 +41,7 @@ namespace CoopPlay
         Socket listener;
         byte[] key, snapshot;
         float nextWrite, retryUntil, retryAt;
-        int sequence, lastEvent, readyMask, snapshotVersion;
+        int sequence, lastEvent, readyMask, snapshotVersion, currentSystem;
         bool ready, requested;
         public readonly bool Hosting;
         public readonly string[] Players = new string[PilotTable.Slots];
@@ -119,10 +119,11 @@ namespace CoopPlay
             nextWrite = 0;
         }
 
-        public void Begin(Stage stage, int ship)
+        public void Begin(Stage stage, int ship, int system = 0)
         {
             if (!Hosting || !Started) throw new InvalidOperationException("Only the host can change scenes.");
-            if (stage == Stage && ship == Ship) return;
+            if (stage == Stage && ship == Ship && system == currentSystem) return;
+            currentSystem = system;
             Stage = stage;
             Ship = ship;
             Epoch++;

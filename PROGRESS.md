@@ -26,12 +26,12 @@ Deliver a fully synchronized Duskers campaign using the original game interface,
 
 ## Phase 3 — Host-only navigation
 
-- [ ] Host-only universe selection.
-- [ ] Host-only system selection.
-- [ ] Host-only ship selection and travel.
-- [ ] Mirror host navigation on every player's screen.
-- [ ] Synchronize fuel consumption and campaign time.
-- [ ] Prevent guests from bypassing navigation restrictions.
+- [x] Host-only universe selection.
+- [x] Host-only system selection.
+- [x] Host-only ship selection and travel.
+- [x] Mirror host navigation on every player's screen.
+- [x] Synchronize fuel consumption and campaign time.
+- [x] Prevent guests from bypassing navigation restrictions.
 
 ## Phase 4 — Shared boarding
 
@@ -167,7 +167,7 @@ There are no acceptance prompts, forced takeovers or inactivity timers. The curr
 
 - [ ] Two-player session on separate computers.
 - [x] Four-player session.
-- [ ] Unauthorized guest navigation attempts.
+- [x] Unauthorized guest navigation attempts.
 - [x] Simultaneous drone movement.
 - [x] Three players queued for the same drone.
 - [x] Automatic handoff through schematic view.
@@ -201,3 +201,5 @@ Checked items beyond the 0.2.1 baseline require multiplayer evidence. Each game 
 
 - `--four --mission` delayed one guest's map and mission acknowledgements, checked native boarding permissions, matched room and door coordinates, then exercised four independent cameras, three waiters, queue notices, idle control, handoffs by schematic, disconnect and switch, and automatic rejoin. Two simultaneous pilots reached matching positions across four games. The probe supplies directional buttons to the mod and uses the native drone movement loop. It dismisses story screens for unattended runs.
 - Socket tests check the 40 Hz schedule with a synthetic clock, request a full snapshot and exercise stale controls, numbered commands, seat revisions and reconnect authentication. These tests alone do not establish LAN latency or 60-minute stability.
+
+- `--travel` and `--travel --four` exercised guest map, travel and boarding attempts, then compared host selection on all three map levels, a local trip, a system jump, ship IDs and names, elapsed days and fuel. A second route checked a host-renamed stargate and two randomly named trade posts.

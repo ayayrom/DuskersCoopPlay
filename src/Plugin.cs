@@ -22,6 +22,7 @@ namespace CoopPlay
             {
                 OnlineRun.Install(mod);
                 mod.Patch(typeof(NativePiloting));
+                NavigationGuard.Install(mod);
             });
             GameMenus.Opening.Subscribe(mod, menu =>
             {

@@ -97,9 +97,11 @@ public sealed partial class Probe : BaseUnityPlugin
             if (frames < 10) return;
             if (step >= 3 && Session != null && frames % 450 == 0)
                 Log("Step " + step + " " + Controls.Focus + " " + Session.Stage + " " +
-                    Session.ReadyCount + "/" + Session.Count + " tick " + Session.TickNumber);
+                    Session.ReadyCount + "/" + Session.Count + " tick " + Session.TickNumber + " " +
+                    Maps.View + " " + Maps.CurrentSystem?.InternalId + "/" + Maps.SelectedShip?.InternalId);
             if (step <= 3) Lobby();
             else if (scenario == "mission") PilotMission();
+            else if (scenario == "travel") Navigation();
             else if (Together("finish")) Finish("PASS");
         }
         catch (Exception error) { Finish("FAIL " + error); }

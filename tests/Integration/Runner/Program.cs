@@ -144,6 +144,17 @@ void Play(string scenario, int seconds)
     }
 }
 
-Play(args.Contains("--mission") ? "mission" : "lobby", 150);
+Play(args.Contains("--mission") ? "mission" : args.Contains("--travel") ? "travel" : "lobby", 150);
 if (!args.Contains("--keep") && Directory.GetParent(run)!.FullName == work.FullName)
-    Directory.Delete(run, true);
+{
+    // Windows can keep the image mapped briefly after the Unity process exits.
+    for (int attempt = 0; attempt < 12 && Directory.Exists(run); attempt++)
+    {
+        try { Directory.Delete(run, true); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            if (attempt == 11) Console.WriteLine("Fixture retained in " + run + ". " + e.Message);
+            else Thread.Sleep(250);
+        }
+    }
+}

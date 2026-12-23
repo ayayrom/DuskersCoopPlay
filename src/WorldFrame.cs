@@ -9,9 +9,11 @@ namespace CoopPlay
     internal sealed class WorldFrame
     {
         public Stage Stage;
-        public int SystemId, Dock, Selected, SelectedSystem;
+        public int Galaxy, SelectedGalaxy, SystemId, Dock, Selected, SelectedSystem;
+        public bool Preview, Gate;
+        public ResourcesFrame Resources;
         public GalaxyMapState View;
-        public int[] Ships;
+        public MapManifest Locations;
         public string[] Names;
         public bool Started, Paused;
         public float Seconds;
@@ -19,6 +21,15 @@ namespace CoopPlay
         public RoomState[] Rooms;
         public DoorStateInfo[] Doors;
         public EnemyState[] Enemies;
+
+        // During an animated jump the game charges fuel immediately but keeps the
+        // old system and dock until arrival. Send the destination once and let the
+        // guest finish the same transition before applying the new balances.
+        internal static StarSystemInfo Destination(LocalPlayer player) =>
+            Travel.InTransit?.IsSystemJump == true ? Travel.InTransit.System : player.CurrentStarSystem;
+
+        internal static int DockedAt(LocalPlayer player) => player.CurrentDockedDungeon?.Parent == Destination(player)
+            ? player.CurrentDockedDungeon.InternalId : 0;
 
         internal struct DroneState
         {
@@ -74,11 +85,11 @@ namespace CoopPlay
 
         public static void Write(BinaryWriter w)
         {
-            var player = GlobalSettings.GameState?.ThePlayer;
+            var player = GlobalSettings.GameStateIsLoaded ? GlobalSettings.GameState.ThePlayer : null;
             var ship = player?.CurrentDockedDungeon;
             var mission = Mission.Current;
             if (ship == null || player.CurrentStarSystem == null ||
-                (mission == null && (Maps.View == GalaxyMapState.None || Travel.IsMoving)))
+                (mission == null && (Maps.View == GalaxyMapState.None || Maps.Galaxy == null)))
             {
                 w.Write((byte)Stage.Loading);
                 return;
@@ -86,16 +97,20 @@ namespace CoopPlay
             Stage stage = mission != null ? (mission.IsExiting ? Stage.Exiting : Stage.Mission) :
                 Boarding.Preparing ? Stage.Boarding : Stage.Map;
             w.Write((byte)stage);
-            w.Write(player.CurrentStarSystem.InternalId);
-            w.Write(ship.InternalId);
+            w.Write(mission == null ? Destination(player).InternalId : player.CurrentStarSystem.InternalId);
+            w.Write(mission == null ? DockedAt(player) : ship.InternalId);
+            w.Write(GalaxySaveFile.CurrentGalaxyID);
+            ResourcesFrame.Write(w, player);
             if (mission == null)
             {
+                var map = Maps.Universe;
+                w.Write(map.IsReadOnlyGalaxy);
+                w.Write(map.IsInTravelMode);
+                w.Write((map.IsInTravelMode ? map.selectedTravelNode : map.selectedViewNode)?.InternalID ?? 0);
                 w.Write((int)Maps.View);
                 w.Write(Maps.SelectedShip?.InternalId ?? 0);
                 w.Write(Maps.SelectedSystem?.InternalId ?? 0);
-                var ships = Maps.Locations;
-                Count(w, ships.Length, 256);
-                foreach (var item in ships) w.Write(item.InternalId);
+                MapManifest.Write(w, Maps.SelectedShip?.Parent ?? Destination(player));
                 var fleet = Fleet.Members;
                 Count(w, fleet.Length, 16);
                 foreach (var d in fleet)
@@ -154,14 +169,18 @@ namespace CoopPlay
             if (state.Stage == Stage.Loading) return state;
             state.SystemId = r.ReadInt32();
             state.Dock = r.ReadInt32();
+            state.Galaxy = r.ReadInt32();
+            state.Resources = ResourcesFrame.Read(r);
             if (state.Stage == Stage.Exiting) return state;
             if (state.Stage != Stage.Mission)
             {
+                state.Preview = r.ReadBoolean();
+                state.Gate = r.ReadBoolean();
+                state.SelectedGalaxy = r.ReadInt32();
                 state.View = (GalaxyMapState)r.ReadInt32();
                 state.Selected = r.ReadInt32();
                 state.SelectedSystem = r.ReadInt32();
-                state.Ships = new int[Count(r, 256)];
-                for (int i = 0; i < state.Ships.Length; i++) state.Ships[i] = r.ReadInt32();
+                state.Locations = MapManifest.Read(r);
                 state.Names = new string[17];
                 int count = Count(r, 16);
                 for (int i = 0; i < count; i++)

@@ -13,18 +13,28 @@ namespace CoopPlay
         float nextTransition;
         bool pausedHere;
         public bool Guest { get; private set; }
-        bool following;
+        static bool following { get => NavigationGuard.Applying; set => NavigationGuard.Applying = value; }
         IDisposable terminal, boarding, travel;
         readonly GuestControls controls = new GuestControls();
 
         Session game;
-        IDisposable exit, loading;
+        IDisposable exit, loading, actions;
         int lastReady = -1;
         public void Join(ModContext mod, Session session)
         {
             NativePiloting.Game = game = session;
             Guest = !game.Hosting;
             game.Notification += Show;
+            actions = GameActions.Before.Subscribe(mod, request =>
+            {
+                if (NavigationGuard.HostAction) return;
+                string name = request.Name;
+                if (name.StartsWith("map.", StringComparison.Ordinal) || name.StartsWith("travel.", StringComparison.Ordinal) ||
+                    name.StartsWith("boarding.", StringComparison.Ordinal) || name.StartsWith("takeover.", StringComparison.Ordinal) ||
+                    name.StartsWith("cargo.", StringComparison.Ordinal) || name == "campaign.reset" ||
+                    name == "mission.extract" || name == "mission.restart" || name == "mission.start")
+                    request.Cancel(Guest ? "The host manages the campaign." : "Waiting for players.");
+            });
             loading = Screens.Loading.Subscribe(mod, progress =>
             {
                 if (progress.Status != null && !progress.Status.StartsWith("Co-op "))
@@ -55,9 +65,11 @@ namespace CoopPlay
         {
             if (game != null) game.Notification -= Show;
             NativePiloting.Game = game = null;
+            NavigationGuard.Map = null;
             loading?.Dispose();
             exit?.Dispose();
-            loading = exit = null;
+            actions?.Dispose();
+            loading = exit = actions = null;
             lastReady = -1;
             terminal?.Dispose();
             boarding?.Dispose();
@@ -84,15 +96,18 @@ namespace CoopPlay
 
         public void PrepareHost()
         {
+            if (!GlobalSettings.GameStateIsLoaded) return;
             var player = GlobalSettings.GameState?.ThePlayer;
             var dock = player?.CurrentDockedDungeon;
             if (dock == null || player.CurrentStarSystem == null) return;
             var mission = Mission.Current;
             if (mission == null)
             {
-                if (Maps.View == GalaxyMapState.None || Travel.IsMoving) return;
-                game.Begin(Boarding.Preparing ? Stage.Boarding : Stage.Map, dock.InternalId);
-                game.Ready();
+                if (Maps.View == GalaxyMapState.None) return;
+                NavigationGuard.Map = GalaxyMapManager.Instance;
+                game.Begin(Boarding.Preparing ? Stage.Boarding : Stage.Map,
+                    WorldFrame.DockedAt(player), WorldFrame.Destination(player).InternalId);
+                if (!Travel.IsMoving) game.Ready();
                 return;
             }
             game.Begin(mission.IsExiting ? Stage.Exiting : Stage.Mission, dock.InternalId);
@@ -110,7 +125,12 @@ namespace CoopPlay
 
         public void Update(ModContext mod)
         {
-            if (Guest) Follow(game.Slot);
+            if (Guest)
+            {
+                following = true;
+                try { Follow(game.Slot); }
+                finally { following = false; }
+            }
             else game.ApplyOrders((slot, input) => GuestControls.Apply(input));
             int current = game.Reconnecting ? -2 : game.AllReady ? -1 : game.ReadyCount;
             if (lastReady == current) return;
@@ -124,7 +144,7 @@ namespace CoopPlay
         public void Follow(int slot)
         {
             var frame = latest;
-            if (frame == null || frame.Stage == Stage.Loading) return;
+            if (frame == null || frame.Stage == Stage.Loading || !GlobalSettings.GameStateIsLoaded) return;
             latest = null;
             var player = GlobalSettings.GameState?.ThePlayer;
             if (player?.CurrentDockedDungeon == null || player.CurrentStarSystem == null) return;
@@ -137,23 +157,29 @@ namespace CoopPlay
                 else if (mission.HasStarted && Time.realtimeSinceStartup >= nextTransition)
                 {
                     nextTransition = Time.realtimeSinceStartup + 1;
-                    following = true;
-                    try { MissionControl.Extract(); }
-                    finally { following = false; }
+                    MissionControl.Extract();
                 }
                 return;
             }
             if (frame.Stage == Stage.Exiting || Maps.View == GalaxyMapState.None ||
                 Travel.IsMoving || Time.realtimeSinceStartup < nextTransition) return;
-            following = true;
-            try { FollowMap(frame, player); }
-            finally { following = false; }
+            NavigationGuard.Map = GalaxyMapManager.Instance;
+            FollowMap(frame, player);
         }
 
         void FollowMap(WorldFrame frame, LocalPlayer player)
         {
             if (Maps.View != GalaxyMapState.Universe && Maps.View != GalaxyMapState.StarSystems &&
                 Maps.View != GalaxyMapState.Dungeons) return;
+            if (Maps.Galaxy == null || Maps.Universe.IsJumpingToGalaxy) return;
+            if (Maps.Galaxy.InternalID != frame.Galaxy)
+            {
+                var destination = Array.Find(Maps.Galaxies, g => g.InternalID == frame.Galaxy);
+                if (destination == null) throw new IOException("Host galaxy not found.");
+                nextTransition = Time.realtimeSinceStartup + 0.5f;
+                Maps.Universe.BeginJumpToGalaxy(Maps.Galaxy, destination, frame.Preview);
+                return;
+            }
             bool board = frame.Stage == Stage.Boarding || frame.Stage == Stage.Mission;
             if (Boarding.Preparing)
             {
@@ -161,9 +187,13 @@ namespace CoopPlay
                 {
                     if (player.CurrentDockedDungeon.InternalId != frame.Dock)
                         throw new IOException("Boarding target mismatch.");
-                    if (Boarding.Ready().Succeeded) nextTransition = Time.realtimeSinceStartup + 1;
+                    if (Boarding.Ready(true).Succeeded) nextTransition = Time.realtimeSinceStartup + 1;
                 }
-                else if (frame.Stage == Stage.Boarding) game.Ready();
+                else if (frame.Stage == Stage.Boarding)
+                {
+                    frame.Resources.Apply(player);
+                    game.Ready();
+                }
                 else if (!board)
                     AccessTools.Method(typeof(GalaxyMapManager), "CancelButtonPressed").Invoke(GalaxyMapManager.Instance, null);
                 return;
@@ -173,17 +203,20 @@ namespace CoopPlay
                 var system = Array.Find(Maps.Systems, s => s.InternalId == frame.SystemId);
                 if (system == null) throw new IOException("Different star systems. Check game and mod versions.");
                 if (Maps.View != GalaxyMapState.StarSystems) Maps.SwitchTo(GalaxyMapState.StarSystems);
-                else Travel.Jump(system);
+                else if (!Travel.Jump(system).Succeeded && !Travel.IsMoving)
+                {
+                    // A reconnect can skip an entire trip. Only the host pays.
+                    AccessTools.Method(typeof(GalaxyMapManager), "SetPlayerShipStarSystem")
+                        .Invoke(GalaxyMapManager.Instance, new object[] { system, true });
+                }
                 return;
             }
             if (Maps.SelectedShip == null && Maps.View == GalaxyMapState.Dungeons) return;
             var ships = Maps.Locations;
             // The new system can exist for several frames before its ships are populated.
-            if (frame.Ships != null && frame.Ships.Length > 0 && ships.Length > 0)
+            bool populated = frame.Locations != null && frame.Locations.Apply();
+            if (populated)
             {
-                if (ships.Length != frame.Ships.Length ||
-                    Array.Exists(ships, s => Array.IndexOf(frame.Ships, s.InternalId) < 0))
-                    throw new IOException("Ship lists differ. Check game and mod versions.");
                 foreach (var drone in Fleet.Members)
                 {
                     int n = drone.DroneNumber;
@@ -192,17 +225,37 @@ namespace CoopPlay
                 }
             }
 
-            bool travel = player.CurrentDockedDungeon.InternalId != frame.Dock;
-            if (!travel && frame.Stage == Stage.Map && ships.Length > 0) game.Ready();
+            bool travel = frame.Dock != 0 && player.CurrentDockedDungeon.InternalId != frame.Dock;
+            if (!travel && frame.Stage == Stage.Map && populated && (frame.Dock == 0 || ships.Length > 0))
+            {
+                frame.Resources.Apply(player);
+                game.Ready();
+            }
             var view = board || travel ? GalaxyMapState.Dungeons : frame.View;
+            if (!frame.Gate && Maps.Universe.IsInTravelMode) Maps.Universe.EndTravelMode(true);
+            if (frame.Gate && !Maps.Universe.IsInTravelMode && !travel && Maps.View == GalaxyMapState.Dungeons)
+            {
+                Travel.RequestGate();
+                return;
+            }
             if (view != Maps.View)
             {
                 if (view == GalaxyMapState.Dungeons && Maps.View == GalaxyMapState.StarSystems)
                 {
                     var preview = Array.Find(Maps.Systems, s => s.InternalId == frame.SelectedSystem);
-                    Maps.Preview(travel || board || preview == null ? Maps.CurrentSystem : preview);
+                    if (travel || board || preview == null || preview == Maps.CurrentSystem) Maps.SwitchTo(view);
+                    else Maps.Preview(preview);
                 }
                 else Maps.SwitchTo(view);
+                return;
+            }
+            if (view == GalaxyMapState.Universe)
+            {
+                var galaxy = Array.Find(Maps.Galaxies, g => g.InternalID == frame.SelectedGalaxy);
+                var current = frame.Gate ? Maps.Universe.selectedTravelNode : Maps.Universe.selectedViewNode;
+                if (galaxy != null && current != galaxy)
+                    AccessTools.PropertySetter(typeof(UniverseMapManager), frame.Gate ? "selectedTravelNode" :
+                        "selectedViewNode").Invoke(Maps.Universe, new object[] { galaxy });
                 return;
             }
             if (view == GalaxyMapState.StarSystems)
@@ -212,10 +265,18 @@ namespace CoopPlay
                 return;
             }
             if (view != GalaxyMapState.Dungeons) return;
+            if (Maps.SelectedShip?.Parent != null && (travel || board || frame.SelectedSystem != 0) &&
+                Maps.SelectedShip.Parent.InternalId != (travel || board ? frame.SystemId : frame.SelectedSystem))
+            {
+                Maps.SwitchTo(GalaxyMapState.StarSystems);
+                return;
+            }
             if (travel)
             {
                 var ship = Array.Find(ships, s => s.InternalId == frame.Dock);
-                if (ship != null) Travel.Visit(ship);
+                if (ship != null && !Travel.Visit(ship).Succeeded && !Travel.IsMoving)
+                    AccessTools.Method(typeof(GalaxyMapManager), "SetPlayerShipDungeon")
+                        .Invoke(GalaxyMapManager.Instance, new object[] { ship, true });
                 return;
             }
             int target = board ? frame.Dock : frame.Selected;
@@ -253,6 +314,7 @@ namespace CoopPlay
                 if (frame.Started && game.AllReady) MissionControl.Start(true);
                 return;
             }
+            frame.Resources.Apply(GlobalSettings.GameState.ThePlayer);
             if (frame.Paused && !MissionControl.IsPaused) pausedHere = MissionControl.Pause().Succeeded;
             if (!frame.Paused && pausedHere && MissionControl.Resume().Succeeded) pausedHere = false;
             if (Mathf.Abs(MissionControl.Seconds - frame.Seconds) > 0.3f) MissionControl.SetTimer(frame.Seconds);
