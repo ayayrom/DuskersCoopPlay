@@ -1,0 +1,194 @@
+# CoopPlay — Multiplayer Progression Checklist
+
+## Goal
+
+Deliver a fully synchronized Duskers campaign using the original game interface, with host-controlled navigation, shared missions, independent cameras and cooperative drone piloting.
+
+## Phase 1 — Online lobby
+
+- [ ] Native Online Play main menu option.
+- [ ] Native Host Lobby and Join Lobby screens.
+- [x] Direct IP connections.
+- [x] Optional password protection.
+- [x] Synchronized player roster.
+- [x] Four-player capacity.
+- [x] Host-only Start Game.
+- [ ] Connection and loading indicators.
+
+## Phase 2 — Shared campaign
+
+- [x] Distribute the host's universe seed.
+- [ ] Automatically start the campaign for everyone.
+- [ ] Wait for all players to finish loading.
+- [ ] Synchronize universes, systems and ships.
+- [ ] Synchronize starting resources, drones and equipment.
+- [ ] Maintain separate multiplayer saves.
+
+## Phase 3 — Host-only navigation
+
+- [ ] Host-only universe selection.
+- [ ] Host-only system selection.
+- [ ] Host-only ship selection and travel.
+- [ ] Mirror host navigation on every player's screen.
+- [ ] Synchronize fuel consumption and campaign time.
+- [ ] Prevent guests from bypassing navigation restrictions.
+
+## Phase 4 — Shared boarding
+
+- [ ] Host-only boarding initiation.
+- [ ] Synchronize boarding preparation and loadouts.
+- [ ] Load identical ship layouts.
+- [ ] Synchronize initial enemies and environmental conditions.
+- [ ] Wait for every player to finish loading.
+- [ ] Start the mission simultaneously.
+
+## Phase 5 — Shared drone control
+
+### Basic controls
+
+- [ ] Every player can pilot any available drone.
+- [ ] Independent cameras and drone selection.
+- [ ] Synchronize movement, rotation, velocity and collisions.
+- [ ] Synchronize automatic navigation.
+- [ ] Allow simultaneous piloting of different drones.
+
+### Pilot queue and automatic handoff
+
+- [ ] Assign one active pilot per drone.
+- [ ] Allow other players to observe an occupied drone.
+- [ ] Queue players who attempt to pilot an occupied drone.
+- [ ] Notify the current pilot when someone requests control.
+- [ ] Notify the requester that they are queued.
+- [ ] Preserve the current pilot's control while they remain in drone view.
+- [ ] Automatically release control when the pilot enters top-down schematic view, switches drones or disconnects.
+- [ ] Automatically transfer control to the next queued player.
+- [ ] Process multiple requests in first-come, first-served order.
+- [ ] Remove queued players who disconnect or leave that drone's view.
+- [ ] Prevent duplicate requests and notification spam.
+- [ ] Synchronize pilot assignments across all clients.
+
+**Current pilot notification**
+
+```text
+> Alex is waiting to pilot Drone 2.
+```
+
+**Queued player notification**
+
+```text
+> Drone 2 is currently piloted by Sam.
+> Waiting for control... [Queue position: 1]
+```
+
+**Automatic handoff notification**
+
+```text
+> Drone 2 control acquired.
+```
+
+There are no acceptance prompts, forced takeovers or inactivity timers. The current pilot can remain stationary without losing control.
+
+| Action | Result |
+|---|---|
+| Player selects an available drone | Gains control |
+| Player observes an occupied drone | Spectates |
+| Player attempts to move an occupied drone | Joins the queue |
+| Current pilot stops moving | Retains control |
+| Current pilot enters schematic view | Next queued player gains control |
+| Current pilot switches drones | Next queued player gains control |
+| Current pilot disconnects | Next queued player gains control |
+| No players are queued upon release | Drone becomes available |
+
+## Phase 6 — Complete world synchronization
+
+- [ ] Drone positions, rotation and velocity.
+- [ ] Drone health, damage and destruction.
+- [ ] Upgrades and cooldowns.
+- [ ] Doors and airlocks.
+- [ ] Room discovery and visibility.
+- [ ] Generators and power distribution.
+- [ ] Enemy movement, spawning, attacks and deaths.
+- [ ] Turrets and security systems.
+- [ ] Radiation, vacuum and environmental hazards.
+- [ ] Scrap, fuel and salvage.
+- [ ] Inventory and equipment transfers.
+- [ ] Mission clock and pause state.
+- [ ] Story events and objectives.
+
+## Phase 7 — Shared terminal
+
+- [ ] Native terminal access for every player.
+- [ ] Synchronized navigation commands.
+- [ ] Synchronized door and airlock commands.
+- [ ] Synchronized upgrade commands.
+- [ ] Synchronized gathering, towing and salvage.
+- [ ] Host validation of gameplay commands.
+- [ ] Respect active pilot assignments for movement commands.
+- [ ] Prevent duplicate command execution.
+- [ ] Synchronize relevant command results.
+
+## Phase 8 — Extraction and campaign persistence
+
+- [ ] Host-only extraction.
+- [ ] Simultaneous mission completion.
+- [ ] Identical mission results.
+- [ ] Synchronize recovered resources and casualties.
+- [ ] Synchronize repairs, upgrades and fleet management.
+- [ ] Return everyone to the same campaign map.
+- [ ] Preserve all campaign changes when traveling to the next ship.
+- [ ] Host-authoritative campaign saves.
+- [ ] Multiplayer campaign resumption.
+
+## Phase 9 — Network precision and reliability
+
+- [ ] Host-authoritative gameplay simulation.
+- [ ] Persistent network identifiers for gameplay entities.
+- [ ] Numbered input requests and simulation ticks.
+- [ ] Host-managed pilot queues and ownership changes.
+- [ ] Movement prediction and interpolation.
+- [ ] Authoritative position correction.
+- [ ] Reliable gameplay event delivery.
+- [ ] Reject stale inputs following pilot handoffs.
+- [ ] Automatic desynchronization detection.
+- [ ] Full world-state resynchronization.
+- [ ] Reconnection support.
+- [ ] Network diagnostics.
+
+| Performance metric | Target |
+|---|---|
+| State updates | 30–60 Hz |
+| Movement convergence | Within 250 ms on LAN |
+| Simultaneous pilots per drone | 1 |
+| Duplicate gameplay events | Zero |
+| Persistent desynchronization | Zero |
+| Continuous stability test | 60 minutes |
+
+## Phase 10 — Acceptance testing
+
+- [ ] Two-player session on separate computers.
+- [ ] Four-player session.
+- [ ] Unauthorized guest navigation attempts.
+- [ ] Simultaneous drone movement.
+- [ ] Three players queued for the same drone.
+- [ ] Automatic handoff through schematic view.
+- [ ] Automatic handoff following disconnection.
+- [ ] Stationary pilot retains control.
+- [ ] Combat and environmental synchronization.
+- [ ] High latency, jitter and packet loss.
+- [ ] Three consecutive synchronized missions.
+- [ ] Save and resume a shared campaign.
+- [ ] Complete an entire multiplayer campaign.
+- [ ] Verify singleplayer remains unaffected.
+
+## Development rules
+
+- Maintain this checklist in `CoopPlay/PROGRESS.md`.
+- Use the original Duskers rendering and interface throughout.
+- Implement networking foundations alongside each phase.
+- Extend the network protocol with typed pilot requests, queue updates, ownership changes and authoritative world events.
+- Make a local Git commit for every completed code change.
+- Mark gameplay features complete only after multiplayer verification.
+
+**Current baseline:** Version 0.2.1 passes automated lobby and network transport tests. Existing gameplay synchronization remains partially implemented and requires in-game verification.
+
+**Definition of completion:** Multiple players can progress through an entire shared campaign, cooperate through drone piloting, experience identical gameplay outcomes and continue between ships without permanent desynchronization.
