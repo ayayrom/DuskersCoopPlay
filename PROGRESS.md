@@ -1,5 +1,7 @@
 # CoopPlay — Multiplayer Progression Checklist
 
+**0.3.0 status** — 99 of 100 checklist items have multiplayer or solo regression evidence on one PC. The two-computer session and LAN measurement remain open. Two earlier builds completed the hour-long test. The release build reached 59 full minutes before shutdown. See the [release checks](#release-checks-for-030) for conditions and limits.
+
 ## Goal
 
 Deliver a fully synchronized Duskers campaign using the original game interface, with host-controlled navigation, shared missions, independent cameras and cooperative drone piloting.
@@ -189,13 +191,40 @@ There are no acceptance prompts, forced takeovers or inactivity timers. The curr
 - Make a local Git commit for every completed code change.
 - Mark gameplay features complete only after multiplayer verification.
 
-**Current baseline:** Version 0.2.1 passes automated lobby and network transport tests. Existing gameplay synchronization remains partially implemented and requires in-game verification.
+**Starting baseline** — Version 0.2.1 passed lobby and transport tests. Its gameplay synchronization was partial and required in-game verification.
 
 **Definition of completion:** Multiple players can progress through an entire shared campaign, cooperate through drone piloting, experience identical gameplay outcomes and continue between ships without permanent desynchronization.
 
 ## Verification log
 
 Checked items beyond the 0.2.1 baseline require multiplayer evidence. Each game test uses isolated Duskers 1.205 processes on one Windows PC unless otherwise stated. These runs do not establish cross-computer results.
+
+### Release checks for 0.3.0
+
+The release DLL was built from `9b055d3` for protocol 8, BepInEx 5 and DuskersAPI 1.0.0. Its SHA-256 is `FC014B5C5B4186DEFB094E77B6174AB714900BE615BEBE299EEF508868FBE874`. The integration runner checks the game and plugin logs, save isolation and each process's exit status. The host generates the campaign. The test driver supplies inputs, dismisses dialogs and sets up the conditions noted below.
+
+| Measure | Observation |
+|---|---|
+| Motion convergence | Across two four-player tests of the release DLL, the three local guests corrected injected position and heading errors in 54.4–156.1 ms. The observer at 30.1 FPS took 111.6 and 156.1 ms. The 250 ms LAN target still needs a separate-computer check. |
+| Control and command ordering | Four players shared three drones with one pilot per drone. Three requests for a single seat transferred in order. The terminal run delivered 16 shared results per player and one private rejection. |
+| Delayed and lost traffic | The relay delayed each direction by 65–135 ms and dropped 208 of 4,503 segments, then retransmitted all 208. Each game saw one recovery pause and 13 results. The reconnecting guest's one-second sample dropped to 15.8 updates/s while the host remained at 40.6 updates/s. |
+| Recovery | Injected health, position, equipment, room, chart and objective changes converged. A stalled guest triggered a two-second pause, then caught up after missing extraction and travel. The host also recovered a stall before the guest applied its first update on the next ship. |
+| Campaign continuity | Tested a fresh launch, gate travel, a restart, three generated ships, shared losses and extraction. The campaign completion check used a deliberate fleet loss on the fourth ship. All four games showed the same native defeat report on day six and returned to solo play. Full story exploration remains untested. |
+| Continuous play | On the release DLL, four games averaged 40.0 Hz for 59 full minutes and 39.9 Hz for 27 full minutes in a separate high-frame-rate test. Neither run completed the hour. |
+
+All 22 short integration scenarios passed with this DLL across 25 launches and 96 isolated game processes. The three restart scenarios each launch the games twice. The terminal and camera tests were also repeated after changes to their test inputs and assertions.
+
+### Stability investigation
+
+Two four-player tests on earlier builds reached 3,600 real seconds. The normal run on `3519be5` averaged 38.9 updates/s at 60.2 FPS. The fast run on `4498965` averaged 40.0 updates/s at 244.2 FPS. Each game recorded 60 shared results, 60 successful world comparisons, zero resyncs and zero reconnects. The probe rotated pilots every minute, turned the drones and compared pilot queues, drone positions, headings, health and equipment, rooms and doors.
+
+Windows shut down during the two release tests on `9b055d3`. The last complete minutes were 59 at 60.3 FPS and 27 at 244.1–244.3 FPS. All four games in each session reported zero resyncs. A separate check of the saved pilot, drone, room and door samples found all 522 groups matched across the four games. The two partial durations cannot establish an uninterrupted hour.
+
+Two earlier headless runs on development builds ended in native Unity access violations after 4 and 39 complete minutes. The first stack included text mesh generation. The second had no managed stack trace. Neither run had reported a sync repair when it failed. The cause remains unknown. The test-only frame rate settings have no effect on normal play.
+
+Three runs using the original test reader stopped when Windows denied access to a comparison file. In each case, the saved samples from all four games matched byte for byte. The test reader now shares access during file publication and retries brief I/O failures. A mismatch still fails immediately. Interrupted runs do not count toward the hour.
+
+### Scenario evidence
 
 - `dotnet run -c Release --project tests/Integration/Runner -- --four` opened the native menus in four games, entered the address, port, player names and masked password, verified the roster and host-only start, and reached the same initial system and ship for all four players. Each player used a separate CoopPlay profile and preserved the original test save.
 
@@ -235,3 +264,25 @@ Checked items beyond the 0.2.1 baseline require multiplayer evidence. Each game 
 - The updated `--gate-resume` and `--gate-resume --four` tests deliberately changed each guest's galaxy and system names, waited for a repair, then independently cleared an objective. Each guest detected both changes and recovered before the host crossed the gate. All players matched again after a fresh launch.
 
 - `--expedition` and `--expedition --four` resumed a gate arrival, then boarded and extracted from three ordinary procedural derelicts. The test supplies fuel, places recoverable scrap, adds jump fuel to the host's gatherer and strands a disabled drone. The game generates the ships and their enemies. The two-player run included a 17-room ship with 31 doors and 52 enemies. The four-player run crossed multiple systems and finished on day 109 with identical reports, two remaining drones and matching resources.
+
+- The extended `--catchup` and `--catchup --four` checks blocked the returning guest just after the next briefing, before the first live update could be applied. The host issued one recovery pause. Every game resumed with the same ship, briefing and drone health. Socket tests also verified that normal loading time is excluded and interrupting a recovery pause preserves the cooldown.
+
+- `--cameras --four` and `--solo-cameras --four` each performed 160 view changes per game while issuing console commands. Four local games passed at their default rate near 60 FPS and again with `--fast` at 237–245 FPS. Unity 5.3.4 selected the null renderer in batch mode. These checks inspect native view selection, ownership and console state. They do not inspect rendered pixels.
+
+- On the initial mixed-rate `--motion --four` run, the slow observer was still 85.8 degrees behind after a turn. Advancing interpolation to the arrival time of each packet fixed this. Two repeats measured 30.1 FPS on the slow observer, zero heading error after the turn, and corrections in 84.1 and 122.1 ms after a separate injected error. The tests now compare raw coordinates and headings and start timing without an artificial ten-frame wait. The four-player handoff test records each player's observation before the next disconnect.
+
+- One generated ship had an extra scrap pile within reach of the gatherer. The terminal test now adds two piles and records the IDs of every eligible pile under the drone. Each player must see those piles in the room before gathering and exactly those IDs in the gatherer afterward. All 14 games across one two-player and three four-player repeats matched, with 16 shared command results per game and one private rejection per session.
+
+- Final four-player repeats of `--world`, `--catchup` and `--impaired` passed. The stalled guest recovered after 2.00 seconds of shared pause, kept the host's manual pause intact and rejoined the next ship. The delayed link recorded 188 losses in 3,918 segments and 187 retransmissions before the test connections closed. All players saw one shared pause and 13 command results. The reconnecting guest measured 26.0 updates/s during recovery and the host measured 40.9.
+
+### Local implementation history
+
+| Area | Commits |
+|---|---|
+| Approved checklist and native lobby tests | `91bbc2f`, `dd0df3c` |
+| Pilots, queues, transport and loading | `2ed9357`, `4a6223a` |
+| Navigation, fleet, shared saves and extraction | `7911b9a`, `2c3270b`, `7566d3b`, `8f095be` |
+| Motion, world state, combat and terminal | `c3efe3b`, `717da06`, `634d9d5`, `b0d6c86` |
+| Campaign history, equipment, endings, drift checks and expeditions | `bcce4a6`, `e884670`, `3519be5`, `d545670` |
+| First-update recovery, motion at different frame rates and stability checks | `4498965`, `9b055d3` |
+| Multiplayer test timing, shared file access and exact scrap pickups | `3334c45` |
