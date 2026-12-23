@@ -253,6 +253,7 @@ public sealed partial class Probe : BaseUnityPlugin
                 Check(GameMenus.Current.ActiveText == (Host ? "Host Lobby" : "Join Lobby"), "Wrong lobby");
                 if (!Host) Check(Rows.Exists(row => row.Text?.underlyingMenuItem?.Label == "Connecting..."),
                     "Connection status missing");
+                if (scenario == "lobby") CheckLobbyCode();
                 if (Host) Mark("listening");
                 Next();
                 break;

@@ -1,4 +1,4 @@
-# CoopPlay 0.5.1
+# CoopPlay 0.5.2
 
 Play a shared Duskers campaign with up to four operators. Everyone can manage the fleet, fly drones and use their own map and cameras. The host runs the simulation, controls travel, boarding and extraction, and owns the save.
 
@@ -14,7 +14,7 @@ Play a shared Duskers campaign with up to four operators. Everyone can manage th
 
 Choose **Online Play** at the main menu. Set your name with **N** and an optional password with **W**. Select a set password again to clear it.
 
-- **Private online** is the default. Press **H** to host. Wait for the roster and share the 20-character code privately. Press **J** to enter a code and join. Both players use the same password. EOS Connect uses a device identity. If the relay is unavailable, private play stops.
+- **Private online** is the default. Press **H** to host. Wait for the roster. Hosts and guests can select **Private code** or press **P** to copy the 20-character code. Dismiss the confirmation with **OK** and share the code privately. Press **J** to enter a code and join. Both players use the same password. EOS Connect uses a device identity. If the relay is unavailable, private play stops.
 - **Steam invitations** are available in the private lobby when Steamworks is active. Cycle online friends with **T** and invite the selected friend with **I**. Accepting an invitation fills in the code at the main menu. Enter any password separately, then press **J** to confirm.
 - **LAN / Direct** is a separate mode selected with **L**. Enter the host's reachable IPv4 address with **A** and TCP port with **P** (default 27835). Use **F5** to host or **F6** to join. The default address 127.0.0.1 works only on one machine. Use a trusted LAN or private VPN. Direct connections reveal addresses and carry unencrypted traffic, including the reconnect token.
 

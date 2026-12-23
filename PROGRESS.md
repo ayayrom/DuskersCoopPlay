@@ -1,5 +1,7 @@
 # CoopPlay — Multiplayer Progression Checklist
 
+**0.5.2** lets hosts and guests select the private code or press **P** to copy it. The two-player lobby test used a simulated clipboard to check the native success and failure dialogs, retry, and return to the same lobby. Both players passed the EOS preflight and reached the same campaign map over LAN.
+
 **0.5.1 development build** adds shared fleet transactions, independent views, protocol 9, a separate LAN mode, a native EOS bridge and optional Steam invitations. Local tests cover the game controls, simultaneous purchases, boarding, recovery, saves and a simulated relay. The [native release checks](native/README.md) remain open.
 
 ### Local checks for 0.5.1

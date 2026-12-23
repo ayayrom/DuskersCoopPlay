@@ -146,8 +146,13 @@ namespace CoopPlay
                             });
                     }
                 }
-                Row(Owner.lan ? Owner.address + ":" + Owner.port : "Private code    " + Owner.code, KeyCode.None, "");
-                if (!Owner.lan && Owner.steam.Available) InviteRows();
+                if (Owner.lan) Row(Owner.address + ":" + Owner.port, KeyCode.None, "");
+                else
+                {
+                    Row("[P]rivate code    " + Owner.code, KeyCode.P,
+                        "Copy the private lobby code to your clipboard.", Owner.CopyPrivateCode);
+                    if (Owner.steam.Available) InviteRows();
+                }
                 status = Row("Connecting...", KeyCode.None, "");
                 roster = new DuskersMenuItem[game.Players.Length];
                 previous = new string[roster.Length];
@@ -200,6 +205,22 @@ namespace CoopPlay
                 if (Owner.session != null && !Owner.session.Started) Owner.Leave();
                 base.CancelMenu();
             }
+        }
+
+        void CopyPrivateCode()
+        {
+            if (Dialogs.Visible) return;
+            bool copied;
+            try
+            {
+                GUIUtility.systemCopyBuffer = code;
+                copied = GUIUtility.systemCopyBuffer == code;
+            }
+            catch (Exception) { copied = false; }
+
+            string message = copied ? "Private code copied to your clipboard."
+                : "Could not copy the private code. Select it again to retry.";
+            if (!Dialogs.Warn("Private Lobby", message).Succeeded) Screens.Notify(mod, message);
         }
 
         void Prompt(string prompt, string initial, int limit, KeyCode key, Action<string> save)
