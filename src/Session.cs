@@ -21,7 +21,7 @@ namespace CoopPlay
             public readonly Queue<Delivery> Pending = new Queue<Delivery>();
             public PilotInput Input;
             public float Received;
-            public float Latency;
+            public float Latency, NextChat;
 
             public void ResetProgress()
             {
@@ -237,8 +237,10 @@ namespace CoopPlay
             bool returning = r.ReadBoolean();
             int slot = returning ? r.ReadByte() : Array.IndexOf(Players, null);
             byte[] proof = r.ReadBytes(32);
+            var manifest = Compatibility.Read(r);
             string rejection = null;
-            if (returning)
+            if (removed.Contains(RelayTransport.Identity(p.Link))) rejection = "Removed from this session.";
+            else if (returning)
             {
                 if (!Started || slot < 1 || slot >= states.Length || states[slot]?.Name != name ||
                     !Protocol.Matches(Protocol.Proof(states[slot].Key, p.Challenge, name), proof))
@@ -247,12 +249,14 @@ namespace CoopPlay
             }
             else if (!Protocol.Matches(Protocol.Proof(password, p.Challenge, name), proof))
                 rejection = "Incorrect password.";
+            else if (!Open) rejection = "Lobby closed to new players.";
             else if (Started) rejection = "Campaign already started.";
             else if (slot < 0) rejection = "Lobby full.";
+            if (rejection == null) rejection = Manifest.Difference(manifest);
             if (rejection != null)
             {
                 p.Rejected = true;
-                p.Write(Packet.Rejected, w => w.Text(rejection));
+                p.Write(Packet.Rejected, w => w.Display(rejection));
                 return;
             }
             if (!returning) states[slot] = new PlayerState { Name = name, Key = Protocol.Nonce() };
@@ -289,6 +293,9 @@ namespace CoopPlay
                 state.Latency = RoundTrip = Math.Max(0, now - sentAt[tick % sentAt.Length]);
             while (state.Pending.Count != 0 && state.Pending.Peek().Id <= ack) state.Pending.Dequeue();
             if (resync) { ResetStream(p); Resyncs++; }
+            float reflected = r.Real(0, float.MaxValue);
+            if (!Started && reflected > 0 && reflected <= now) state.Latency = now - reflected;
+            if (r.ReadBoolean()) AcceptChat(p, r.Text());
             ReceiveEdit(p.Slot, input.Epoch, r);
             if (!Started || input.Epoch != Epoch) return;
             if (applied > state.Applied)
@@ -303,7 +310,12 @@ namespace CoopPlay
 
         void ReceiveHost(Peer p, Packet type, BinaryReader r, Action<BinaryReader> receive)
         {
-            if (type == Packet.Rejected) throw new IOException(r.Text());
+            if (type == Packet.Rejected)
+            {
+                string error = r.Display();
+                if (Started && error != "Still connected.") throw new InvalidDataException(error);
+                throw new IOException(error);
+            }
             if (type == Packet.Challenge && p.Challenge == null && !p.Busy)
             {
                 if (r.ReadInt32() != Protocol.Version) throw new IOException("Different CoopPlay versions.");
@@ -317,6 +329,7 @@ namespace CoopPlay
                     w.Write(returning);
                     if (returning) w.Write((byte)Slot);
                     w.Write(proof);
+                    Manifest.Write(w);
                 });
                 return;
             }
@@ -341,6 +354,7 @@ namespace CoopPlay
                 Players[i] = name.Length == 0 ? null : Protocol.Name(name);
             }
             if (!Joined || Players[Slot] != player) throw new InvalidDataException("Invalid player roster.");
+            ReadChat(r);
             if (type == Packet.Lobby)
             {
                 if (Started) throw new InvalidDataException("Game already started.");
@@ -401,6 +415,7 @@ namespace CoopPlay
         {
             w.Write(Locked);
             foreach (string name in Players) w.Text(name);
+            WriteChat(p, w);
             if (!Started) return;
             w.Write(Seed);
             w.Write(TickNumber);
@@ -540,6 +555,7 @@ namespace CoopPlay
 
         public void Tick(float now, Func<PilotInput> controls, Action<BinaryWriter> publish, Action<BinaryReader> receive)
         {
+            clock = now;
             transport.Poll(now);
             if (!transport.Ready) return;
             if (!Hosting && !Reconnecting && peers.Count == 0) Connect(now);
@@ -627,6 +643,9 @@ namespace CoopPlay
                         w.Write(lastEvent);
                         w.Write(ready);
                         w.Write(requested);
+                        w.Write(echo);
+                        w.Write(sending != null);
+                        if (sending != null) { w.Text(sending); sending = null; }
                         WriteEdit(w);
                     });
                     requested = false;

@@ -5,7 +5,7 @@ using UnityEngine;
 
 namespace CoopPlay
 {
-    [BepInPlugin("ayayrom.duskers.coopplay", "CoopPlay", "0.8.0")]
+    [BepInPlugin("ayayrom.duskers.coopplay", "CoopPlay", "0.9.0")]
     [BepInDependency(DuskersAPI.Plugin.PluginId, "1.0.0")]
     public sealed partial class Plugin : BaseUnityPlugin
     {
@@ -39,6 +39,14 @@ namespace CoopPlay
                 CombatSync.Install(mod);
                 MissionMessages.Install(mod);
             });
+            Terminal.Sending.Subscribe(mod, line =>
+            {
+                if (session == null || !World.IsLoaded) return;
+                string text = line.Text.TrimStart();
+                if (!text.StartsWith("say ", StringComparison.OrdinalIgnoreCase) &&
+                    !string.Equals(text, "say", StringComparison.OrdinalIgnoreCase)) return;
+                line.Cancel(session.Say(text.Substring(3).Trim()) ? "Message sent." : "Wait or enter a shorter message.");
+            });
             GameMenus.Opening.Subscribe(mod, menu =>
             {
                 if (menu.Kind != MenuKind.Main) return;
@@ -61,6 +69,7 @@ namespace CoopPlay
             if (session != null) return;
             try
             {
+                var manifest = PluginManifest.Capture();
                 float now = Time.realtimeSinceStartup;
                 if (lan)
                 {
@@ -75,6 +84,8 @@ namespace CoopPlay
                         : new EosNative(hosting, code, Setting);
                     session = new Session(hosting, new RelayTransport(hosting, relay, now), playerName, password, now);
                 }
+                session.Manifest = manifest;
+                session.ChatReceived += DisplayChat;
                 session.ReceivedSnapshot += sync.ReadSnapshot;
                 background = Application.runInBackground;
                 Application.runInBackground = true;
@@ -174,6 +185,9 @@ namespace CoopPlay
                 if (leftMenu && GameMenus.Kind == MenuKind.Main) { ReturnToMenu(); return; }
                 if (session == null) return;
                 float now = Time.realtimeSinceStartup;
+                if (launched && !World.IsLoaded && !Dialogs.Visible &&
+                    (session.Stage == Stage.Map || session.Stage == Stage.Boarding) && Input.GetKeyDown(KeyCode.F4))
+                    OpenChat();
                 if (launched && session.Hosting) sync.PrepareHost();
                 session.Tick(now, sync.ReadInput, sync.Write, sync.Read);
                 if (!launched)

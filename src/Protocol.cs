@@ -9,7 +9,7 @@ namespace CoopPlay
 
     internal static class Protocol
     {
-        public const int Version = 12;
+        public const int Version = 13;
         public const int MaxWorld = 1024 * 1024;
         static readonly Encoding Utf8 = new UTF8Encoding(false, true);
 
@@ -158,13 +158,13 @@ namespace CoopPlay
         public string Name;
         public bool Rejected, Welcomed, Full;
         public int Slot;
-        public int SentEvent, Snapshot;
+        public int SentEvent, Snapshot, ChatId;
         public long BytesSent, BytesReceived;
 
         public Peer(ILink link, float now, bool guest = false)
         {
             Link = link;
-            limit = guest ? Protocol.MaxWorld : 508;
+            limit = guest ? Protocol.MaxWorld : 2048;
             Deadline = now + 20;
         }
 
@@ -205,8 +205,9 @@ namespace CoopPlay
             {
                 if (received < 4 && !ReadTo(4)) break;
                 int size = input[0] | input[1] << 8 | input[2] << 16 | input[3] << 24;
-                if (size < 1 || size > limit) throw new InvalidDataException("Invalid packet size.");
-                if (size + 4 > input.Length) Array.Resize(ref input, Math.Min(limit + 4, (size + 4) * 2));
+                int maximum = Name == null ? Math.Max(limit, 65536) : limit;
+                if (size < 1 || size > maximum) throw new InvalidDataException("Invalid packet size.");
+                if (size + 4 > input.Length) Array.Resize(ref input, Math.Min(maximum + 4, (size + 4) * 2));
                 if (!ReadTo(size + 4)) break;
                 received = 0;
                 using (var reader = new BinaryReader(new MemoryStream(input, 4, size, false)))

@@ -123,6 +123,11 @@ public sealed partial class Probe
             case 5:
                 if (!Boarding.Preparing || !Session.AllReady || Session.Stage != Stage.Boarding) return;
                 if (!Host) Check(!Boarding.Ready().Succeeded, "Guest initiated boarding");
+                if (scenario == "chat")
+                {
+                    if (index == 1 && !Seen("loadout-chat", index)) { Edit(KeyCode.F4, "ready"); Mark("loadout-chat"); }
+                    if (Session.Chat.Length < 3) return;
+                }
                 if (!Together("boarding")) return;
                 if (Host) Ok(Boarding.Ready(true));
                 Log("Boarding from native loadout");

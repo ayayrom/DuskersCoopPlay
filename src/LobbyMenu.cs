@@ -153,11 +153,38 @@ namespace CoopPlay
                         "Copy the private lobby code to your clipboard.", Owner.CopyPrivateCode);
                     if (Owner.steam.Available) InviteRows();
                 }
+                Row("Chat [F4]", KeyCode.F4, "Read recent messages or send a message.", Owner.OpenChat);
+                if (game.Hosting)
+                {
+                    DuskersMenuItem access = null;
+                    string Admission() => game.Open ? "[O] Close lobby" : "[O] Reopen lobby";
+                    access = Row(Admission(), KeyCode.O, "Control admission for new players.", () =>
+                    {
+                        game.SetOpen(!game.Open);
+                        access.Label = Admission();
+                    });
+                }
                 status = Row("Connecting...", KeyCode.None, "");
                 roster = new DuskersMenuItem[game.Players.Length];
                 previous = new string[roster.Length];
                 lastSlot = -1;
-                for (int i = 0; i < roster.Length; i++) roster[i] = Row("", KeyCode.None, "");
+                for (int i = 0; i < roster.Length; i++)
+                {
+                    int slot = i;
+                    if (game.Hosting && slot != 0)
+                        roster[i] = Row("", KeyCode.None, "View latency or remove this operator.", () =>
+                        {
+                            string player = game.Players[slot];
+                            if (player == null) return;
+                            Dialogs.Ask(Owner.mod, "Crew management", player + "   " +
+                                (game.Latency(slot) * 1000).ToString("0") + " ms RTT\nRemove this player?", answer =>
+                            {
+                                if (answer.Button == ModalWindowResult.Yes && game.Players[slot] == player)
+                                    game.Remove(slot);
+                            });
+                        });
+                    else roster[i] = Row("", KeyCode.None, "");
+                }
                 Refresh();
             }
 
@@ -205,6 +232,26 @@ namespace CoopPlay
                 if (Owner.session != null && !Owner.session.Started) Owner.Leave();
                 base.CancelMenu();
             }
+        }
+
+        void DisplayChat(string text)
+        {
+            if (World.IsLoaded && ConsoleWindow3.Instance != null)
+                MissionMessages.Local(text, ConsoleMessageType.Info);
+            else Screens.Notify(mod, text, 5);
+        }
+
+        internal void OpenChat()
+        {
+            var game = session;
+            if (game == null || !game.Connected || Dialogs.Visible) return;
+            string[] lines = game.Chat;
+            int start = Math.Max(0, lines.Length - 4);
+            string recent = string.Join("\n", lines, start, lines.Length - start);
+            Prompt("Crew chat\n" + recent, "", 160, KeyCode.F4, text =>
+            {
+                if (session == game && !game.Say(text)) Screens.Notify(mod, "Wait or enter a shorter message.");
+            });
         }
 
         void CopyPrivateCode()

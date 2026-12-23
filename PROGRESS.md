@@ -1,5 +1,12 @@
 # CoopPlay — Multiplayer Progression Checklist
 
+### 0.9.0 communication and admission (protocol 13)
+
+- [x] Added ordered chat, rate limits, a 64-line history, a gameplay plugin manifest and host roster controls.
+- [x] Four local game processes exchanged messages on all four screens including a terminal separator. Automated tests verified reconnect deduplication, closing and reopening, host removal, guest restrictions, gameplay mod rejection and cosmetic acceptance.
+- [x] The first helper stress run stalled at frame 253. Removed the second layer of buffering on Mono's reply stream. Both packaged preflights then passed. Two independent solo runs passed.
+- [ ] Live EOS removal, storefront builds and third-party plugin declarations need independent verification.
+
 ### 0.8.0 boarding and effects (protocol 12)
 
 - [x] Boarding accepts the same versioned fleet edits as the map. F7 and F8 switch to native management panels. Launch seals a new fleet revision and waits for connected clients to apply it before boarding.

@@ -1,11 +1,11 @@
-# CoopPlay 0.8.0
+# CoopPlay 0.9.0
 
 Play a shared Duskers campaign with up to four operators. Everyone can manage the fleet, fly drones and use their own map and cameras. The host runs the simulation, controls travel, boarding and extraction, and owns the save.
 
 ## Install
 
 1. Close Duskers. Install BepInEx 5 and DuskersAPI 1.0.0 for Duskers 1.205 on each machine. Use the same builds and gameplay mods. For builds without Steamworks, use the adjacent DuskersAPI checkout with the optional Steam stats check.
-2. Keep one copy of the plugin at `BepInEx/plugins/CoopPlay/CoopPlay.dll`. Protocol 12 requires matching versions.
+2. Keep one copy of the plugin at `BepInEx/plugins/CoopPlay/CoopPlay.dll`. Protocol 13 requires matching versions.
 3. Launch Duskers and check F3 for both plugins. If you use a named plugin selection, enable both and restart.
 
 For the Windows ZIP, install BepInEx 5 x86 first. Extract both folders beside `Duskers.exe`. The ZIP includes the API, profile patcher, EOS game client configuration, helper and a private x64 .NET 10 runtime. Keep the configuration private. See [EOS setup and release checks](native/README.md). Live Steam and Epic interoperability still needs verification. LAN works without the SDK.
@@ -19,6 +19,16 @@ Choose **Online Play** at the main menu. Set your name with **N** and an optiona
 - **LAN / Direct** is a separate mode selected with **L**. Enter the host's reachable IPv4 address with **A** and TCP port with **P** (default 27835). Use **F5** to host or **F6** to join. The default address 127.0.0.1 works only on one machine. Use a trusted LAN or private VPN. Direct connections reveal addresses and carry unencrypted traffic, including the reconnect token.
 
 Check the roster. The host starts a new campaign with **S** or resumes the displayed save with **R**. Use **C** to cycle saves. Back leaves the lobby. Everyone dismisses their own mission logs, prompts and reports.
+
+## Chat and lobby controls
+
+Choose **Chat** or press **F4** in the lobby, on the map or during boarding. In a mission type `say I found a generator in room 5`. Chat keeps the last 64 messages in order for the session. The prompt shows the latest four. Wait at least 0.75 seconds between messages. Use plain text up to 160 characters and 240 UTF-8 bytes.
+
+In the lobby the host can press **O** to close or reopen admission and select another operator to see round-trip time or confirm removal. Removal blocks that EOS identity for this session. LAN has no authenticated identity to block.
+
+### Mod developers
+
+CoopPlay checks the game, API and protocol and compares active BepInEx plugin identifiers, versions and SHA-256 DLL fingerprints. Unknown plugins count as gameplay mods. A plugin can expose a public static string property named `CoopPlayCompatibility` on its main class. Return exactly `"cosmetic"` or `"interface"` only for purely local changes. Otherwise return a deterministic string of gameplay settings for hashing, excluding secrets and machine-specific paths. An absent or empty declaration skips settings comparison. These declarations rely on truthful plugins.
 
 ## Manage the campaign
 

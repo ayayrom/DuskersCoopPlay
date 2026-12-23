@@ -4,6 +4,7 @@ The lobby probe enumerates all 38 groups in the native command library, includin
 
 | Native name or shortcut | Authority and form | Local game evidence |
 |---|---|---|
+| say | Session chat, plain text before alias expansion | Four-player message with a command separator |
 | help, clear, alias, info, status, time, degauss | Local display, alias editor and diagnostics | Private output checks |
 | a, d, toggle, open/close all, open/close r[x], open, close, openall, closeall | Shared for numbered doors, airlocks, room labels, multiple doors and all ordinary doors. Bare internal toggle stays host-only | Terminal door, airlock and rejection |
 | flag | Shared room list or clear | Systems |

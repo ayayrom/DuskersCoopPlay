@@ -48,7 +48,7 @@ namespace CoopPlay
             {
                 // Unity Mono buffers the pipe itself. Flush that stream directly.
                 var writer = new BinaryWriter(child.StandardInput.BaseStream);
-                var reader = new BinaryReader(new BufferedStream(child.StandardOutput.BaseStream));
+                var reader = new BinaryReader(child.StandardOutput.BaseStream);
                 writer.Write(EosPipe.Version);
                 writer.Write(check);
                 writer.Write(host);

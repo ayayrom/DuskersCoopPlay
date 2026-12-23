@@ -81,10 +81,13 @@ namespace CoopPlay
 
         // One generation per login prevents queued fragments from a previous
         // connection being spliced into a fresh challenge or snapshot.
+        internal static IntPtr Identity(ILink link) => link is StreamLink stream ? stream.Member : IntPtr.Zero;
+
         sealed class StreamLink : ILink
         {
             readonly RelayTransport transport;
             readonly IntPtr peer;
+            internal IntPtr Member => peer;
             readonly byte[] output = new byte[PacketSize];
             readonly Queue<byte[]> queue = new Queue<byte[]>();
             int sent, received, offset, queued;

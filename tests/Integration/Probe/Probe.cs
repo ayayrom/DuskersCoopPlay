@@ -148,7 +148,8 @@ public sealed partial class Probe : BaseUnityPlugin
 
     void Edit(KeyCode key, string value)
     {
-        Select(key);
+        if (key == KeyCode.F4 && step >= 3) plugin.OpenChat();
+        else Select(key);
         Check(Dialogs.Visible, "Input dialog missing");
         var field = DialogUI.Instance.inputBox.inputField;
         Check((field.inputType == InputField.InputType.Password) == (key == KeyCode.W), "Password input mode");
@@ -195,6 +196,20 @@ public sealed partial class Probe : BaseUnityPlugin
             else if (scenario == "world") WorldTest();
             else if (scenario == "hazards") HazardTest();
             else if (scenario == "systems") SystemsTest();
+            else if (scenario == "chat")
+            {
+                if (index == 1 && !Seen("mission-chat", index))
+                {
+                    var reply = Terminal.Execute("say I found a generator; exit");
+                    Check(reply.Reason == "Message sent.", "Chat did not intercept " + reply.Reason);
+                    Mark("mission-chat");
+                }
+                if (Session.Chat.Length < 4) return;
+                string history = string.Join("|", Session.Chat);
+                Check(history == "Player 1 > hello crew|Player 0 > prepare|Player 1 > ready|Player 1 > I found a generator; exit"
+                    && Session.Stage == Stage.Mission, "Chat mismatch " + history);
+                if (Together("messages", history)) Finish("PASS");
+            }
             else if (scenario == "combat") CombatTest();
             else if (scenario == "equipment") EquipmentTest();
             else if (scenario == "soak") Soak();
@@ -287,6 +302,14 @@ public sealed partial class Probe : BaseUnityPlugin
                 Check(text.Contains("[S]tart Game") == Host, "Start permissions");
                 Check(text.Contains("[R]esume") == (Host && Resume), "Resume permissions");
                 for (int i = 0; i < count; i++) Check(text.Contains("Player " + i), "Missing player");
+                if (scenario == "chat")
+                {
+                    var lobby = (Session)AccessTools.Field(typeof(CoopPlay.Plugin), "session").GetValue(plugin);
+                    Check(text.Contains("Close lobby") == Host, "Host permissions");
+                    if (index == 1 && !Seen("said", index)) { Edit(KeyCode.F4, "hello crew"); Mark("said"); }
+                    if (lobby.Chat.Length == 0) return;
+                    Check(lobby.Chat[0] == "Player 1 > hello crew", "Lobby chat");
+                }
                 Mark("roster");
                 if (Host)
                 {
@@ -303,6 +326,11 @@ public sealed partial class Probe : BaseUnityPlugin
                     Path.Combine(ModdedRun.ProfileDirectory, "CoopPlay") + Path.DirectorySeparatorChar), "Profile escaped");
                 string ship = Campaign.UniverseSeed + "/" + Maps.CurrentSystem.InternalId + "/" + Maps.SelectedShip.InternalId;
                 if (!Together("map", ship)) return;
+                if (scenario == "chat")
+                {
+                    if (Host && !Seen("map-chat")) { Edit(KeyCode.F4, "prepare"); Mark("map-chat"); }
+                    if (Session.Chat.Length < 2) return;
+                }
                 Log("Native map " + ship + " " + Maps.SelectedShip.Name);
                 if (!Host && scenario != "fleet" && scenario != "travel") Session.FollowHost = true;
                 Session.Notification += OnMessage;

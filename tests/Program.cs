@@ -23,6 +23,17 @@ static int FreePort()
 
 const string ip = "127.0.0.1";
 PilotTests.Run();
+var required = new Compatibility { Game = "1.205", Api = "1" };
+required.Add("example", "1", "hash", "setting", false);
+foreach (var difference in new[] { "Game", "Api", "Version", "Content", "Settings", "Missing", "None" })
+{
+    var actual = new Compatibility { Game = difference == "Game" ? "2" : "1.205", Api = difference == "Api" ? "2" : "1" };
+    if (difference != "Missing")
+        actual.Add("example", difference == "Version" ? "2" : "1", difference == "Content" ? "other" : "hash",
+            difference == "Settings" ? "other" : "setting", false);
+    actual.Add("hud", "1", "hash", "", true);
+    Check((required.Difference(actual) == null) == (difference == "None"), "Manifest " + difference);
+}
 using (var effects = new MemoryStream())
 {
     new WorldEvent(EventKind.Effect) { Variant = 56, X = -1, Y = 5, Z = 2 }.Write(new BinaryWriter(effects));
@@ -131,13 +142,29 @@ using (var broken = new TcpClient(ip, port))
 }
 Refused("wrong", "Incorrect password.");
 Check(host.Count == 1, "Rejected guest in roster");
+host.SetOpen(false);
+Refused("private", "Lobby closed to new players.");
+host.SetOpen(true);
+using (var incompatible = Join("Incompatible"))
+{
+    incompatible.Manifest.Add("example.game", "1", "content", "config", false);
+    try { Pump(() => false); }
+    catch (IOException e) when (e.Message.Contains("example.game")) { }
+    Check(!incompatible.Joined, "Incompatible mod accepted");
+    guests.Remove(incompatible);
+}
 var first = Join("Ada");
+first.Manifest.Add("example.hud", "1", "other", "", true);
 var second = Join("Bruno");
 var third = Join("Cy");
 Pump(() => guests.All(g => g.Count == 4 && g.Locked));
 Check(guests.Select(g => g.Slot).Distinct().Count() == 3, "Duplicate slots");
 Check(guests.All(g => g.Players.SequenceEqual(host.Players)), "Different rosters");
 Refused("private", "Lobby full.");
+Check(!first.Remove(second.Slot) && !first.SetOpen(false), "Guest administration");
+Check(first.Say("hello; exit") && !first.Say("spam") && !host.Say("<color>"), "Chat validation");
+Pump(() => guests.All(g => g.Chat.Length == 1));
+Check(host.Chat.Single() == "Ada > hello; exit" && host.Remove(second.Slot), "Host removal or chat");
 guests.Remove(second);
 second.Dispose();
 Pump(() => guests.All(g => g.Count == 3));
@@ -267,6 +294,7 @@ controls[1] = new PilotInput { Ship = 42 };
 Pump(() => host.Count == 3 && host.Pilots.Owner(2) == 2 && owner.Reconnecting);
 host.Broadcast(new WorldEvent(EventKind.Console, message: "Delayed result"));
 Pump(() => host.Count == 4 && owner.Reconnects == 1 && snapshots == 5);
+Check(owner.Chat.Count(line => line == "Ada > hello; exit") == 1, "Chat replay");
 Check(!host.AllReady && owner.Slot == 1, "Reconnected guest bypassed loading barrier");
 owner.Ready();
 Pump(() => guests.All(g => g.AllReady && g.Pilots.Owner(2) == 2));
