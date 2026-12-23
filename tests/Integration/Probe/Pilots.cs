@@ -176,10 +176,15 @@ public sealed partial class Probe
                 Next();
                 break;
             case 12:
-                if (seats.Owner(2) != 1) return;
-                if (slot == 1) Check(acquired == 1, "Missing handoff message");
-                Check(Host ? Views.Mode == CameraMode.Schematic : Views.Mode == CameraMode.Drone,
-                    "Cameras not independent");
+                // Once every game has recorded the handoff, the departing
+                // pilot can disconnect before another game polls this barrier.
+                if (!Seen("transferred", index))
+                {
+                    if (seats.Owner(2) != 1) return;
+                    if (slot == 1) Check(acquired == 1, "Missing handoff message");
+                    Check(Host ? Views.Mode == CameraMode.Schematic : Views.Mode == CameraMode.Drone,
+                        "Cameras not independent");
+                }
                 if (!Together("transferred")) return;
                 if (count == 4 && slot == 1)
                 {
@@ -225,12 +230,12 @@ public sealed partial class Probe
                 float turned = Mathf.Abs(Mathf.DeltaAngle(angle, World.FindDrone(2).Native.transform.eulerAngles.z));
                 Log("Simultaneous travel " + moved1 + " / " + moved2 + " turn " + turned);
                 Check(moved1 > 0.02f && moved2 > 0.02f && turned > 1f, "Pilot motion missing");
-                Mark("poses", World.FindDrone(1).Position.ToString("F2") + World.FindDrone(2).Position.ToString("F2"));
                 Next();
                 break;
             case 18:
-                if (Together("poses", System.IO.File.ReadAllText(Marker("poses", index))) &&
-                    Together("finish")) Finish("PASS");
+                if (!Seen("finish", index) && (!CheckPose("pilot-1", World.FindDrone(1).Native) ||
+                    !CheckPose("pilot-2", World.FindDrone(2).Native))) return;
+                if (Together("finish")) Finish("PASS");
                 break;
         }
     }

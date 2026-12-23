@@ -7,8 +7,8 @@ using UnityEngine;
 
 public sealed partial class Probe
 {
-    int collisions;
-    float peakSpeed;
+    int collisions, motionFrame;
+    float peakSpeed, motionStarted;
     MotionSync Motion => ((GameSync)AccessTools.Field(typeof(CoopPlay.Plugin), "sync").GetValue(plugin)).Motion;
 
     void MotionTest()
@@ -20,7 +20,16 @@ public sealed partial class Probe
         switch (step)
         {
             case 7:
-                if (Session.Pilots.Owner(1) != -1 || !Together("free")) return;
+                if (!Seen("free", index) && Session.Pilots.Owner(1) != -1) return;
+                if (!Together("free")) return;
+                // One observer refreshes less often than the host sends worlds.
+                if (index == 3)
+                {
+                    QualitySettings.vSyncCount = 0;
+                    Application.targetFrameRate = 30;
+                }
+                motionFrame = Time.frameCount;
+                motionStarted = Time.realtimeSinceStartup;
                 if (Host)
                 {
                     var mod = (ModContext)AccessTools.Field(typeof(CoopPlay.Plugin), "mod").GetValue(plugin);
@@ -33,8 +42,12 @@ public sealed partial class Probe
             case 8:
                 int pilot = Session.Pilots.Owner(1);
                 if (pilot < 0 || Session.Players[pilot] != "Player 1" || elapsed < 0.4f) return;
-                first = drone.Position;
-                if (!Together("start-motion", first.ToString("F2"))) return;
+                if (!Seen("start-motion", index))
+                {
+                    first = drone.Position;
+                    if (!CheckPose("initial", drone.Native)) return;
+                }
+                if (!Together("start-motion")) return;
                 if (index == 1) buttons = 1;
                 Next();
                 break;
@@ -46,15 +59,18 @@ public sealed partial class Probe
                 Next();
                 break;
             case 10:
-                if (elapsed < 0.75f || drone.Velocity.magnitude > 0.02f) return;
-                Check(Vector3.Distance(first, drone.Position) > 0.03f && peakSpeed > 0.02f, "No velocity");
-                if (!Host)
+                if (!Seen("stopped", index))
                 {
-                    if (index == 1) Check(Motion.Predictions > 0, "Pilot did not predict");
-                    else Check(Motion.Interpolations > 0, "Observer did not interpolate");
+                    if (elapsed < 0.75f || drone.Velocity.magnitude > 0.02f) return;
+                    Check(Vector3.Distance(first, drone.Position) > 0.03f && peakSpeed > 0.02f, "No velocity");
+                    if (!Host)
+                    {
+                        if (index == 1) Check(Motion.Predictions > 0, "Pilot did not predict");
+                        else Check(Motion.Interpolations > 0, "Observer did not interpolate");
+                    }
+                    if (!CheckPose("stopped", drone.Native)) return;
                 }
-                Mark("stopped", drone.Position.ToString("F2"));
-                if (!Together("stopped", File.ReadAllText(Marker("stopped", index)))) return;
+                if (!Together("stopped")) return;
                 if (Host)
                 {
                     drone.Native.MoveToPosition(first);
@@ -72,8 +88,10 @@ public sealed partial class Probe
                 if (!Seen("correct") || Vector3.Distance(first, drone.Position) > 0.015f ||
                     Mathf.Abs(Mathf.DeltaAngle(57, drone.Native.transform.eulerAngles.z)) > 0.1f) return;
                 var ms = TimeSpan.FromTicks(DateTime.UtcNow.Ticks - long.Parse(File.ReadAllText(Marker("correct", 0)))).TotalMilliseconds;
+                float fps = (Time.frameCount - motionFrame) / (Time.realtimeSinceStartup - motionStarted);
                 Log("Collision speed " + peakSpeed + " correction " + ms + "ms, interpolation " +
-                    Motion.Interpolations + ", prediction " + Motion.Predictions);
+                    Motion.Interpolations + ", prediction " + Motion.Predictions + ", FPS " + fps.ToString("0.0"));
+                if (index == 3) Check(fps < 36, "Slow observer frame rate not applied");
                 Check(ms >= 0 && ms <= 250, "Slow local correction");
                 Next();
                 break;

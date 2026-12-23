@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.IO;
 using System.Net.Sockets;
 using CoopPlay;
 using DuskersAPI;
@@ -10,6 +11,7 @@ using UnityEngine;
 public sealed partial class Probe
 {
     int resyncs, updates, soakMinute;
+    int verifiedMinutes;
     float savedHealth, highestLatency;
     bool originalScanner;
     float frozenAt;
@@ -135,6 +137,76 @@ public sealed partial class Probe
         }
     }
 
+    static string Sample(Action<BinaryWriter> write)
+    {
+        using (var stream = new MemoryStream())
+        using (var writer = new BinaryWriter(stream))
+        {
+            write(writer);
+            return Convert.ToBase64String(stream.ToArray());
+        }
+    }
+
+    // Nearly identical coordinates can round to different display strings.
+    // Measure the actual position and heading errors in world space.
+    bool CheckPose(string key, Drone drone, float distance = 0.005f, float degrees = 0.1f)
+    {
+        string marker = "pose-" + key;
+        if (Host)
+        {
+            Mark(marker, Sample(w =>
+            {
+                w.Write(drone.Position.x);
+                w.Write(drone.Position.y);
+                w.Write(drone.transform.eulerAngles.z);
+            }));
+            return true;
+        }
+        if (!Seen(marker)) return false;
+        string data = File.ReadAllText(Marker(marker, 0));
+        using (var r = new BinaryReader(new MemoryStream(Convert.FromBase64String(data))))
+        {
+            float offset = new Vector2(drone.Position.x - r.ReadSingle(), drone.Position.y - r.ReadSingle()).magnitude;
+            float angle = Mathf.Abs(Mathf.DeltaAngle(drone.transform.eulerAngles.z, r.ReadSingle()));
+            string errors = key + " offset " + offset + " angle " + angle;
+            Check(offset < distance && angle < degrees, "Pose mismatch " + errors);
+            if (scenario != "soak") Log("Measured " + errors);
+        }
+        return true;
+    }
+
+    // Inspect live objects after steering has settled. Never compare a
+    // received network buffer with itself or include local camera state.
+    bool CheckWorld(int minute)
+    {
+        if (!Together("pilots" + minute, Sample(Session.Pilots.Write))) return false;
+        for (int n = 1; n <= 3; n++)
+        {
+            var drone = World.FindDrone(n).Native;
+            string key = "drone" + n + "-" + minute;
+            if (!Together(key, Sample(w =>
+            {
+                w.Write(drone.InternalID);
+                w.Write(drone.CurrentHitPoints);
+                w.Write(drone.IsDead);
+                w.Write(drone.Upgrades.Count);
+                foreach (var gear in drone.Upgrades)
+                {
+                    w.Write(gear?.Id ?? -1);
+                    w.Write((gear as IStorageUpgrade)?.Quantity ?? -1);
+                }
+            }))) return false;
+            if (!CheckPose(key, drone, 0.05f, 1)) return false;
+        }
+        return Together("rooms" + minute, Sample(w =>
+        {
+            foreach (var room in World.Rooms) RoomFrame.Write(w, room);
+        })) && Together("doors" + minute, Sample(w =>
+        {
+            foreach (var door in World.Doors) DoorFrame.Write(w, door);
+        }));
+    }
+
     void Soak()
     {
         Check(Session != null && Session.AllReady && Session.Count == count && Session.Reconnects == 0 &&
@@ -144,8 +216,7 @@ public sealed partial class Probe
         {
             if (!Terminal.Available || !Together("soak-start")) return;
             ListenForResults();
-            // Match a normal display refresh rate in Unity's headless player.
-            Application.targetFrameRate = 60;
+            ConfigureTestRate(true);
             initialTick = Session.TickNumber;
             soakClock = Stopwatch.StartNew();
             Next();
@@ -171,6 +242,7 @@ public sealed partial class Probe
             {
                 Check(results.Count == soakMinute && denied == 0, "Event count at minute " + minute);
                 if (seat != 0) Check(Session.Pilots.Owner(seat) == Session.Slot, "Pilot lost at minute " + minute);
+                if (minute == verifiedMinutes && seconds % 60 > 20 && CheckWorld(minute)) verifiedMinutes++;
             }
             if (frames % 300 == 0 && seconds > 10)
                 Check(Session.UpdatesPerSecond > 0, "World stream stalled");
@@ -181,11 +253,14 @@ public sealed partial class Probe
                     ((Session.TickNumber - initialTick) / seconds).ToString("0.0") +
                     "  FPS " + (frames / seconds).ToString("0.0") + "  max RTT " +
                     (highestLatency * 1000).ToString("0") + " ms  resyncs " + Session.Resyncs +
+                    "  world checks " + verifiedMinutes +
                     "  managed MiB " + GC.GetTotalMemory(false) / (1024 * 1024));
             }
             if (seconds < 3600) return;
             Check(soakMinute == 60 && results.Count == 60 && denied == 0, "Outstanding commands");
-            Check((Session.TickNumber - initialTick) / seconds >= 30, "Average rate below 30 Hz");
+            Check(verifiedMinutes == 60, "Missing world comparisons");
+            double rate = (Session.TickNumber - initialTick) / seconds;
+            Check(rate >= 30 && rate <= 60, "Average update rate outside 30–60 Hz");
             Focus(0);
             Next();
             return;

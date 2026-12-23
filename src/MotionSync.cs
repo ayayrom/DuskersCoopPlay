@@ -15,7 +15,10 @@ namespace CoopPlay
             public DroneFrame Target;
             public Vector3 From;
             public float Angle, Received, Interval;
+            public bool Predicted;
             public int Serial;
+
+            public float Progress(float now) => Interval <= 0 ? 1 : Mathf.Clamp01((now - Received) / Interval);
         }
 
         readonly Dictionary<Drone, Sample> samples = new Dictionary<Drone, Sample>();
@@ -92,12 +95,10 @@ namespace CoopPlay
                     samples.Add(d, s = new Sample { Drone = d });
                 if (s.Serial == serial) throw new InvalidDataException("Duplicate drone.");
                 s.Serial = serial;
-                s.From = d.Position;
-                s.From.z = 0;
-                s.Angle = d.transform.eulerAngles.z;
-                s.Interval = Mathf.Clamp(now - s.Received, 0.01f, 0.05f);
-                s.Received = now;
-                float error = Vector3.Distance(s.From, state.Position);
+                Vector3 actual = d.Position;
+                actual.z = 0;
+                float interval = Mathf.Clamp(now - s.Received, 0.01f, 0.05f);
+                float error = Vector3.Distance(actual, state.Position);
                 if (error > 0.4f) Corrections++;
                 if (s.Target == null || instant || state.Dead || state.Space || error > 1.5f)
                 {
@@ -105,8 +106,25 @@ namespace CoopPlay
                     d.SetRotation(Quaternion.Euler(0, 0, state.Angle));
                     s.From = state.Position;
                     s.Angle = state.Angle;
-                    s.Interval = 0;
+                    interval = 0;
                 }
+                else if (s.Predicted)
+                {
+                    // Native steering may have moved the local pilot between samples.
+                    s.From = actual;
+                    s.Angle = d.transform.eulerAngles.z;
+                }
+                else
+                {
+                    // Advance the previous blend to this arrival time. At 30 FPS
+                    // a new world can arrive before every LateUpdate. Starting
+                    // each blend at the last displayed pose would freeze motion.
+                    float t = s.Progress(now);
+                    s.From = Vector3.Lerp(s.From, s.Target.Position, t);
+                    s.Angle = Mathf.Repeat(Mathf.LerpAngle(s.Angle, s.Target.Angle, t), 360);
+                }
+                s.Interval = interval;
+                s.Received = now;
                 s.Target = state;
                 state.Apply(d);
             }
@@ -148,10 +166,10 @@ namespace CoopPlay
                 if (d == null || s.Serial != serial || d.IsInSpace) continue;
                 var state = s.Target;
                 float age = Mathf.Max(0, now - s.Received);
-                bool predict = age < 0.15f && NativePiloting.Predicting(d) && !state.Dead && !state.Automatic;
+                s.Predicted = age < 0.15f && NativePiloting.Predicting(d) && !state.Dead && !state.Automatic;
                 Vector3 point;
                 float angle;
-                if (predict)
+                if (s.Predicted)
                 {
                     float horizon = Mathf.Min(0.075f, age + game.RoundTrip * 0.5f);
                     Vector3 estimate = state.Position + Vector3.ClampMagnitude(state.Velocity * horizon, 0.25f);
@@ -162,7 +180,7 @@ namespace CoopPlay
                 }
                 else
                 {
-                    float t = s.Interval <= 0 ? 1 : Mathf.Clamp01(age / s.Interval);
+                    float t = s.Progress(now);
                     point = Vector3.Lerp(s.From, state.Position, t);
                     angle = Mathf.LerpAngle(s.Angle, state.Angle, t);
                     if (t < 1 && s.From != state.Position) Interpolations++;

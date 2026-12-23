@@ -23,6 +23,17 @@ public sealed partial class Probe : BaseUnityPlugin
     bool Host => index == 0;
     bool Resume => scenario == "resume" || scenario == "return-gate" || scenario == "expedition";
     Session Session => NativePiloting.Game;
+
+    // Only test games opt in to a frame rate. Log the observed rate too
+    // because the headless player can ignore Application.targetFrameRate.
+    static void ConfigureTestRate(bool soak)
+    {
+        bool fast = Environment.GetEnvironmentVariable("COOP_FAST") == "1";
+        if (!fast && !soak) return;
+        QualitySettings.vSyncCount = 0;
+        Application.targetFrameRate = fast ? 240 : 60;
+    }
+
     void InstallHooks()
     {
         var hooks = new Harmony("test.coopplay.probe");
@@ -119,14 +130,17 @@ public sealed partial class Probe : BaseUnityPlugin
             frames++;
             if (step == 0 && frames == 5 && MainMenu.Instance == null) Screens.SkipBoot();
             bool soaking = scenario == "soak" && step == 8;
-            if (Time.realtimeSinceStartup - started > (soaking ? 3700 : 45))
+            bool cameras = scenario == "cameras" && step == 7 || scenario == "solo-cameras" && step == 18;
+            if (Time.realtimeSinceStartup - started > (soaking ? 3700 : cameras ? 260 : 45))
                 throw new TimeoutException("Step " + step + " " + Controls.Focus + " " + Maps.View);
-            if (frames < 10) return;
-            if (!soaking && step >= 3 && Session != null && frames % 450 == 0)
+            // Measure convergence from the very next frame, even on a slow display.
+            if (frames < 10 && !(scenario == "motion" && step == 11)) return;
+            if (!soaking && !cameras && step >= 3 && Session != null && frames % 450 == 0)
                 Log("Step " + step + " " + Controls.Focus + " " + Session.Stage + " " +
                     Session.ReadyCount + "/" + Session.Count + " tick " + Session.TickNumber + " " +
                     Maps.View + " " + Maps.CurrentSystem?.InternalId + "/" + Maps.SelectedShip?.InternalId);
-            if (scenario == "offline" || scenario == "ending" && step >= 14) Offline();
+            if (cameras) CameraTest(scenario == "cameras");
+            else if (scenario == "offline" || scenario == "solo-cameras" || scenario == "ending" && step >= 14) Offline();
             else if (step <= 3) Lobby();
             else if (scenario == "travel") Navigation();
             else if (scenario == "galaxy") GalaxyTest();

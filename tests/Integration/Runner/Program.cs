@@ -83,6 +83,7 @@ void Play(string scenario, int seconds)
             string copy = Path.Combine(root, "game");
             var start = launch.Start(copy, root, args.Contains("--graphics"));
             start.Environment["COOP_SCENARIO"] = scenario;
+            start.Environment["COOP_FAST"] = args.Contains("--fast") ? "1" : "0";
             start.Environment["COOP_PLAYER"] = processes.Count.ToString();
             start.Environment["COOP_COUNT"] = count.ToString();
             start.Environment["COOP_PORT"] = (processes.Count > 0 && link != null ? link.Port : port).ToString();
@@ -163,9 +164,10 @@ else if (args.Contains("--resume"))
 else
 {
     string[] scenarios = { "lobby", "mission", "travel", "fleet", "campaign", "motion", "queue", "world", "combat",
-        "equipment", "galaxy", "ending", "offline", "impaired", "recovery", "catchup", "soak", "terminal" };
+        "equipment", "galaxy", "ending", "offline", "impaired", "recovery", "catchup", "soak", "terminal",
+        "cameras", "solo-cameras" };
     var chosen = scenarios.SingleOrDefault(name => args.Contains("--" + name)) ?? "lobby";
-    Play(chosen, chosen == "soak" ? 3900 : chosen == "ending" ? 480 : 240);
+    Play(chosen, chosen == "soak" ? 3900 : chosen == "ending" ? 480 : chosen.EndsWith("cameras") ? 320 : 240);
 }
 if (!args.Contains("--keep") && Directory.GetParent(run)!.FullName == work.FullName)
 {

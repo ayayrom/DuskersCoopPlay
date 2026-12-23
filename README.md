@@ -64,4 +64,8 @@ Choose one scenario per invocation. The default covers the lobby. Use `--travel`
 
 Use `--expedition` to cross a stargate, close all games, resume from the other side and test three generated derelicts using the game's normal generation settings.
 
+In `--motion --four`, one observer runs at 30 FPS while the host sends around 40 updates per second. The test compares positions and headings directly, checks a collision and times each guest's correction after an injected movement error.
+
+Use `--cameras` or `--solo-cameras` to repeat 160 view changes with the native console active in co-op or singleplayer. These checks keep the game's default rendering settings. The hour-long `--soak` test requests 60 FPS and compares the live world once a minute. Add `--fast` to any of these three tests to request 240 FPS in the test processes. The logs show the actual frame rate.
+
 See [the checklist and verification log](PROGRESS.md) for measured results and outstanding checks. For the separate-computer check, host on one LAN address and join from a second machine. Compare the chart and boarding loadout, fly different drones, queue for one seat, force a disconnect, compare the debrief and resume from a freshly launched lobby. Record the versions, round-trip time and any divergence.

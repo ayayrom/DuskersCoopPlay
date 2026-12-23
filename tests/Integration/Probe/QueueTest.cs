@@ -35,7 +35,11 @@ public sealed partial class Probe
                 Next();
                 break;
             case 12:
-                if (seats.Position(2, 2) != 0 || seats.Position(2, 3) != 2 || !Together("removed-viewer")) return;
+                // The last observer to reach a barrier can immediately change
+                // the queue. Validate each intermediate state once per game.
+                if (!Seen("removed-viewer", index) &&
+                    (seats.Position(2, 2) != 0 || seats.Position(2, 3) != 2)) return;
+                if (!Together("removed-viewer")) return;
                 if (slot == 3)
                 {
                     var peers = (List<Peer>)AccessTools.Field(typeof(Session), "peers").GetValue(Session);
@@ -44,11 +48,14 @@ public sealed partial class Probe
                 Next();
                 break;
             case 13:
-                if (Session.Reconnecting || Session.Count != 4 || !Session.AllReady ||
-                    slot == 3 && Session.Reconnects == 0 || seats.Position(2, 3) != 0) return;
-                Check(seats.Owner(2) == 0 && seats.Position(2, 1) == 1, "Waiting pilot changed");
-                if (slot == 1) oldRevision = seats.Revision(2);
-                first = World.FindDrone(2).Position;
+                if (!Seen("removed-disconnect", index))
+                {
+                    if (Session.Reconnecting || Session.Count != 4 || !Session.AllReady ||
+                        slot == 3 && Session.Reconnects == 0 || seats.Position(2, 3) != 0) return;
+                    Check(seats.Owner(2) == 0 && seats.Position(2, 1) == 1, "Waiting pilot changed");
+                    if (slot == 1) oldRevision = seats.Revision(2);
+                    first = World.FindDrone(2).Position;
+                }
                 if (!Together("removed-disconnect")) return;
                 if (Host) Focus(0);
                 Next();
@@ -60,8 +67,9 @@ public sealed partial class Probe
                 break;
             case 15:
                 if (Session.TickNumber - initialTick < 35) return;
-                Check(seats.Owner(2) == 1 && Vector3.Distance(first, World.FindDrone(2).Position) < 0.01f,
-                    "Old pilot revision moved the new pilot");
+                if (!Seen("stale", index))
+                    Check(seats.Owner(2) == 1 && Vector3.Distance(first, World.FindDrone(2).Position) < 0.01f,
+                        "Old pilot revision moved the new pilot");
                 if (!Together("stale")) return;
                 oldRevision = -1;
                 if (slot == 1) buttons = 1;
