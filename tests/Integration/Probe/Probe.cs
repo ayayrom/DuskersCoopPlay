@@ -117,6 +117,7 @@ public sealed partial class Probe : BaseUnityPlugin
             else if (scenario == "motion") MotionTest();
             else if (scenario == "world") WorldTest();
             else if (scenario == "combat") CombatTest();
+            else if (scenario == "terminal") TerminalTest();
             else if (scenario == "queue") QueueTest();
             else if (Together("finish")) Finish("PASS");
         }

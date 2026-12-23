@@ -21,6 +21,7 @@ namespace CoopPlay
             mod.Patch(typeof(SlimeContact));
             mod.Patch(typeof(Vent));
             mod.Patch(typeof(EnemyRemoval));
+            mod.Patch(typeof(UpgradeSimulation));
             Combat.BeforeDamage.Subscribe(mod, hit =>
             {
                 if (Replica) hit.Cancel("Waiting for the host's damage result.");
@@ -36,6 +37,24 @@ namespace CoopPlay
         static class Events
         {
             static bool Prefix() => Simulate();
+        }
+
+        // Replica upgrades receive charge, active state and cooldown from the
+        // host. A second Update would fire turrets or cancel remote generators.
+        [HarmonyPatch]
+        static class UpgradeSimulation
+        {
+            static IEnumerable<MethodBase> TargetMethods()
+            {
+                yield return AccessTools.Method(typeof(BaseDroneUpgrade), "Update");
+                yield return AccessTools.Method(typeof(GathererUpgrade), "Update");
+            }
+            static bool Prefix(BaseDroneUpgrade __instance)
+            {
+                if (Simulate()) return true;
+                if (__instance.IsBlinking) __instance.StopBlinkForUI();
+                return false;
+            }
         }
 
         [HarmonyPatch]

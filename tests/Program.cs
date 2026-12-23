@@ -181,6 +181,31 @@ Check(events[1].Count(e => e.Kind == EventKind.Acquired) == 1 &&
 var owner = guests.Single(g => g.Slot == 1);
 var peers = (List<Peer>)typeof(Session).GetField("peers", System.Reflection.BindingFlags.Instance |
     System.Reflection.BindingFlags.NonPublic)!.GetValue(owner)!;
+int rejected = host.RejectedInputs;
+Pump(() => !peers[0].Busy);
+peers[0].Write(Packet.Input, w =>
+{
+    new PilotInput {
+        Sequence = 1, Epoch = host.Epoch, Ship = 42, Drone = 2, Request = PilotRequest.Observe,
+        Revision = host.Pilots.Revision(2), Command = Order.Gather, Option = Option.All,
+        OrderDrone = 2, OrderRevision = host.Pilots.Revision(2)
+    }.Write(w);
+    w.Write(owner.TickNumber);
+    w.Write(0);
+    w.Write(true);
+    w.Write(false);
+});
+Pump(() => host.RejectedInputs > rejected);
+host.ApplyOrders((_, _) => throw new Exception("Repeated command sequence accepted"));
+controls[3] = new PilotInput {
+    Ship = 42, Drone = 2, Buttons = 1, Command = Order.Swap, OrderDrone = 3, Target = 2,
+    TargetRevision = host.Pilots.Revision(2), OrderRevision = host.Pilots.Revision(3),
+    RevisionCaptured = true, SourceSlot = 1, TargetSlot = 2
+};
+Pump(() => {
+    host.ApplyOrders((_, _) => throw new Exception("Swap took equipment from another pilot"));
+    return events[3].Any(e => e.Kind == EventKind.CommandResult && e.Position == 1);
+});
 var transport = (Socket)typeof(Peer).GetField("socket", System.Reflection.BindingFlags.Instance |
     System.Reflection.BindingFlags.NonPublic)!.GetValue(peers[0])!;
 transport.Shutdown(SocketShutdown.Both);

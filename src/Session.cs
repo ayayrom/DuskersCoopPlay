@@ -367,7 +367,7 @@ namespace CoopPlay
             input.Request = input.Drone == 0 ? PilotRequest.Schematic :
                 input.Buttons != 0 ? PilotRequest.Drive : PilotRequest.Observe;
             input.Revision = Pilots.Revision(input.Drone);
-            input.OrderRevision = Pilots.Revision(input.OrderDrone);
+            if (!input.RevisionCaptured) input.OrderRevision = Pilots.Revision(input.OrderDrone);
             return LocalInput = input;
         }
 
@@ -382,7 +382,11 @@ namespace CoopPlay
             state.Input = input;
             if (input.Command == Order.None) return;
             if (orders.Count < 32) orders.Enqueue(new PendingOrder { Slot = slot, Input = input });
-            else RejectedInputs++;
+            else
+            {
+                RejectedInputs++;
+                Notify(slot, new WorldEvent(EventKind.CommandResult, slot: slot, position: 1, message: "Too many pending orders."));
+            }
         }
 
         public int Buttons(int drone, float now)
@@ -405,11 +409,13 @@ namespace CoopPlay
                 var input = next.Input;
                 if (Players[next.Slot] == null || !AllReady || input.Epoch != Epoch ||
                     input.Ship != Ship || Stage != Stage.Mission) continue;
-                if ((input.Command == Order.Navigate || input.Command == Order.Stop) &&
-                    !Pilots.PermitsOrder(next.Slot, input.OrderDrone, input.OrderRevision))
+                if (input.NeedsDrone && !Pilots.PermitsOrder(next.Slot, input.OrderDrone, input.OrderRevision) ||
+                    (input.Command == Order.Swap || input.Command == Order.Loot) && input.Target >= 1 &&
+                    input.Target <= PilotTable.Drones && !Pilots.PermitsOrder(next.Slot, input.Target, input.TargetRevision))
                 {
                     RejectedInputs++;
-                    Notify(next.Slot, new WorldEvent(EventKind.CommandResult, message: "Another pilot controls that drone."));
+                    Notify(next.Slot, new WorldEvent(EventKind.CommandResult, slot: next.Slot, position: 1,
+                        message: "Another pilot controls that drone."));
                     continue;
                 }
                 apply(next.Slot, input);

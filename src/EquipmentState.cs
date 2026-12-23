@@ -10,7 +10,7 @@ namespace CoopPlay
         public int Id, Slot, Quantity, Missions;
         public DroneUpgradeType DroneType;
         public ShipUpgradeType ShipType;
-        public bool Ship, Active, Powered, Used;
+        public bool Ship, Active, Powered, Used, Armed, Safety;
         public BrokenStateEnum Condition;
         public ModificationStorageIdEnum Mods;
         public float Power, Health, Maximum, Wear, Cooldown, BreakTime, ErrorTime, ErrorMissions, PostError;
@@ -45,6 +45,8 @@ namespace CoopPlay
             w.Write(d.CooldownTimer);
             w.Write(d.IsActivated);
             w.Write(d.PoweredUp);
+            w.Write(d is IWeapon weapon && weapon.isArmed());
+            w.Write(d is IWeapon gun && gun.isSaftey());
             w.Write((d as IStorageUpgrade)?.Quantity ?? 0);
             w.Write((d as IPoweredObject)?.CurrentPower ?? 0);
             w.Write((d as IDamagableObject)?.CurrentHitPoints ?? 0);
@@ -72,6 +74,8 @@ namespace CoopPlay
                 item.Cooldown = r.Real();
                 item.Active = r.ReadBoolean();
                 item.Powered = r.ReadBoolean();
+                item.Armed = r.ReadBoolean();
+                item.Safety = r.ReadBoolean();
                 item.Quantity = r.Range(-1, 1000000);
                 item.Power = r.Real();
                 item.Health = r.Real();
@@ -109,8 +113,22 @@ namespace CoopPlay
             d.ErrorMissions = ErrorMissions;
             d.TimeInMissionPostErrorMision = PostError;
             d.CooldownTimer = Cooldown;
+            bool refresh = d.IsActivated != Active || d.PoweredUp != Powered;
             if (d.IsActivated != Active) active.SetValue(d, Active);
             if (d.PoweredUp != Powered) powered.SetValue(d, Powered);
+            if (d is IWeapon weapon && (weapon.isArmed() != Armed || weapon.isSaftey() != Safety))
+            {
+                AccessTools.Field(d.GetType(), "state").SetValue(d, Safety ? UpgradeState.SafteyMode :
+                    Armed ? UpgradeState.Armed : UpgradeState.Disarmed);
+                refresh = true;
+            }
+            if (refresh && d.drone != null && DroneManager.Instance != null)
+            {
+                if (d is IUpdateCameraView view) view.UpdateCameraView();
+                SchematicViewCanvas.Instance?.RefreshDrone(d.drone.DroneNumber);
+                if (DroneManager.Instance.CurrentDrone == d.drone && DroneManager.Instance.currentDronePanel != null)
+                    DroneManager.Instance.currentDronePanel.UpgradesChanged = true;
+            }
             if (d is IStorageUpgrade storage && storage.Quantity != Quantity) storage.OverrideQuantity(Quantity);
             if (d is IPoweredObject battery && battery.CurrentPower != Power) battery.OverridePower(Power);
             if (d is IDamagableObject hp && d is IOverrideHitpoints change)

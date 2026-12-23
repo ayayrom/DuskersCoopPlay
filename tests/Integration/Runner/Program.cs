@@ -154,7 +154,7 @@ if (args.Contains("--resume"))
 }
 else
 {
-    string[] scenarios = { "lobby", "mission", "travel", "fleet", "campaign", "motion", "queue", "world", "combat" };
+    string[] scenarios = { "lobby", "mission", "travel", "fleet", "campaign", "motion", "queue", "world", "combat", "terminal" };
     Play(scenarios.SingleOrDefault(name => args.Contains("--" + name)) ?? "lobby", 240);
 }
 if (!args.Contains("--keep") && Directory.GetParent(run)!.FullName == work.FullName)

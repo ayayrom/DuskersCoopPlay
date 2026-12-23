@@ -62,8 +62,9 @@ namespace CoopPlay
             {
                 if (!World.IsLoaded) return;
                 if (!game.AllReady) command.Cancel("Waiting for players.");
-                else if (Guest || command.Name == "navigate" || command.Name == "nav" || command.Name == "stop")
-                    controls.Command(command);
+                else if (string.Equals(command.Name, "coop", StringComparison.OrdinalIgnoreCase))
+                    command.Cancel("nav, stop, open, close, dock, generator, gather, tow, loot, swap and equipped upgrades.");
+                else controls.Command(command, game);
             });
             exit = MissionControl.ExitRequested.Subscribe(mod, request =>
             {
@@ -134,7 +135,8 @@ namespace CoopPlay
             }
             if (ConsoleWindow3.Instance == null) return;
             foreach (string line in value.Describe(game.Players).Split('\n'))
-                ConsoleWindow3.SendConsoleResponse(line, ConsoleMessageType.Healthy);
+                ConsoleWindow3.SendConsoleResponse(line, value.Kind == EventKind.CommandResult && value.Position != 0
+                    ? ConsoleMessageType.Warning : ConsoleMessageType.Healthy);
         }
 
         public void PrepareHost()
@@ -178,7 +180,7 @@ namespace CoopPlay
                 try { Follow(game.Slot); }
                 finally { following = false; }
             }
-            else game.ApplyOrders((slot, input) => GuestControls.Apply(input));
+            else game.ApplyOrders((slot, input) => OrderExecution.Apply(game, slot, input));
             Departure.Tick(game);
             if (game.Stage == Stage.Map && !World.IsLoaded)
             {

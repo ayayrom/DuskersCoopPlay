@@ -49,7 +49,7 @@ Deliver a fully synchronized Duskers campaign using the original game interface,
 - [x] Every player can pilot any available drone.
 - [x] Independent cameras and drone selection.
 - [x] Synchronize movement, rotation, velocity and collisions.
-- [ ] Synchronize automatic navigation.
+- [x] Synchronize automatic navigation.
 - [x] Allow simultaneous piloting of different drones.
 
 ### Pilot queue and automatic handoff
@@ -117,15 +117,15 @@ There are no acceptance prompts, forced takeovers or inactivity timers. The curr
 
 ## Phase 7 — Shared terminal
 
-- [ ] Native terminal access for every player.
-- [ ] Synchronized navigation commands.
-- [ ] Synchronized door and airlock commands.
-- [ ] Synchronized upgrade commands.
-- [ ] Synchronized gathering, towing and salvage.
-- [ ] Host validation of gameplay commands.
-- [ ] Respect active pilot assignments for movement commands.
-- [ ] Prevent duplicate command execution.
-- [ ] Synchronize relevant command results.
+- [x] Native terminal access for every player.
+- [x] Synchronized navigation commands.
+- [x] Synchronized door and airlock commands.
+- [x] Synchronized upgrade commands.
+- [x] Synchronized gathering, towing and salvage.
+- [x] Host validation of gameplay commands.
+- [x] Respect active pilot assignments for movement commands.
+- [x] Prevent duplicate command execution.
+- [x] Synchronize relevant command results.
 
 ## Phase 8 — Extraction and campaign persistence
 
@@ -215,3 +215,5 @@ Checked items beyond the 0.2.1 baseline require multiplayer evidence. Each game 
 - `--world` and `--world --four` boarded a generated ship with 15 rooms, 27 doors, four terminals, four defenses and a pump. The games matched generator connections, door and airlock state, discovery, scanning, sensor failures, security controls, a damaged and repaired gun, pressure loss, sealing, radiation cleanup, drone damage, revival and destruction, and a pause at 123 seconds. The four-player run also verified fuel extraction, scrap, a spawned salvage drone, scanner identity and cooldown after transfer, and redocking at A3. The probe sets generation rules and the host drives these actions. Terminal input and live combat are separate tests.
 
 - `--combat` and two `--combat --four` runs checked a host-only brute and sensor and radiation flags before mission readiness, spawned a patrol, slime and three-member swarm, blocked guest damage and spawns, and observed one projectile and a single seven-point hit. The games matched slime hibernation, enemy death, removal, replacement and the new patrol's position after native navigation. A socket test delivered 140 alternating combat events in order to three guests, with no duplicates after reconnect.
+
+- `--terminal --four` matched 16 native console results across all four processes. The host rejected a spectator's route privately. Guest commands opened and closed the bay, navigated, powered and disconnected a generator, gathered scrap, towed and released a disabled drone, looted and swapped a scanner, opened a door by label and interrupted a route. Two different players armed and disarmed the turret. Socket checks rejected a repeated sequence and an unauthorized swap.

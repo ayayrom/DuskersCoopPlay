@@ -11,7 +11,7 @@ namespace CoopPlay
 
     internal static class Protocol
     {
-        public const int Version = 6;
+        public const int Version = 7;
         public const int MaxWorld = 1024 * 1024;
         static readonly Encoding Utf8 = new UTF8Encoding(false, true);
 
@@ -55,6 +55,21 @@ namespace CoopPlay
             if (name.Length > max || name.IndexOfAny(new[] { '|', '=', ':', '<', '>', '\n', '\r', '\0' }) >= 0)
                 throw new InvalidDataException("Invalid gameplay name.");
             return name;
+        }
+
+        public static string Line(string message)
+        {
+            var result = new StringBuilder();
+            bool tag = false;
+            foreach (char c in message ?? "")
+            {
+                if (c == '\r' || c == '\n') break;
+                if (c == '<') tag = true;
+                if (!tag && !char.IsControl(c) && !char.IsSurrogate(c)) result.Append(c);
+                if (c == '>') tag = false;
+                if (result.Length >= 84) break;
+            }
+            return result.ToString().TrimEnd();
         }
 
         public static void Text(this BinaryWriter writer, string value)
@@ -244,7 +259,12 @@ namespace CoopPlay
         public int Sequence, Epoch, Ship, Drone, Revision, Buttons;
         public PilotRequest Request;
         public Order Command;
-        public int Target, OrderDrone, OrderRevision;
+        public int Target, OrderDrone, OrderRevision, TargetRevision, SourceSlot, TargetSlot;
+        public Option Option;
+        public bool RevisionCaptured;
+
+        public bool NeedsDrone => Command != Order.None && Command != Order.Open && Command != Order.Close &&
+            Command != Order.Dock && Command != Order.Survey && Command != Order.ShipScan && Command != Order.Defense;
         public void Write(BinaryWriter w)
         {
             w.Write(Sequence);
@@ -258,6 +278,10 @@ namespace CoopPlay
             w.Write((byte)OrderDrone);
             w.Write(OrderRevision);
             w.Write(Target);
+            w.Write(TargetRevision);
+            w.Write((byte)SourceSlot);
+            w.Write((byte)TargetSlot);
+            w.Write((byte)Option);
         }
 
         public static PilotInput Read(BinaryReader r)
@@ -267,11 +291,13 @@ namespace CoopPlay
                 Sequence = r.ReadInt32(), Epoch = r.ReadInt32(), Ship = r.ReadInt32(),
                 Request = (PilotRequest)r.ReadByte(), Drone = r.ReadByte(), Revision = r.ReadInt32(),
                 Buttons = r.ReadByte(), Command = (Order)r.ReadByte(), OrderDrone = r.ReadByte(),
-                OrderRevision = r.ReadInt32(), Target = r.ReadInt32()
+                OrderRevision = r.ReadInt32(), Target = r.ReadInt32(), TargetRevision = r.Range(0),
+                SourceSlot = r.ReadByte(), TargetSlot = r.ReadByte(), Option = (Option)r.ReadByte()
             };
             if (input.Sequence < 1 || input.Epoch < 0 || input.Revision < 0 || input.OrderRevision < 0 ||
                 input.Drone > PilotTable.Drones || input.OrderDrone > PilotTable.Drones ||
-                input.Buttons > 15 || input.Command > Order.Close || input.Request > PilotRequest.Drive ||
+                input.Buttons > 15 || input.Command > Order.Defense || input.Request > PilotRequest.Drive ||
+                input.Option > Option.Confirm || input.SourceSlot > 4 || input.TargetSlot > 4 ||
                 (input.Drone == 0) != (input.Request == PilotRequest.Schematic) ||
                 input.Buttons != 0 && input.Request != PilotRequest.Drive)
                 throw new InvalidDataException("Invalid controls.");
@@ -279,6 +305,12 @@ namespace CoopPlay
         }
     }
 
-    internal enum Order : byte { None, Navigate, Stop, GeneratorOn, GeneratorOff, Open, Close }
+    internal enum Order : byte
+    {
+        None, Navigate, NavigateDoor, Stop, Open, Close, Dock, Gather, Tow, TowEquipment, Loot, Swap,
+        Generator, Scan, Motion, Shield, Stealth, Sonic, Interface, Turret, Pry, Teleport, Repair,
+        Sensor, Lure, Trap, Stun, Mine, Probe, Survey, ShipScan, Defense
+    }
+    internal enum Option : byte { Default, On, Off, All, List, Pickup, Detonate, Safety, Confirm }
     internal enum Stage : byte { Loading, Map, Boarding, Mission, Exiting }
 }
