@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Reflection;
 using HarmonyLib;
+using DuskersAPI;
 
 namespace CoopPlay
 {
@@ -16,6 +17,7 @@ namespace CoopPlay
 
         internal static void Install(DuskersAPI.ModContext mod)
         {
+            FleetMenus.Install(mod);
             mod.Patch(typeof(Actions));
             mod.Patch(typeof(Selection));
             mod.Patch(typeof(StartMission));
@@ -40,12 +42,9 @@ namespace CoopPlay
             {
                 foreach (var method in Methods(typeof(GalaxyMapManager), "BoardOrTravelButtonPressed",
                     "ExecuteBoardOrTravel", "ReadyButtonPressed", "BoardCurrentDungeon", "TravelToDungeon", "TravelToStarSystem",
-                    "JumpButtonPressed", "StarGateJumpResult", "ExternalConfirmJump", "CancelButtonPressed", "UpgradesButtonPressed",
-                    "ShipUpgradesButtonPressed", "ModificationsButtonPressed", "ChoosePrevPreset", "ChooseNextPreset",
+                    "JumpButtonPressed", "StarGateJumpResult", "ExternalConfirmJump", "CancelButtonPressed", "ChoosePrevPreset", "ChooseNextPreset",
                     "PauseMenuReset", "PauseMenuFullReset")) yield return method;
-                foreach (var method in Methods(typeof(BoardingConfigUi), "BoardShip", "SwapDroneSlots",
-                    "ProcessKeyPressesForBoardSection", "ProcessKeyPressesForUpperSection",
-                    "ProcessKeyPressesForLowerSection")) yield return method;
+                foreach (var method in Methods(typeof(BoardingConfigUi), "BoardShip")) yield return method;
                 foreach (var method in Methods(typeof(UniverseMapManager), "BeginJumpToGalaxy",
                     "BeginTravelMode", "JumpToHighlightedNode", "AttemptViewGalaxy")) yield return method;
             }
@@ -54,18 +53,23 @@ namespace CoopPlay
             static bool Prefix() => HostAction;
         }
 
+        internal static bool Browse => Game != null && !Game.Hosting && Game.AllReady &&
+            Game.Stage == Stage.Map && !Travel.IsMoving && !Boarding.Preparing && !Game.FollowHost &&
+            Game.Views[0] != CrewView.Travel;
+
         [HarmonyPatch]
         static class Selection
         {
             static IEnumerable<MethodBase> TargetMethods()
             {
                 foreach (var method in Methods(typeof(GalaxyMapManager), "SetSelectedDungeon",
-                    "SetSelectedStarSystem", "SetMapState", "ShowStarSystemView")) yield return method;
+                    "SetSelectedStarSystem", "SetMapState", "ShowStarSystemView",
+                    "UpgradesButtonPressed", "ShipUpgradesButtonPressed", "ModificationsButtonPressed")) yield return method;
                 foreach (var method in Methods(typeof(UniverseMapManager), "set_selectedViewNode",
                     "set_selectedTravelNode", "MoveToNodeTravelMode")) yield return method;
             }
 
-            static bool Prefix() => HostAction || Map == null || Map != GalaxyMapManager.Instance;
+            static bool Prefix() => HostAction || Browse || Map == null || Map != GalaxyMapManager.Instance;
         }
 
         [HarmonyPatch(typeof(DungeonManager), "StartMission")]

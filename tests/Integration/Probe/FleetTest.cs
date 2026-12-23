@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using CoopPlay;
+using HarmonyLib;
 using DuskersAPI;
 using UnityEngine;
 
@@ -32,6 +33,9 @@ public sealed partial class Probe
         Ok(Boarding.Assign(Member(3), 5));
     }
 
+    CrewView Panel => Host ? CrewView.System : index == 1 ? CrewView.Modifications :
+        index == 2 ? CrewView.Ship : CrewView.Drones;
+
     void FleetTest()
     {
         Check(Session != null, "Session ended");
@@ -39,10 +43,90 @@ public sealed partial class Probe
         {
             case 4:
                 if (!Together("starting", FleetKey())) return;
-                if (Host) Ok(Boarding.Open());
+                Check(!Session.FollowHost, "Follow should be opt-in");
+                if (Host)
+                {
+                    Ok(Cargo.Set(Supply.Scrap, 8));
+                    var before = FleetOperations.State(GlobalSettings.GameState.ThePlayer);
+                    var buy = new FleetEdit(FleetAction.Craft, 0, 0, nameof(CraftGeneratorMod));
+                    Check(!FleetOperations.Apply(new[] { buy, buy }, before), "Accepted an unaffordable batch");
+                    Check(Protocol.Matches(before, FleetOperations.State(GlobalSettings.GameState.ThePlayer)),
+                        "Failed purchase left a partial change");
+                }
+                else CrewNavigation.Toggle(Panel);
                 Next();
                 break;
             case 5:
+                if (!AllObserved("panels", Cargo.Get(Supply.Scrap) == 8)) return;
+                Check(CrewNavigation.Current == Panel, "Wrong independent view");
+                if (Host)
+                {
+                    int before = Cargo.Items.Length;
+                    Mark("items", before.ToString());
+                }
+                else if (index == 1)
+                {
+                    var ui = ModificationUI.Instance;
+                    ui.CraftingList.Refresh();
+                    var rows = Traverse.Create(ui.CraftingList).Field("craftingItems").GetValue<UIUpgradeItem[]>();
+                    var generator = Array.Find(rows, row => row.ModificationList.Exists(m => m is CraftGeneratorMod));
+                    Check(generator != null, "Native generator recipe missing");
+                    var queue = ui.QueueContainer.modList;
+                    Check(queue.AddBackendItem("craft", new CraftGeneratorMod(), false, generator), "Native recipe queue");
+                    Check(queue.Execute() && Session.Editing, "Guest execution bypassed host");
+                }
+                else Check(Session.RequestFleet(new FleetEdit(FleetAction.Craft, 0, 0, nameof(CraftGeneratorMod))),
+                    "Purchase request");
+                Next();
+                break;
+            case 6:
+                if (Session.Editing || !Seen("items") || Cargo.Get(Supply.Scrap) != 0) return;
+                Check(Cargo.Items.Length == int.Parse(ReadMarker("items")) + 1, "Duplicate purchase");
+                Check(CrewNavigation.Current == Panel, "Edit moved another player");
+                if (!Together("purchase", FleetKey())) return;
+                if (Host) Ok(Boarding.Open());
+                Next();
+                break;
+            case 7:
+                if (!Boarding.Preparing || Session.Stage != Stage.Boarding || !Session.AllReady) return;
+                if (!Host)
+                {
+                    AccessTools.Method(typeof(GalaxyMapManager), "CancelButtonPressed").Invoke(GalaxyMapManager.Instance, null);
+                    BoardingConfigUi.Instance.IsVisible = false;
+                    Check(Boarding.Preparing && BoardingConfigUi.Instance.IsVisible, "Guest dismissed boarding");
+                }
+                if (!Together("forced")) return;
+                if (index == 1) AccessTools.Method(typeof(BoardingConfigUi), "SwapDroneSlots")
+                    .Invoke(BoardingConfigUi.Instance, new object[] { 2, 4 });
+                Next();
+                break;
+            case 8:
+                if (Member(5) == null || !Together("arranged", FleetKey())) return;
+                if (index == 1) Disconnect(Session);
+                Next();
+                break;
+            case 9:
+                if (Session.Reconnecting || Session.Count != count || !Session.AllReady ||
+                    (index <= 1 && Session.Reconnects == 0)) return;
+                Check(Boarding.Preparing && BoardingConfigUi.Instance.IsVisible, "Rejoin lost boarding");
+                if (!Together("rejoin")) return;
+                if (Host)
+                {
+                    Ok(Boarding.Assign(Member(5), 3));
+                    AccessTools.Method(typeof(GalaxyMapManager), "CancelButtonPressed").Invoke(GalaxyMapManager.Instance, null);
+                    CrewNavigation.Dismiss();
+                }
+                Next();
+                break;
+            case 10:
+                if (!Session.AllReady || Session.Stage != Stage.Map || Member(3) == null ||
+                    CrewNavigation.Current != Panel || !Together("restored")) return;
+                Check(!Session.FollowHost, "Lost follow preference");
+                Log("Independent panels, concurrent crafting, forced loadout, rejoin and cancellation passed");
+                if (Host) Ok(Boarding.Open());
+                Next();
+                break;
+            case 11:
                 if (!Boarding.Preparing || Session.Stage != Stage.Boarding || !Session.AllReady) return;
                 if (!Host)
                 {
@@ -53,7 +137,7 @@ public sealed partial class Probe
                 if (Host) Refit();
                 Next();
                 break;
-            case 6:
+            case 12:
                 if (Member(1)?.DroneName != "Pioneer" || Member(5) == null || Cargo.Get(Supply.Scrap) != 31) return;
                 var sensor = Member(1).Upgrades[1];
                 Check(Member(1).CurrentHitPoints == 45 && sensor.NumMissions == 3 &&
@@ -68,7 +152,7 @@ public sealed partial class Probe
                 Log("Matching ships, resources, cargo, reserve, repairs and loadouts");
                 Next();
                 break;
-            case 7:
+            case 13:
                 if (!World.IsLoaded || !GlobalSettings.MissionStarted || !Session.AllReady || frames < 100) return;
                 var first = World.FindDrone(1);
                 Check(World.Drones.Length == 2 && first.Name == "Pioneer" && first.MaxHealth == first.Health, "Deployment");

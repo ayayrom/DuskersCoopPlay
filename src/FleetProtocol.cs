@@ -1,0 +1,142 @@
+using System;
+using System.IO;
+
+namespace CoopPlay
+{
+    internal enum CrewView : byte { System, Galaxy, Universe, Modifications, Ship, Drones, Boarding, Travel }
+    internal enum FleetAction : byte { Assign, Equip, Store, InstallShip, StoreShip, Modify, Craft, Scrap, Rename }
+
+    // References are indices into one particular fleet revision. Never accept
+    // equipment definitions, prices, balances or arbitrary methods from a guest.
+    internal struct FleetEdit
+    {
+        public FleetAction Action;
+        public int Target, Slot;
+        public string Detail;
+
+        public FleetEdit(FleetAction action, int target, int slot = 0, string detail = "")
+        {
+            Action = action;
+            Target = target;
+            Slot = slot;
+            Detail = detail;
+        }
+
+        public void Write(BinaryWriter w)
+        {
+            w.Write((byte)Action);
+            w.Write(Target);
+            w.Write(Slot);
+            w.Text(Detail);
+        }
+
+        public static FleetEdit Read(BinaryReader r)
+        {
+            var action = (FleetAction)r.ReadByte();
+            if (action > FleetAction.Rename) throw new InvalidDataException("Unknown fleet action.");
+            return new FleetEdit(action, r.Range(0, 1024), r.Range(0, 256), r.GameName(48));
+        }
+    }
+
+    internal sealed partial class Session
+    {
+        public readonly CrewView[] Views = new CrewView[PilotTable.Slots];
+        public bool FollowHost { get; set; }
+        public int FleetRevision { get; private set; }
+        public int FleetEditor { get; private set; }
+        public bool Editing => pending != null;
+        internal bool ApplyingSnapshot { get; set; }
+        public string FleetNotice;
+        public Func<int, FleetEdit[], bool> ExecuteFleet;
+        FleetEdit[] pending;
+        int transaction, editRevision, editEpoch;
+        internal const int MaxEdits = 8;
+
+        public bool RequestFleet(params FleetEdit[] edits)
+        {
+            if (Hosting || !AllReady || Editing || ApplyingSnapshot || Views[0] == CrewView.Travel ||
+                (Stage != Stage.Map && Stage != Stage.Boarding) || edits.Length == 0 || edits.Length > MaxEdits) return false;
+            pending = edits;
+            editEpoch = Epoch;
+            editRevision = FleetRevision;
+            transaction++;
+            nextWrite = 0;
+            return true;
+        }
+
+        public void FleetChanged(int editor)
+        {
+            if (!Hosting) throw new InvalidOperationException();
+            FleetRevision++;
+            FleetEditor = editor;
+            nextWrite = 0;
+        }
+
+        static CrewView ReadView(BinaryReader r)
+        {
+            var view = (CrewView)r.ReadByte();
+            if (view > CrewView.Travel) throw new InvalidDataException("Unknown crew view.");
+            return view;
+        }
+
+        void WriteEdit(BinaryWriter w)
+        {
+            w.Write((byte)Views[Slot]);
+            w.Write(Editing ? transaction : 0);
+            if (!Editing) return;
+            w.Write(editRevision);
+            w.Write((byte)pending.Length);
+            foreach (var edit in pending) edit.Write(w);
+        }
+
+        void ReceiveEdit(int slot, int epoch, BinaryReader r)
+        {
+            Views[slot] = ReadView(r);
+            int id = r.Range(0);
+            if (id == 0) return;
+            int revision = r.Range(0);
+            int count = r.ReadByte();
+            if (count < 1 || count > MaxEdits) throw new InvalidDataException("Invalid edit count.");
+            var edits = new FleetEdit[count];
+            for (int i = 0; i < count; i++) edits[i] = FleetEdit.Read(r);
+            if (r.BaseStream.Position != r.BaseStream.Length) throw new InvalidDataException("Trailing fleet data.");
+            var state = states[slot];
+            if (id <= state.Transaction) return;
+            state.Transaction = id;
+            state.Accepted = false;
+            if (epoch != Epoch || !AllReady || revision != FleetRevision ||
+                (Stage != Stage.Map && Stage != Stage.Boarding)) return;
+            if (Stage == Stage.Boarding)
+                foreach (var edit in edits)
+                    if (edit.Action != FleetAction.Assign && edit.Action != FleetAction.Equip &&
+                        edit.Action != FleetAction.Store) return;
+            state.Accepted = ExecuteFleet != null && ExecuteFleet(slot, edits);
+        }
+
+        void PublishFleet(int slot, BinaryWriter w)
+        {
+            for (int i = 0; i < Views.Length; i++) w.Write((byte)Views[i]);
+            w.Write(FleetRevision);
+            w.Write((byte)FleetEditor);
+            w.Write(states[slot].Transaction);
+            w.Write(states[slot].Accepted);
+        }
+
+        void ReadFleet(BinaryReader r)
+        {
+            for (int i = 0; i < Views.Length; i++)
+            {
+                var view = ReadView(r);
+                if (i != Slot) Views[i] = view;
+            }
+            FleetRevision = r.Range(FleetRevision);
+            FleetEditor = r.ReadByte();
+            if (FleetEditor >= Players.Length) throw new InvalidDataException("Invalid editor.");
+            int ack = r.Range(0, transaction);
+            bool ok = r.ReadBoolean();
+            if (!Editing || (editEpoch == Epoch && ack < transaction)) return;
+            pending = null;
+            if (ack != transaction || !ok) FleetNotice = "Fleet edit declined. Check the current loadout and supplies.";
+        }
+    }
+}

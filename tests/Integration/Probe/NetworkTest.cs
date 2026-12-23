@@ -21,8 +21,7 @@ public sealed partial class Probe
     static void Disconnect(Session session)
     {
         var links = (List<Peer>)AccessTools.Field(typeof(Session), "peers").GetValue(session);
-        var socket = (Socket)AccessTools.Field(typeof(Peer), "socket").GetValue(links[0]);
-        socket.Shutdown(SocketShutdown.Both);
+        ((LanLink)links[0].Link).Socket.Shutdown(SocketShutdown.Both);
     }
 
     void Recovery()

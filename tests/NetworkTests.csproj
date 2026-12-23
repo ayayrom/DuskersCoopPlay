@@ -6,6 +6,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Remove="Integration/**/*.cs" />
+    <Compile Include="../src/FleetProtocol.cs;../src/Transport.cs;../src/RelayTransport.cs;../src/EosNative.cs;../src/SteamInvites.cs" />
     <Compile Include="../src/Session.cs;../src/SyncPause.cs;../src/Protocol.cs;../src/PilotTable.cs;../src/WorldEvent.cs" />
   </ItemGroup>
 </Project>

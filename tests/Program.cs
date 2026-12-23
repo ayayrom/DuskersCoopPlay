@@ -23,6 +23,8 @@ static int FreePort()
 
 const string ip = "127.0.0.1";
 PilotTests.Run();
+RelayTests.Run();
+SteamTests.Run();
 using (var stream = new MemoryStream())
 using (var output = new BinaryWriter(stream))
 using (var input = new BinaryReader(stream))
@@ -204,6 +206,8 @@ peers[0].Write(Packet.Input, w =>
     w.Write(0);
     w.Write(true);
     w.Write(false);
+    w.Write((byte)CrewView.System);
+    w.Write(0);
 });
 Pump(() => host.RejectedInputs > rejected);
 host.ApplyOrders((_, _) => throw new Exception("Repeated command sequence accepted"));
@@ -216,9 +220,7 @@ Pump(() => {
     host.ApplyOrders((_, _) => throw new Exception("Swap took equipment from another pilot"));
     return events[3].Any(e => e.Kind == EventKind.CommandResult && e.Position == 1);
 });
-var transport = (Socket)typeof(Peer).GetField("socket", System.Reflection.BindingFlags.Instance |
-    System.Reflection.BindingFlags.NonPublic)!.GetValue(peers[0])!;
-transport.Shutdown(SocketShutdown.Both);
+((LanLink)peers[0].Link).Socket.Shutdown(SocketShutdown.Both);
 controls[1] = new PilotInput { Ship = 42 };
 Pump(() => host.Count == 3 && host.Pilots.Owner(2) == 2 && owner.Reconnecting);
 Pump(() => host.Count == 4 && owner.Reconnects == 1 && snapshots == 5);

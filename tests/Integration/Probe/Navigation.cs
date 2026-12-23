@@ -42,11 +42,13 @@ public sealed partial class Probe
                 {
                     var dock = Maps.SelectedShip;
                     Check(!Boarding.Open().Succeeded && !Boarding.Preparing, "Guest opened boarding");
-                    Check(!Maps.Select(next).Succeeded && Maps.SelectedShip == dock, "Guest selected ship");
+                    Ok(Maps.Select(next));
+                    Check(Maps.SelectedShip == next, "Guest could not browse");
                     Travel.Visit(next);
                     Check(!Travel.IsMoving && player.CurrentDockedDungeon == dock && Campaign.DaysAlive == day,
                         "Guest started ship travel");
-                    Check(!Maps.SwitchTo(GalaxyMapState.Universe).Succeeded, "Guest opened universe");
+                    Ok(Maps.SwitchTo(GalaxyMapState.Universe));
+                    Session.FollowHost = true;
                 }
                 if (!Together("denied", shipTarget + "/" + Balances())) return;
                 if (Host) Ok(Maps.Select(next));

@@ -1,21 +1,30 @@
-# CoopPlay 0.3.0
+# CoopPlay 0.5.1
 
-Play a shared Duskers campaign with up to four operators. Each player uses their own copy of the game, with its original menus, schematic, drone cameras and terminal. The host manages the campaign, runs the simulation and owns the resumable save.
+Play a shared Duskers campaign with up to four operators. Everyone can manage the fleet, fly drones and use their own map and cameras. The host runs the simulation, controls travel, boarding and extraction, and owns the save.
 
 ## Install
 
-1. Close Duskers. Install BepInEx 5 and [DuskersAPI](https://github.com/ayayrom/DuskersAPI) 1.0.0 for Duskers 1.205 on each machine. Use the same builds and gameplay mods.
-2. Merge the release archive's `BepInEx` folder into the game directory. Keep one copy at `BepInEx/plugins/CoopPlay/CoopPlay.dll`.
+1. Close Duskers. Install BepInEx 5 and DuskersAPI 1.0.0 for Duskers 1.205 on each machine. Use the same builds and gameplay mods. For builds without Steamworks, use the adjacent DuskersAPI checkout with the optional Steam stats check.
+2. Keep one copy of the plugin at `BepInEx/plugins/CoopPlay/CoopPlay.dll`. Protocol 9 requires matching versions.
 3. Launch Duskers and check F3 for both plugins. If you use a named plugin selection, enable both and restart.
 
-This is an experimental direct-connect build. Use a trusted LAN or private VPN. The password is optional and checked with a fresh challenge. Traffic, including the reconnect token, is unencrypted. The mod does not open firewall ports or provide a public server list. Protocol 8 requires matching versions.
+**Private online play requires a configured EOS product and native libraries.** See [native setup and release checks](native/README.md). Live Steam and Epic interoperability still needs verification. LAN works without the SDK.
 
 ## Connect
 
-1. Choose **Online Play** on the main menu. Use the displayed shortcuts or the arrow keys and Enter. Edit **Name** (N), **Address** (A), **Port** (P) and **Password** (W). Select a set password again to clear it.
-2. The host enters their own reachable IPv4 address and chooses **Host Lobby** (F5). Guests use that same address, TCP port and password and choose **Join Lobby** (F6). The default port is 27835. The default address `127.0.0.1` only works on the same computer.
-3. Check the roster. The host chooses **Start Game** (S) for a new campaign or **Resume** (R) for the displayed save. Use **Cycle saves** (C) to see other hosted campaigns. Back leaves the lobby.
-4. Read and dismiss local logs and prompts. The loading screen shows how many operators are ready. The host selects destinations, manages the fleet, prepares loadouts, boards and initiates extraction. Everyone must dismiss the mission report before returning to the map.
+Choose **Online Play** at the main menu. Set your name with **N** and an optional password with **W**. Select a set password again to clear it.
+
+- **Private online** is the default. Press **H** to host. Wait for the roster and share the 20-character code privately. Press **J** to enter a code and join. Both players use the same password. EOS Connect uses a device identity. If the relay is unavailable, private play stops.
+- **Steam invitations** are available in the private lobby when Steamworks is active. Cycle online friends with **T** and invite the selected friend with **I**. Accepting an invitation fills in the code at the main menu. Enter any password separately, then press **J** to confirm.
+- **LAN / Direct** is a separate mode selected with **L**. Enter the host's reachable IPv4 address with **A** and TCP port with **P** (default 27835). Use **F5** to host or **F6** to join. The default address 127.0.0.1 works only on one machine. Use a trusted LAN or private VPN. Direct connections reveal addresses and carry unencrypted traffic, including the reconnect token.
+
+Check the roster. The host starts a new campaign with **S** or resumes the displayed save with **R**. Use **C** to cycle saves. Back leaves the lobby. Everyone dismisses their own mission logs, prompts and reports.
+
+## Manage the campaign
+
+Guests browse independently by default. **F** toggles Follow Host while browsing. The crew panel shows each operator's view. Use the native Modifications, Drone Config and Ship Config screens to spend shared scrap, repair, craft, equip and store items. Guests can submit up to eight modifications per batch. Wait for the host's automatic result before sending another edit. If the fleet changed while you were editing, review the refreshed selection and retry.
+
+Travel temporarily takes over the map. Opening boarding discards unconfirmed changes and brings everyone into the same loadout. Everyone can swap drones and their equipment. Only the host can cancel or launch. Cancellation restores the previous guest view where possible. The final loadout travels with the synchronized mission start.
 
 Each launch uses a dedicated directory under the DuskersAPI profile's `CoopPlay` folder. Keep the host's entire directory for later sessions. Return to the main menu to restore the ordinary modded profile. A completed game-over run stays on disk and leaves the resume list. Guest profiles never appear as hosted saves.
 
@@ -58,9 +67,9 @@ dotnet run -c Release --project tests
 dotnet run -c Release --project tests/Integration/Runner -- --four --mission
 ```
 
-The first suite uses TCP sockets without launching Duskers. The integration runner launches two isolated game copies by default, or four with `--four`. It redirects each test profile, checks the vanilla save sentinel and inspects game and plugin logs. It retains failed runs under `obj/games`. Use `--keep` to retain a successful run.
+The first suite uses loopback TCP and a simulated ordered packet relay without launching Duskers. It checks a 512 KiB snapshot, back pressure, dropped connections, stale edits and error handling. The integration runner launches two isolated game copies by default, or four with `--four`. It redirects each test profile, checks the vanilla save sentinel and inspects game and plugin logs. It retains failed runs under `obj/games`. Use `--keep` to retain a successful run.
 
-Choose one scenario per invocation. The default covers the lobby. Use `--travel`, `--galaxy`, `--gate-resume`, `--fleet`, `--resume`, `--mission`, `--motion`, `--queue`, `--world`, `--combat`, `--equipment`, `--terminal`, `--campaign`, `--ending`, `--offline`, `--recovery`, `--catchup`, `--impaired` or `--soak`. The catch-up test stalls a guest during play and disconnects them during extraction and travel. The impaired link uses a private loopback relay with delayed and dropped datagrams. The stability test runs for a real hour. All of these scenarios run on one machine.
+Choose one scenario per invocation. The default covers the lobby. Use `--travel`, `--galaxy`, `--gate-resume`, `--fleet`, `--resume`, `--mission`, `--motion`, `--queue`, `--world`, `--combat`, `--equipment`, `--terminal`, `--campaign`, `--ending`, `--offline`, `--recovery`, `--catchup`, `--impaired` or `--soak`. Use `--fleet --four` to exercise four independent panels, competing purchases and forced boarding. Use `--resume` to verify a guest repair, purchase and equipment change after restarting. Add `--no-steam` to hide two optional Steam types inside the runner's disposable game copies. The catch-up test stalls a guest during play and disconnects them during extraction and travel. The impaired link uses a private loopback relay with delayed and dropped datagrams. The stability test runs for a real hour. All of these scenarios run on one machine.
 
 Use `--expedition` to cross a stargate, close all games, resume from the other side and test three generated derelicts using the game's normal generation settings.
 

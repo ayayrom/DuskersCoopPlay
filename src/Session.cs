@@ -1,17 +1,18 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
-using System.Net;
 using System.Net.Sockets;
 
 namespace CoopPlay
 {
     internal sealed partial class Session : IDisposable
     {
-        // The slot and event stream outlive a TCP connection. Reconnecting never
+        // The slot and event stream outlive a connection. Reconnecting never
         // restores a pilot assignment, and old input numbers cannot be replayed.
         sealed class PlayerState
         {
+            public int Transaction;
+            public bool Accepted;
             public string Name;
             public byte[] Key;
             public int Sequence, LastEvent, Discarded, Applied;
@@ -43,12 +44,11 @@ namespace CoopPlay
         }
 
         readonly string player, password;
-        readonly IPEndPoint target;
+        readonly ITransport transport;
         readonly List<Peer> peers = new List<Peer>();
         readonly PlayerState[] states = new PlayerState[PilotTable.Slots];
         readonly Queue<PendingOrder> orders = new Queue<PendingOrder>();
         readonly float[] sentAt = new float[256];
-        Socket listener;
         byte[] key, snapshot;
         float nextWrite, retryUntil, retryAt;
         int sequence, lastEvent, readyMask, snapshotVersion, currentSystem, currentGalaxy;
@@ -105,24 +105,19 @@ namespace CoopPlay
         }
 
         public Session(bool host, string address, int port, string player, string password, float now)
+            : this(host, new LanTransport(host, address, port), player, password, now) { }
+
+        public Session(bool host, ITransport transport, string player, string password, float now)
         {
             Hosting = host;
             sampledAt = now;
-            this.player = Protocol.Name(player);
+            this.transport = transport;
             this.password = password;
-            IPAddress ip;
-            if (!IPAddress.TryParse(address.Trim(), out ip) || ip.AddressFamily != AddressFamily.InterNetwork ||
-                ip.Equals(IPAddress.Any) || port < 1 || port > 65535)
-                throw new ArgumentException("Use a specific IPv4 address and port 1-65535.");
-            target = new IPEndPoint(ip, port);
             Pilots = new PilotTable(Notify);
-            if (!host) { Connect(now); return; }
             try
             {
-                listener = NewSocket();
-                listener.Bind(target);
-                listener.Listen(4);
-                listener.Blocking = false;
+                this.player = Protocol.Name(player);
+                if (!host) return;
                 states[0] = new PlayerState { Name = this.player };
                 Players[0] = this.player;
                 Locked = password.Length > 0;
@@ -130,12 +125,12 @@ namespace CoopPlay
             catch { Dispose(); throw; }
         }
 
-        static Socket NewSocket() => new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
-        void Connect(float now) => peers.Add(new Peer(NewSocket(), now, target));
+        public bool Connected => transport.Ready && Joined;
+        void Connect(float now) => peers.Add(new Peer(transport.Connect(), now, true));
 
         public void Start(int seed)
         {
-            if (!Hosting || Started || seed <= 0) throw new InvalidOperationException("Only the host can start.");
+            if (!Hosting || !Connected || Started || seed <= 0) throw new InvalidOperationException("Only the host can start.");
             Seed = seed;
             nextWrite = 0;
         }
@@ -225,8 +220,10 @@ namespace CoopPlay
 
         void Accept(float now)
         {
-            if (listener == null || peers.Count >= 8 || !listener.Poll(0, SelectMode.SelectRead)) return;
-            var peer = new Peer(listener.Accept(), now);
+            if (!Hosting || peers.Count >= 8) return;
+            var link = transport.Accept();
+            if (link == null) return;
+            var peer = new Peer(link, now);
             peers.Add(peer);
             peer.Challenge = Protocol.Nonce();
             peer.Write(Packet.Challenge, w => { w.Write(Protocol.Version); w.Write(peer.Challenge); });
@@ -278,12 +275,19 @@ namespace CoopPlay
             var state = states[p.Slot];
             if (ack < 0 || ack > state.LastEvent || tick < 0 || tick > TickNumber)
                 throw new InvalidDataException("Invalid acknowledgement.");
-            if (input.Sequence <= state.Sequence) { RejectedInputs++; return; }
+            if (input.Sequence <= state.Sequence)
+            {
+                RejectedInputs++;
+                // Discard the optional fleet request along with the stale input.
+                r.BaseStream.Position = r.BaseStream.Length;
+                return;
+            }
             state.Sequence = input.Sequence;
             if (tick > 0 && TickNumber - tick < sentAt.Length)
                 state.Latency = RoundTrip = Math.Max(0, now - sentAt[tick % sentAt.Length]);
             while (state.Pending.Count != 0 && state.Pending.Peek().Id <= ack) state.Pending.Dequeue();
             if (resync) { ResetStream(p); Resyncs++; }
+            ReceiveEdit(p.Slot, input.Epoch, r);
             if (!Started || input.Epoch != Epoch) return;
             if (applied > state.Applied)
             {
@@ -350,6 +354,7 @@ namespace CoopPlay
             Seed = seed;
             TickNumber = tick;
             Stage = stage;
+            ReadFleet(r);
             Ship = r.ReadInt32();
             readyMask = r.ReadByte();
             int checkpoint = r.Range(0, tick);
@@ -399,6 +404,7 @@ namespace CoopPlay
             w.Write(TickNumber);
             w.Write(Epoch);
             w.Write((byte)Stage);
+            PublishFleet(p.Slot, w);
             w.Write(Ship);
             w.Write((byte)readyMask);
             w.Write(pauseTick);
@@ -523,6 +529,9 @@ namespace CoopPlay
 
         public void Tick(float now, Func<PilotInput> controls, Action<BinaryWriter> publish, Action<BinaryReader> receive)
         {
+            transport.Poll(now);
+            if (!transport.Ready) return;
+            if (!Hosting && !Reconnecting && peers.Count == 0) Connect(now);
             if (now - sampledAt >= 1)
             {
                 long sent = closedSent, received = closedReceived;
@@ -546,7 +555,7 @@ namespace CoopPlay
                 if (peers.Count == 0 && now >= retryAt)
                 {
                     try { Connect(now); }
-                    catch (SocketException) { retryAt = now + 1; }
+                    catch (Exception e) when (SocketFailure(e)) { retryAt = now + 1; }
                 }
             }
             Accept(now);
@@ -607,19 +616,20 @@ namespace CoopPlay
                         w.Write(lastEvent);
                         w.Write(ready);
                         w.Write(requested);
+                        WriteEdit(w);
                     });
                     requested = false;
                 }
                 try { p.Flush(); }
-                catch (SocketException) when (Hosting || Started) { Drop(p, now); }
+                catch (Exception e) when ((Hosting || Started) && SocketFailure(e)) { Drop(p, now); }
             }
         }
 
         public void Dispose()
         {
-            listener?.Close();
             foreach (var peer in peers) peer.Dispose();
             peers.Clear();
+            transport.Dispose();
         }
     }
 }

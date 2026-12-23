@@ -56,6 +56,27 @@ public sealed partial class Probe
                 break;
             case 5:
                 if (Member(1)?.DroneName != "Pioneer" || Cargo.Get(Supply.Reserve) != 30 || !Together("ready")) return;
+                if (index == 1)
+                {
+                    var repair = new FleetEdit(FleetAction.Modify, FleetOperations.Index(Member(1)), 0, nameof(RepairHpMod));
+                    Check(Session.RequestFleet(repair, new FleetEdit(FleetAction.Craft, 0, 0, nameof(CraftGeneratorMod))),
+                        "Could not request refit");
+                }
+                Next();
+                break;
+            case 6:
+                if (Session.Editing || Member(1).CurrentHitPoints <= 45 || Cargo.Get(Supply.Scrap) != 22 ||
+                    !Together("guest-repair", FleetKey())) return;
+                if (index == 1)
+                {
+                    var scanner = Cargo.Items.OfType<ScannerUpgrade>().First();
+                    Check(Session.RequestFleet(new FleetEdit(FleetAction.Equip, FleetOperations.Index(scanner), 2)),
+                        "Could not equip scanner");
+                }
+                Next();
+                break;
+            case 7:
+                if (!Member(2).Upgrades.Any(item => item is ScannerUpgrade) || !Together("guest-equipped", FleetKey())) return;
                 if (Host)
                 {
                     var ship = Travel.Routes(false, true).OrderBy(x => x.Days).First().Destination;
@@ -64,7 +85,7 @@ public sealed partial class Probe
                 }
                 Next();
                 break;
-            case 6:
+            case 8:
                 if (Campaign.DaysAlive <= 0 || Time.realtimeSinceStartup - started < 1) return;
                 if (!Together("state", SaveKey())) return;
                 Log("Saved " + SaveKey());

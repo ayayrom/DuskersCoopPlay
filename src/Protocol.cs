@@ -1,7 +1,5 @@
 using System;
 using System.IO;
-using System.Net;
-using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text;
 
@@ -11,7 +9,7 @@ namespace CoopPlay
 
     internal static class Protocol
     {
-        public const int Version = 8;
+        public const int Version = 9;
         public const int MaxWorld = 1024 * 1024;
         static readonly Encoding Utf8 = new UTF8Encoding(false, true);
 
@@ -149,13 +147,12 @@ namespace CoopPlay
     // slow receiver accumulate an unbounded backlog of obsolete world positions.
     internal sealed class Peer : IDisposable
     {
-        readonly Socket socket;
+        internal readonly ILink Link;
         readonly int limit;
         byte[] input = new byte[512];
-        IAsyncResult connect;
         int received, sent;
         byte[] output;
-        public bool Busy => output != null || connect != null;
+        public bool Busy => output != null;
         public float Deadline;
         public byte[] Challenge;
         public string Name;
@@ -164,18 +161,11 @@ namespace CoopPlay
         public int SentEvent, Snapshot;
         public long BytesSent, BytesReceived;
 
-        public Peer(Socket socket, float now, IPEndPoint target = null)
+        public Peer(ILink link, float now, bool guest = false)
         {
-            this.socket = socket;
-            limit = target == null ? 508 : Protocol.MaxWorld;
-            Deadline = now + 10;
-            try
-            {
-                socket.NoDelay = true;
-                if (target != null) connect = socket.BeginConnect(target, null, null);
-                else socket.Blocking = false;
-            }
-            catch { socket.Close(); throw; }
+            Link = link;
+            limit = guest ? Protocol.MaxWorld : 508;
+            Deadline = now + 20;
         }
 
         public void Write(Packet type, Action<BinaryWriter> payload)
@@ -198,10 +188,7 @@ namespace CoopPlay
         public void Flush()
         {
             if (output == null) return;
-            SocketError error;
-            int count = socket.Send(output, sent, output.Length - sent, SocketFlags.None, out error);
-            if (error == SocketError.WouldBlock) return;
-            if (error != SocketError.Success) throw new SocketException((int)error);
+            int count = Link.Send(output, sent, output.Length - sent);
             sent += count;
             BytesSent += count;
             if (sent < output.Length) return;
@@ -212,13 +199,7 @@ namespace CoopPlay
         public void Pump(float now, Action<Packet, BinaryReader> handle)
         {
             if (now > Deadline) throw new IOException("Connection timed out.");
-            if (connect != null)
-            {
-                if (!connect.IsCompleted) return;
-                socket.EndConnect(connect);
-                socket.Blocking = false;
-                connect = null;
-            }
+            if (!Link.Connected) return;
             Flush();
             for (int i = 0; i < 16 && !Rejected; i++)
             {
@@ -241,17 +222,13 @@ namespace CoopPlay
 
         bool ReadTo(int end)
         {
-            SocketError error;
-            int count = socket.Receive(input, received, end - received, SocketFlags.None, out error);
-            if (error == SocketError.WouldBlock) return false;
-            if (error != SocketError.Success) throw new SocketException((int)error);
-            if (count == 0) throw new IOException("Disconnected.");
+            int count = Link.Receive(input, received, end - received);
             received += count;
             BytesReceived += count;
             return received == end;
         }
 
-        public void Dispose() => socket.Close();
+        public void Dispose() => Link.Dispose();
     }
 
     internal struct PilotInput

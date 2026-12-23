@@ -1,10 +1,19 @@
 # CoopPlay — Multiplayer Progression Checklist
 
-**0.3.0 status** — 99 of 100 checklist items have multiplayer or solo regression evidence on one PC. The two-computer session and LAN measurement remain open. Two earlier builds completed the hour-long test. The release build reached 59 full minutes before shutdown. See the [release checks](#release-checks-for-030) for conditions and limits.
+**0.5.1 development build** adds shared fleet transactions, independent views, protocol 9, a separate LAN mode, a native EOS bridge and optional Steam invitations. Local tests cover the game controls, simultaneous purchases, boarding, recovery, saves and a simulated relay. The [native release checks](native/README.md) remain open.
+
+### Local checks for 0.5.1
+
+- The .NET 3.5 Release build and the network suite passed. The simulated relay delivered a 512 KiB snapshot across more than 470 fragments, retried under back pressure and resumed boarding. The Steam callback test used a fake Steamworks binding.
+- `--fleet --four` opened three different guest panels while the host stayed on the map. The host rolled back an unaffordable batch. Three competing purchases spent eight scrap once. A guest swapped a drone, reconnected during mandatory boarding and returned to the original panel on cancellation. Deployment matched on all four games.
+- `--resume` restored a guest repair, crafted generator and equipped scanner after closing and reopening both games. Travel, galaxy, queue, recovery, catch-up, impaired link and offline scenarios passed. The four-player camera run completed 160 switches per player.
+- `--mission --four --no-steam` passed with two Steam types hidden in disposable copies. The Windows fixture is 32-bit. The native EOS SDK and configured storefront accounts were unavailable, so the bridge build, live relay privacy and cross-storefront invitations remain unverified.
+
+**Historical 0.3.0 status** — 99 of 100 checklist items have multiplayer or solo regression evidence on one PC. The two-computer session and LAN measurement remain open. Two earlier builds completed the hour-long test. The release build reached 59 full minutes before shutdown. See the [release checks](#release-checks-for-030) for conditions and limits.
 
 ## Goal
 
-Deliver a fully synchronized Duskers campaign using the original game interface, with host-controlled navigation, shared missions, independent cameras and cooperative drone piloting.
+Deliver a fully synchronized Duskers campaign using the original game interface, with independent browsing, host-controlled travel, shared missions, independent cameras and cooperative drone piloting.
 
 ## Phase 1 — Online lobby
 
@@ -26,12 +35,12 @@ Deliver a fully synchronized Duskers campaign using the original game interface,
 - [x] Synchronize starting resources, drones and equipment.
 - [x] Maintain separate multiplayer saves.
 
-## Phase 3 — Host-only navigation
+## Phase 3 — Independent navigation
 
-- [x] Host-only universe selection.
-- [x] Host-only system selection.
-- [x] Host-only ship selection and travel.
-- [x] Mirror host navigation on every player's screen.
+- [x] Browse the universe, systems and ships independently.
+- [x] Allow guests to follow host navigation.
+- [x] Keep travel host-only.
+- [x] Apply shared fleet changes through host-validated requests.
 - [x] Synchronize fuel consumption and campaign time.
 - [x] Prevent guests from bypassing navigation restrictions.
 

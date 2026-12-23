@@ -157,11 +157,11 @@ public sealed partial class Probe : BaseUnityPlugin
             bool soaking = scenario == "soak" && step == 8;
             bool cameras = scenario == "cameras" && step == 7 || scenario == "solo-cameras" && step == 18;
             if (Time.realtimeSinceStartup - started > (soaking ? 3700 : cameras ? 260 : 45))
-                throw new TimeoutException("Step " + step + " " + Controls.Focus + " " + Maps.View);
+                throw new TimeoutException("Step " + step + " " + Maps.View);
             // Measure convergence from the very next frame, even on a slow display.
             if (frames < 10 && !(scenario == "motion" && step == 11)) return;
             if (!soaking && !cameras && step >= 3 && Session != null && frames % 450 == 0)
-                Log("Step " + step + " " + Controls.Focus + " " + Session.Stage + " " +
+                Log("Step " + step + " " + Session.Stage + " " +
                     Session.ReadyCount + "/" + Session.Count + " tick " + Session.TickNumber + " " +
                     Maps.View + " " + Maps.CurrentSystem?.InternalId + "/" + Maps.SelectedShip?.InternalId);
             if (cameras) CameraTest(scenario == "cameras");
@@ -202,6 +202,8 @@ public sealed partial class Probe : BaseUnityPlugin
                 Check(plugin != null, "Plugin missing");
                 Select(KeyCode.F9);
                 Check(GameMenus.Current.ActiveText == "Online Play", "Setup missing");
+                Check(Rows.Exists(row => row.Text?.underlyingMenuItem?.ShortcutKey == KeyCode.J), "Missing private play");
+                Select(KeyCode.L);
                 Edit(KeyCode.N, "Player " + index);
                 Edit(KeyCode.A, "127.0.0.1");
                 Edit(KeyCode.P, port);
@@ -242,6 +244,7 @@ public sealed partial class Probe : BaseUnityPlugin
                 string ship = Campaign.UniverseSeed + "/" + Maps.CurrentSystem.InternalId + "/" + Maps.SelectedShip.InternalId;
                 if (!Together("map", ship)) return;
                 Log("Native map " + ship + " " + Maps.SelectedShip.Name);
+                if (!Host && scenario != "fleet" && scenario != "travel") Session.FollowHost = true;
                 Session.Notification += OnMessage;
                 Next();
                 break;

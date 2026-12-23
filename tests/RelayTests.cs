@@ -1,0 +1,123 @@
+using CoopPlay;
+
+internal static class RelayTests
+{
+    sealed class Endpoint(int id) : IRelay
+    {
+        public readonly Queue<byte[]> Messages = new();
+        public readonly IntPtr Id = new(id);
+        public Endpoint Other;
+        public int Fragments;
+        public bool Fail, Block;
+        public IntPtr Owner => new(1);
+        public bool Tick() => Fail ? throw new IOException("No relay") : true;
+        public bool Send(IntPtr peer, byte[] packet, int length)
+        {
+            Check(peer == Other.Id && length <= 1100);
+            if (Block) return false;
+            Other.Messages.Enqueue(packet[..length]);
+            Fragments++;
+            return true;
+        }
+
+        public int Receive(out IntPtr peer, byte[] packet)
+        {
+            peer = Other.Id;
+            if (!Messages.TryDequeue(out var bytes)) return 0;
+            bytes.CopyTo(packet, 0);
+            return bytes.Length == 0 ? -1 : bytes.Length;
+        }
+        public void Close(IntPtr peer) { }
+        public void Dispose() { }
+    }
+
+    static void Check(bool condition)
+    {
+        if (!condition) throw new Exception("Relay assertion failed.");
+    }
+
+    public static void Run()
+    {
+        string code = JoinCode.Generate();
+        Check(JoinCode.Invitation(["Duskers", "+coopplay", code.ToLowerInvariant()]) == code);
+        Check(JoinCode.Invitation(["+coopplay", "127.0.0.1"]) == null);
+        Check(JoinCode.Parse(code + "0") == null);
+        try { new EosNative(true, code, _ => ""); throw new Exception("Missing EOS configuration accepted."); }
+        catch (IOException) { }
+
+        var a = new Endpoint(1);
+        var b = new Endpoint(2);
+        a.Other = b;
+        b.Other = a;
+        using var host = new Session(true, new RelayTransport(true, a, 0), "Host", "pw", 0);
+        using var guest = new Session(false, new RelayTransport(false, b, 0), "Guest", "pw", 0);
+        var snapshot = new byte[Protocol.MaxWorld / 2];
+        new Random(8).NextBytes(snapshot);
+        int snapshots = 0, edits = 0;
+        guest.ReceivedSnapshot += r => {
+            Check(snapshot.SequenceEqual(r.ReadBytes(snapshot.Length)));
+            snapshots++;
+        };
+        host.ExecuteFleet = (slot, batch) => {
+            Check(slot == 1 && batch.Single().Target == 2);
+            host.FleetChanged(slot);
+            edits++;
+            return true;
+        };
+        float now = 0;
+        void Tick()
+        {
+            now += .02f;
+            host.Tick(now, () => default, w => w.Write(73), null);
+            guest.Tick(now, () => default, null, r => Check(r.ReadInt32() == 73));
+        }
+        void Pump(Func<bool> done)
+        {
+            for (int i = 0; i < 500 && !done(); i++) Tick();
+            Check(done());
+        }
+
+        Pump(() => guest.Joined);
+        Check(!guest.FollowHost);
+        host.Start(10);
+        host.Begin(Stage.Map, 4);
+        host.SetSnapshot(snapshot);
+        host.Ready();
+        Pump(() => snapshots == 1);
+        Check(a.Fragments > 470);
+        guest.Ready();
+        guest.Views[1] = CrewView.Ship;
+        Pump(() => guest.AllReady && host.Views[1] == CrewView.Ship);
+        a.Block = true;
+        Check(guest.RequestFleet(new FleetEdit(FleetAction.Assign, 2, 3)));
+        Check(!guest.RequestFleet(new FleetEdit(FleetAction.Assign, 2, 4)));
+        for (int i = 0; i < 20; i++) Tick();
+        Check(edits == 1 && guest.Editing);
+        a.Block = false;
+        Pump(() => !guest.Editing);
+        Check(guest.FleetRevision == 1 && guest.FleetEditor == 1);
+        Check(guest.RequestFleet(new FleetEdit(FleetAction.Assign, 2, 4)));
+        host.FleetChanged(0);
+        Pump(() => !guest.Editing);
+        Check(edits == 1 && guest.FleetNotice != null);
+        Check(guest.RequestFleet(new FleetEdit(FleetAction.Assign, 2, 4)));
+        host.Begin(Stage.Boarding, 4);
+        host.Ready();
+        Pump(() => guest.Stage == Stage.Boarding && !guest.Editing);
+        guest.Ready();
+        Pump(() => guest.AllReady);
+        Check(guest.RequestFleet(new FleetEdit(FleetAction.Craft, 0, 0, "CraftGeneratorMod")));
+        Pump(() => !guest.Editing);
+        Check(edits == 1);
+        a.Messages.Enqueue([]);
+        b.Messages.Enqueue([]);
+        Pump(() => guest.Reconnects == 1 && snapshots == 2);
+        Check(guest.Stage == Stage.Boarding && !guest.AllReady);
+        guest.Ready();
+        Pump(() => guest.AllReady);
+        b.Fail = true;
+        try { Tick(); throw new Exception("Relay failure ignored."); }
+        catch (IOException ex) when (ex.Message == "No relay") { }
+        Console.WriteLine("Relay fragmentation, back pressure, reconnect, fail-closed errors, invitation codes and fleet conflicts passed.");
+    }
+}

@@ -17,7 +17,8 @@ namespace CoopPlay
 
         int hull, capacity, droneId, shipId;
         string name, model, variant;
-        float difficulty;
+        float difficulty, missionTime, failure, warning, restore, minimum, maximum, duration;
+        bool signalLost;
         CrewMember[] crew;
         Mount[] mounts;
         EquipmentState[] installed, cargo;
@@ -33,6 +34,14 @@ namespace CoopPlay
                 w.Text(ship.Definition.Key.name);
                 w.Text(ship.Definition.Value?.name);
                 w.Write(UniverseSaveFile.Get(ship.GroupKey, "DMIN", 0f));
+                w.Write(ship.TimeInMission);
+                w.Write(ship.TimeOfNextVideoLoss);
+                w.Write(ship.TimeOfNextWarningVideoLoss);
+                w.Write(ship.TimeOfNextVideoRestore);
+                w.Write(ship.TimeTilNextFailMin);
+                w.Write(ship.TimeTilNextFailMax);
+                w.Write(ship.VideoLossDuration);
+                w.Write(ship.VideoSignalLost);
                 w.Write(player.Inventory.MaxInventorySpace);
                 w.Write(UniverseSaveFile.Get("LAST_DU_ID", 1));
                 w.Write(UniverseSaveFile.Get("LAST_SU_ID", 1));
@@ -63,7 +72,10 @@ namespace CoopPlay
         {
             var frame = new FleetFrame {
                 hull = r.Range(1), name = r.GameName(), model = r.GameName(), variant = r.GameName(),
-                difficulty = r.Real(), capacity = r.Range(1, 256), droneId = r.Range(1), shipId = r.Range(1),
+                difficulty = r.Real(), missionTime = r.Real(0, 100000000), failure = r.Real(-1, 100000000),
+                warning = r.Real(-1, 100000000), restore = r.Real(-1, 100000000), minimum = r.Real(),
+                maximum = r.Real(), duration = r.Real(), signalLost = r.ReadBoolean(),
+                capacity = r.Range(1, 256), droneId = r.Range(1), shipId = r.Range(1),
                 mounts = new Mount[r.Size(32)]
             };
             for (int i = 0; i < frame.mounts.Length; i++)
@@ -92,6 +104,11 @@ namespace CoopPlay
         {
             if (!OnlineRun.Active || !NavigationGuard.Applying || World.IsLoaded)
                 throw new InvalidOperationException("Fleet updates require a guest map.");
+            Restore(player);
+        }
+
+        internal void Restore(LocalPlayer player)
+        {
             var definition = DungeonConfigurationManager.DungeonHelper.GetDungeonDefinition(
                 DungeonTypeEnum.Derelict, model, variant);
             if (definition.Key == null) throw new InvalidDataException("Unknown player ship.");
@@ -114,6 +131,20 @@ namespace CoopPlay
                 ship.Name = name;
                 ship.Definition = definition;
                 ship.UpdateCommonDifficultyValues(difficulty);
+                ship.TimeInMission = missionTime;
+                ship.TimeOfNextVideoLoss = failure;
+                ship.TimeOfNextWarningVideoLoss = warning;
+                ship.TimeOfNextVideoRestore = restore;
+                ship.TimeTilNextFailMin = minimum;
+                ship.TimeTilNextFailMax = maximum;
+                ship.VideoLossDuration = duration;
+                ship.VideoSignalLost = signalLost;
+                UniverseSaveFile.Save("PLAYER", "MTIME", missionTime);
+                UniverseSaveFile.Save("PLAYER", "FAIL_NXT", failure);
+                UniverseSaveFile.Save("PLAYER", "FAIL_NXT_WRN", warning);
+                UniverseSaveFile.Save("PLAYER", "RESTORE_NXT", restore);
+                UniverseSaveFile.Save("PLAYER", "FAIL_NXT_MIN", minimum);
+                UniverseSaveFile.Save("PLAYER", "FAIL_NXT_MAX", maximum);
                 UniverseSaveFile.Save("PLAYER", "SHIP_ID", ship.GroupKey);
                 UniverseSaveFile.Save("PLAYER", "DEFINITION", model);
                 UniverseSaveFile.Save("PLAYER", "CLASS", variant);

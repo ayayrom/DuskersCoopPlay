@@ -5,7 +5,7 @@ using UnityEngine;
 
 namespace CoopPlay
 {
-    [BepInPlugin("ayayrom.duskers.coopplay", "CoopPlay", "0.3.0")]
+    [BepInPlugin("ayayrom.duskers.coopplay", "CoopPlay", "0.5.1")]
     [BepInDependency(DuskersAPI.Plugin.PluginId, "1.0.0")]
     public sealed partial class Plugin : BaseUnityPlugin
     {
@@ -15,10 +15,16 @@ namespace CoopPlay
         readonly GameSync sync = new GameSync();
         bool launched, leftMenu, background;
         string disconnected;
+        bool lan;
+        string code = "";
+        readonly SteamInvites steam = new SteamInvites();
+        string Setting(string name) => Config.Bind("EOS", name, "", "EOS game client configuration").Value;
         string playerName = "Operator", address = "127.0.0.1", port = "27835", password = "";
 
         void Awake()
         {
+            foreach (string name in new[] { "ProductId", "SandboxId", "DeploymentId", "ClientId", "ClientSecret" })
+                Setting(name);
             mod = Mods.Register(this, "ayayrom", "Online co-op");
             Api.Ready.Subscribe(mod, version =>
             {
@@ -37,6 +43,7 @@ namespace CoopPlay
             {
                 if (menu.Kind != MenuKind.Main) return;
                 if (leftMenu) ReturnToMenu();
+                steam.Register();
                 var key = menu.Uses(KeyCode.F9) ? KeyCode.F10 : KeyCode.F9;
                 menu.Add(mod, "[" + key + "] Online Play", key, OpenLobby, "Host or join a co-op campaign");
             });
@@ -54,9 +61,18 @@ namespace CoopPlay
             if (session != null) return;
             try
             {
-                int number;
-                if (!int.TryParse(port, out number)) throw new ArgumentException("Enter a valid TCP port.");
-                session = new Session(hosting, address, number, playerName, password, Time.realtimeSinceStartup);
+                float now = Time.realtimeSinceStartup;
+                if (lan)
+                {
+                    if (!int.TryParse(port, out int number)) throw new ArgumentException("Enter a valid TCP port.");
+                    session = new Session(hosting, address, number, playerName, password, now);
+                }
+                else
+                {
+                    code = hosting ? JoinCode.Generate() : JoinCode.Parse(code) ?? "";
+                    var relay = new EosNative(hosting, code, Setting);
+                    session = new Session(hosting, new RelayTransport(hosting, relay, now), playerName, password, now);
+                }
                 session.ReceivedSnapshot += sync.ReadSnapshot;
                 background = Application.runInBackground;
                 Application.runInBackground = true;
@@ -69,7 +85,7 @@ namespace CoopPlay
 
         void StartGame(CampaignSlot selected = null)
         {
-            if (session == null || !session.Hosting || session.Started) return;
+            if (session == null || !session.Hosting || !session.Connected || session.Started) return;
             resume = selected;
             session.Start(selected?.Seed ?? new System.Random().Next(1, int.MaxValue));
         }
@@ -94,6 +110,7 @@ namespace CoopPlay
         void OnDestroy()
         {
             Leave();
+            steam.Dispose();
             mod?.Dispose();
         }
 
@@ -120,6 +137,11 @@ namespace CoopPlay
                 Screens.Notify(mod, error.Message);
         }
 
+        void OnGUI()
+        {
+            if (launched) CrewNavigation.Display(session);
+        }
+
         void LateUpdate()
         {
             if (!launched || !sync.Guest || session == null) return;
@@ -131,6 +153,15 @@ namespace CoopPlay
         {
             try
             {
+                if (session == null && !launched && GameMenus.Kind == MenuKind.Main && steam.Pending != null &&
+                    !Dialogs.Visible)
+                {
+                    lan = false;
+                    code = steam.Pending;
+                    steam.Pending = null;
+                    OpenLobby();
+                    return;
+                }
                 if (disconnected != null && GameMenus.Kind == MenuKind.Main)
                 {
                     string message = disconnected;

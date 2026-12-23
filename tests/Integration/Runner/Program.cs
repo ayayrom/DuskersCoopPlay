@@ -50,6 +50,20 @@ void Prepare(string scratch)
     foreach (string file in new[] { "DuskersAPI.dll", "CoopPlay.dll", "CoopPlayVerification.dll" })
         File.Copy(Path.Combine(AppContext.BaseDirectory, "validation", file), Path.Combine(plugins, file));
 
+    // Exercise startup without the storefront bindings in the isolated copy.
+    // This simulates missing types, not an authenticated Epic client.
+    if (args.Contains("--no-steam"))
+    {
+        string firstpass = Path.Combine(copy, launch.DataDirectory(copy), "Managed", "Assembly-CSharp-firstpass.dll");
+        using var bindings = ModuleDefinition.ReadModule(firstpass, new ReaderParameters { InMemory = true });
+        foreach (string name in new[] { "Steamworks.SteamUserStats", "Steamworks.SteamFriends" })
+        {
+            var type = bindings.GetType(name);
+            if (type != null) type.Namespace = "FixtureWithoutSteam";
+        }
+        bindings.Write(firstpass);
+    }
+
     // Isolate even the unmodded save path before launching a copied executable.
     string dll = Path.Combine(copy, launch.DataDirectory(copy), "Managed", "Assembly-CSharp.dll");
     static MethodDefinition Root(ModuleDefinition m) =>

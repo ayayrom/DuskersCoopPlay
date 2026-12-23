@@ -1,5 +1,3 @@
-using System.Collections.Generic;
-using System.Net.Sockets;
 using CoopPlay;
 using DuskersAPI;
 using HarmonyLib;
@@ -38,8 +36,7 @@ public sealed partial class Probe
                 if (!AllObserved("removed-viewer", seats.Position(2, 2) == 0 && seats.Position(2, 3) == 2)) return;
                 if (slot == 3)
                 {
-                    var peers = (List<Peer>)AccessTools.Field(typeof(Session), "peers").GetValue(Session);
-                    ((Socket)AccessTools.Field(typeof(Peer), "socket").GetValue(peers[0])).Shutdown(SocketShutdown.Both);
+                    Disconnect(Session);
                 }
                 Next();
                 break;

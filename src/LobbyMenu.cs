@@ -53,9 +53,27 @@ namespace CoopPlay
             protected override void Build()
             {
                 Field("[N]ame", KeyCode.N, "Operator name", 20, () => Owner.playerName, s => Owner.playerName = s);
+                Row(Owner.lan ? "[L] Connection    LAN / Direct" : "[L] Connection    Online (Private)",
+                    KeyCode.L, Owner.lan ? "Switch to private EOS relay." : "Switch to LAN / Direct Connect.", () =>
+                    {
+                        Owner.lan = !Owner.lan;
+                        MenuPanelUI.Instance.Clear();
+                        LoadMenu();
+                    });
+                Field("Pass[W]ord", KeyCode.W, "Optional lobby password", 48, () => Owner.password, s => Owner.password = s);
+                if (!Owner.lan)
+                {
+                    Row("[H] Host Game", KeyCode.H, "Create a private lobby. Invite friends from the lobby.", () => Owner.Connect(true));
+                    Row("[J] Join with Code   " + Owner.code, KeyCode.J, "Use the host's private lobby code.", () =>
+                        Owner.Prompt("Private lobby code", Owner.code, 20, KeyCode.J, value =>
+                        {
+                            Owner.code = value;
+                            Owner.Connect(false);
+                        }));
+                    return;
+                }
                 Field("[A]ddress", KeyCode.A, "Host's LAN or VPN IPv4 address", 15, () => Owner.address, s => Owner.address = s);
                 Field("[P]ort", KeyCode.P, "TCP port (1-65535)", 5, () => Owner.port, s => Owner.port = s);
-                Field("Pass[W]ord", KeyCode.W, "Optional lobby password", 48, () => Owner.password, s => Owner.password = s);
                 Row("[F5] Host Lobby", KeyCode.F5, "Use your own LAN or VPN address to host.", () => Owner.Connect(true));
                 Row("[F6] Join Lobby", KeyCode.F6, "Connect to the host at the address above.", () => Owner.Connect(false));
             }
@@ -128,7 +146,8 @@ namespace CoopPlay
                             });
                     }
                 }
-                Row(Owner.address + ":" + Owner.port, KeyCode.None, "");
+                Row(Owner.lan ? Owner.address + ":" + Owner.port : "Private code    " + Owner.code, KeyCode.None, "");
+                if (!Owner.lan && Owner.steam.Available) InviteRows();
                 status = Row("Connecting...", KeyCode.None, "");
                 roster = new DuskersMenuItem[game.Players.Length];
                 previous = new string[roster.Length];
@@ -137,10 +156,30 @@ namespace CoopPlay
                 Refresh();
             }
 
+            void InviteRows()
+            {
+                var friends = Owner.steam.Friends();
+                if (friends.Count == 0) { Row("No online Steam friends", KeyCode.None, ""); return; }
+                int index = 0;
+                string Label() => "[T] Steam friend   " + friends[index].Key;
+                DuskersMenuItem row = null;
+                row = Row(Label(), KeyCode.T, "Select next online friend.", () =>
+                {
+                    index = (index + 1) % friends.Count;
+                    row.Label = Label();
+                });
+                Row("[I] Invite Steam Friend", KeyCode.I, "Send this friend the lobby code.", () =>
+                {
+                    if (!Owner.session.Connected) return;
+                    bool sent = Owner.steam.Invite(friends[index].Value, Owner.code);
+                    Screens.Notify(Owner.mod, sent ? "Invitation sent." : "Steam invitation failed.");
+                });
+            }
+
             public void Refresh()
             {
                 var game = Owner.session;
-                if (!game.Joined) return;
+                if (!game.Connected) return;
                 bool changed = lastSlot != game.Slot;
                 for (int i = 0; i < roster.Length; i++)
                 {

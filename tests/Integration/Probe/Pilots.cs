@@ -1,6 +1,4 @@
 using System;
-using System.Collections.Generic;
-using System.Net.Sockets;
 using BepInEx;
 using CoopPlay;
 using DuskersAPI;
@@ -188,8 +186,7 @@ public sealed partial class Probe
                 if (!Together("transferred")) return;
                 if (count == 4 && slot == 1)
                 {
-                    var peers = (List<Peer>)AccessTools.Field(typeof(Session), "peers").GetValue(Session);
-                    ((Socket)AccessTools.Field(typeof(Peer), "socket").GetValue(peers[0])).Shutdown(SocketShutdown.Both);
+                    Disconnect(Session);
                 }
                 Next();
                 break;
