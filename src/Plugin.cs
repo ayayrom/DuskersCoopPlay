@@ -1,11 +1,12 @@
 using System;
+using System.IO;
 using BepInEx;
 using DuskersAPI;
 using UnityEngine;
 
 namespace CoopPlay
 {
-    [BepInPlugin("ayayrom.duskers.coopplay", "CoopPlay", "0.9.0")]
+    [BepInPlugin("ayayrom.duskers.coopplay", "CoopPlay", "1.0.0")]
     [BepInDependency(DuskersAPI.Plugin.PluginId, "1.0.0")]
     public sealed partial class Plugin : BaseUnityPlugin
     {
@@ -50,19 +51,50 @@ namespace CoopPlay
             GameMenus.Opening.Subscribe(mod, menu =>
             {
                 if (menu.Kind != MenuKind.Main) return;
-                if (leftMenu) ReturnToMenu();
+                if (leftMenu && !reloading) ReturnToMenu();
                 steam.Register();
                 var key = menu.Uses(KeyCode.F9) ? KeyCode.F10 : KeyCode.F9;
                 menu.Add(mod, "[" + key + "] Online Play", key, OpenLobby, "Host or join a co-op campaign");
             });
         }
 
+        bool loadedInvite;
+        static string LastLobby => Path.Combine(CampaignSlot.Root, "last-lobby.txt");
+
+        void RememberLobby(bool load)
+        {
+            if (Environment.OSVersion.Platform != PlatformID.Win32NT) return;
+            try
+            {
+                if (load)
+                {
+                    if (loadedInvite || code.Length != 0 || !File.Exists(LastLobby)) return;
+                    loadedInvite = true;
+                    var lines = File.ReadAllLines(LastLobby);
+                    if (lines.Length != 2 || JoinCode.Parse(lines[0]) == null) return;
+                    playerName = Protocol.Name(lines[1]);
+                    code = lines[0];
+                }
+                else if (!lan && JoinCode.Parse(code) != null)
+                {
+                    Directory.CreateDirectory(CampaignSlot.Root);
+                    File.WriteAllLines(LastLobby, new[] { code, playerName });
+                }
+            }
+            catch (Exception error) when (error is IOException || error is UnauthorizedAccessException ||
+                error is InvalidDataException) { Logger.LogInfo("Previous private lobby unavailable."); }
+        }
+
         void OpenLobby()
         {
             if (launched || session != null) return;
+            RememberLobby(true);
             MenuPanelUI.Instance.Clear();
             new ConnectionMenu(this);
         }
+
+        Session Direct(bool hosting, int number, float now) =>
+            new Session(hosting, address, number, playerName, password, now);
 
         void Connect(bool hosting)
         {
@@ -74,7 +106,7 @@ namespace CoopPlay
                 if (lan)
                 {
                     if (!int.TryParse(port, out int number)) throw new ArgumentException("Enter a valid TCP port.");
-                    session = new Session(hosting, address, number, playerName, password, now);
+                    session = Direct(hosting, number, now);
                 }
                 else
                 {
@@ -84,6 +116,7 @@ namespace CoopPlay
                         : new EosNative(hosting, code, Setting);
                     session = new Session(hosting, new RelayTransport(hosting, relay, now), playerName, password, now);
                 }
+                session.OwnershipChanged += Reload;
                 session.Manifest = manifest;
                 session.ChatReceived += DisplayChat;
                 session.ReceivedSnapshot += sync.ReadSnapshot;
@@ -103,9 +136,26 @@ namespace CoopPlay
             session.Start(selected?.Seed ?? new System.Random().Next(1, int.MaxValue));
         }
 
+        bool reloading;
+        float reloadDeadline;
+
+        void Reload()
+        {
+            reloading = true;
+            reloadDeadline = Time.realtimeSinceStartup + 45;
+            Screens.Notify(mod, session.RestartMission ? "Host changed. Restarting from boarding." :
+                "Host changed. Restoring the campaign.", 6);
+            sync.Clear();
+            leftMenu = launched = false;
+            GameplayManager.ResetGameState();
+            GlobalSettings.IsGamePaused = false;
+            UnityEngine.SceneManagement.SceneManager.LoadScene("MenuScene");
+        }
+
         void Leave()
         {
             if (session != null) Application.runInBackground = background;
+            reloading = false;
             session?.Dispose();
             session = null;
             resume = null;
@@ -131,7 +181,7 @@ namespace CoopPlay
         {
             Logger.LogWarning("CoopPlay: " + error);
             if (GameMenus.Current is LobbyMenu lobby) MenuPanelUI.Instance.PopMenu(lobby);
-            bool returnGuest = launched && sync.Guest;
+            bool returnGuest = launched && (sync.Guest || session?.Restoring == true || session?.Generation > 1);
             Leave();
             if (returnGuest)
             {
@@ -181,6 +231,18 @@ namespace CoopPlay
                     disconnected = null;
                     if (!Dialogs.Warn("Disconnected", message).Succeeded) Screens.Notify(mod, message);
                 }
+                if (reloading)
+                {
+                    if (Time.realtimeSinceStartup > reloadDeadline) throw new System.IO.IOException("Host migration timed out.");
+                    if (GameMenus.Kind != MenuKind.Main || Controls.Focus != InputLayer.MainMenu) return;
+                    OnlineRun.Restore();
+                    sync.Join(mod, session);
+                    if (session.Hosting) sync.Recover();
+                    OnlineRun.Launch(session.Seed, true, null);
+                    launched = true;
+                    reloading = false;
+                    return;
+                }
                 if (launched && !leftMenu && GameMenus.Kind != MenuKind.Main) leftMenu = true;
                 if (leftMenu && GameMenus.Kind == MenuKind.Main) { ReturnToMenu(); return; }
                 if (session == null) return;
@@ -190,6 +252,7 @@ namespace CoopPlay
                     OpenChat();
                 if (launched && session.Hosting) sync.PrepareHost();
                 session.Tick(now, sync.ReadInput, sync.Write, sync.Read);
+                if (reloading) return;
                 if (!launched)
                 {
                     if (!(GameMenus.Current is LobbyMenu lobby)) { Leave(); return; }
@@ -201,6 +264,7 @@ namespace CoopPlay
                     if (GameMenus.Current is ConnectionMenu setup) MenuPanelUI.Instance.PopMenu(setup);
                     sync.Join(mod, session);
                     OnlineRun.Launch(session.Seed, sync.Guest, resume);
+                    RememberLobby(false);
                     launched = true;
                     return;
                 }

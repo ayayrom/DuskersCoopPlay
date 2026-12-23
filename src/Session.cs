@@ -11,9 +11,9 @@ namespace CoopPlay
         // restores a pilot assignment, and old input numbers cannot be replayed.
         sealed class PlayerState
         {
-            public int Transaction, Confirmed;
+            public int Transaction, Confirmed, Checkpoint;
             public bool Accepted;
-            public string Name;
+            public string Name, Identity;
             public byte[] Key;
             public int Sequence, LastEvent, Discarded, Applied;
             public float LastProgress;
@@ -56,7 +56,7 @@ namespace CoopPlay
         long priorSent, priorReceived, closedSent, closedReceived;
         float sampledAt;
         int frames;
-        public readonly bool Hosting;
+        public bool Hosting { get; private set; }
         public readonly string[] Players = new string[PilotTable.Slots];
         public readonly PilotTable Pilots;
         public event Action<WorldEvent> Notification;
@@ -65,7 +65,7 @@ namespace CoopPlay
         public int Seed { get; private set; }
         public bool Started => Seed != 0;
         public bool Locked { get; private set; }
-        public bool Joined => Players[0] != null;
+        public bool Joined => Players[HostSlot] != null;
         public int Count
         {
             get
@@ -92,7 +92,7 @@ namespace CoopPlay
         public PilotInput LocalInput { get; private set; }
         public bool Reconnecting => retryUntil != 0;
         public int Available { get; set; }
-        public bool AllReady => Started && Stage != Stage.Loading && !Reconnecting && ReadyCount == Count;
+        public bool AllReady => Started && Stage != Stage.Loading && !Reconnecting && ReadyCount == Count && expected == 0 && !Restoring;
         public int ReadyCount
         {
             get
@@ -165,7 +165,7 @@ namespace CoopPlay
         {
             if (ready || Stage == Stage.Loading || Reconnecting) return;
             ready = true;
-            if (Hosting) readyMask |= 1;
+            if (Hosting) readyMask |= 1 << Slot;
             nextWrite = 0;
         }
 
@@ -200,7 +200,7 @@ namespace CoopPlay
         {
             // Retain mission output for reservations while the socket is down.
             if (!Hosting || states[slot] == null || Players[slot] == null && !value.Native) return;
-            if (slot == 0) { Notification?.Invoke(value); return; }
+            if (slot == HostSlot) { Notification?.Invoke(value); return; }
             var state = states[slot];
             // Never silently drop events from a slow reader. Bound memory even
             // for a connection that sends input but never acknowledges a frame.
@@ -235,22 +235,32 @@ namespace CoopPlay
         {
             string name = Protocol.Name(r.Text());
             bool returning = r.ReadBoolean();
-            int slot = returning ? r.ReadByte() : Array.IndexOf(Players, null);
+            int slot = returning ? r.ReadByte() : Array.IndexOf(states, null);
             byte[] proof = r.ReadBytes(32);
             var manifest = Compatibility.Read(r);
             string rejection = null;
-            if (removed.Contains(RelayTransport.Identity(p.Link))) rejection = "Removed from this session.";
+            string identity = Relay?.Identity(p.Link);
+            int reserved = identity == null ? -1 : Array.FindIndex(states, s => s != null && s.Identity == identity);
+            if (Relay != null && identity == null) rejection = "Missing EOS membership.";
+            else if (removed.Contains(identity)) rejection = "Removed from this session.";
             else if (returning)
             {
-                if (!Started || slot < 1 || slot >= states.Length || states[slot]?.Name != name ||
+                if (!Started || slot < 0 || slot == HostSlot || slot >= states.Length || states[slot]?.Name != name ||
+                    states[slot].Identity != identity ||
                     !Protocol.Matches(Protocol.Proof(states[slot].Key, p.Challenge, name), proof))
                     rejection = "Cannot resume this session.";
                 else if (Players[slot] != null) rejection = "Still connected.";
             }
             else if (!Protocol.Matches(Protocol.Proof(password, p.Challenge, name), proof))
                 rejection = "Incorrect password.";
+            else if (reserved >= 0 && Relay?.Owner != null)
+            {
+                if (!Started || Players[reserved] != null) rejection = "Still connected.";
+                else slot = reserved;
+            }
             else if (!Open) rejection = "Lobby closed to new players.";
-            else if (Started) rejection = "Campaign already started.";
+            else if (Started && !Admitting)
+                rejection = Stage == Stage.Loading ? "Campaign already started." : "Wait for the crew to return to the campaign map.";
             else if (slot < 0) rejection = "Lobby full.";
             if (rejection == null) rejection = Manifest.Difference(manifest);
             if (rejection != null)
@@ -259,15 +269,21 @@ namespace CoopPlay
                 p.Write(Packet.Rejected, w => w.Display(rejection));
                 return;
             }
-            if (!returning) states[slot] = new PlayerState { Name = name, Key = Protocol.Nonce() };
+            if (!returning)
+            {
+                if (reserved >= 0) Reconnects++;
+                states[slot] = new PlayerState { Name = name, Key = Protocol.Nonce(), Identity = identity };
+                if (Started) ResetStream(p);
+            }
             else
             {
                 Reconnects++;
                 ResetStream(p);
             }
+            expected &= ~(1 << slot);
             p.Slot = slot;
             Players[slot] = p.Name = name;
-            p.Write(Packet.Welcome, w => { w.Write((byte)slot); w.Write(states[slot].Key); });
+            p.Write(Packet.Welcome, w => { w.Write((byte)slot); w.Write(states[slot].Key); w.Write((byte)HostSlot); w.Write(Generation); });
             nextWrite = 0;
         }
 
@@ -276,6 +292,7 @@ namespace CoopPlay
             if (type == Packet.Login && p.Name == null && !p.Busy) { Login(p, r); return; }
             if (type != Packet.Input || p.Name == null) throw new InvalidDataException("Expected player input.");
             var input = PilotInput.Read(r);
+            if (r.ReadInt32() != Generation) throw new InvalidDataException("Retired authority.");
             int tick = r.ReadInt32(), applied = r.Range(0, tick), ack = r.ReadInt32();
             bool loaded = r.ReadBoolean(), resync = r.ReadBoolean();
             var state = states[p.Slot];
@@ -292,6 +309,7 @@ namespace CoopPlay
             if (tick > 0 && TickNumber - tick < sentAt.Length)
                 state.Latency = RoundTrip = Math.Max(0, now - sentAt[tick % sentAt.Length]);
             while (state.Pending.Count != 0 && state.Pending.Peek().Id <= ack) state.Pending.Dequeue();
+            state.Checkpoint = r.Range(0, snapshotVersion);
             if (resync) { ResetStream(p); Resyncs++; }
             float reflected = r.Real(0, float.MaxValue);
             if (!Started && reflected > 0 && reflected <= now) state.Latency = now - reflected;
@@ -304,7 +322,7 @@ namespace CoopPlay
                 state.LastProgress = now;
                 state.Stalled = false;
             }
-            if (loaded) readyMask |= 1 << p.Slot;
+            if (loaded && state.Checkpoint == snapshotVersion) readyMask |= 1 << p.Slot;
             Submit(p.Slot, input, now);
         }
 
@@ -337,9 +355,13 @@ namespace CoopPlay
             {
                 int slot = r.ReadByte();
                 byte[] token = r.ReadBytes(32);
-                if (slot < 1 || slot >= Players.Length || token.Length != 32 ||
-                    Started && (Slot != slot || !Protocol.Matches(key, token)))
+                int host = r.ReadByte(), generation = r.Range(1);
+                if (slot == host || slot >= Players.Length || host >= Players.Length || token.Length != 32 ||
+                    Started && (Slot != slot || generation != Generation || host != HostSlot ||
+                        key != null && !Protocol.Matches(key, token)))
                     throw new InvalidDataException("Invalid player slot.");
+                HostSlot = host;
+                Generation = generation;
                 Slot = slot;
                 key = token;
                 p.Welcomed = true;
@@ -355,6 +377,7 @@ namespace CoopPlay
             }
             if (!Joined || Players[Slot] != player) throw new InvalidDataException("Invalid player roster.");
             ReadChat(r);
+            ReadMembership(r);
             if (type == Packet.Lobby)
             {
                 if (Started) throw new InvalidDataException("Game already started.");
@@ -407,6 +430,7 @@ namespace CoopPlay
                     ReceivedSnapshot?.Invoke(reader);
                     if (reader.BaseStream.Position != length) throw new InvalidDataException("Unexpected snapshot data.");
                 }
+                ReadCheckpoint(r, bytes);
             }
             receive(r);
         }
@@ -416,6 +440,7 @@ namespace CoopPlay
             w.Write(Locked);
             foreach (string name in Players) w.Text(name);
             WriteChat(p, w);
+            WriteMembership(w);
             if (!Started) return;
             w.Write(Seed);
             w.Write(TickNumber);
@@ -455,6 +480,7 @@ namespace CoopPlay
             {
                 w.Write(snapshot.Length);
                 w.Write(snapshot);
+                WriteCheckpoint(w);
                 p.Snapshot = snapshotVersion;
             }
             else w.Write(0);
@@ -558,6 +584,7 @@ namespace CoopPlay
             clock = now;
             transport.Poll(now);
             if (!transport.Ready) return;
+            TrackOwner(now);
             if (!Hosting && !Reconnecting && peers.Count == 0) Connect(now);
             if (now - sampledAt >= 1)
             {
@@ -605,8 +632,8 @@ namespace CoopPlay
                     Drop(p, now);
                 }
             }
-            if (Hosting && Started && Stage == Stage.Mission && AllReady) Submit(0, Capture(controls), now);
-            if (now < nextWrite || Reconnecting) return;
+            if (Hosting && Started && Stage == Stage.Mission && AllReady) Submit(Slot, Capture(controls), now);
+            if (now < nextWrite || Reconnecting || Restoring) return;
             float interval = Started ? (Hosting ? 1f / 40 : 1f / 60) : 0.2f;
             nextWrite = nextWrite < now - interval ? now + interval : nextWrite + interval;
             byte[] world = null;
@@ -638,11 +665,13 @@ namespace CoopPlay
                     p.Write(Packet.Input, w =>
                     {
                         input.Write(w);
+                        w.Write(Generation);
                         w.Write(TickNumber);
                         w.Write(appliedTick);
                         w.Write(lastEvent);
                         w.Write(ready);
                         w.Write(requested);
+                        w.Write(Checkpoint);
                         w.Write(echo);
                         w.Write(sending != null);
                         if (sending != null) { w.Text(sending); sending = null; }

@@ -56,6 +56,11 @@ public sealed partial class Probe : BaseUnityPlugin
         hooks.PatchAll(typeof(ReadLog));
         hooks.PatchAll(typeof(SlowLoad));
         hooks.PatchAll(typeof(Errors));
+        if (scenario == "migration" || scenario == "restart" || scenario == "loss")
+        {
+            SimulatedLobby.current = this;
+            hooks.PatchAll(typeof(SimulatedLobby));
+        }
         if (scenario == "queue") hooks.PatchAll(typeof(DelayedInput));
         if (scenario == "catchup")
         {
@@ -192,6 +197,7 @@ public sealed partial class Probe : BaseUnityPlugin
             else if (scenario == "campaign" || scenario == "expedition" || scenario == "ending" && step <= 10) CampaignTest();
             else if (scenario == "ending") EndCampaign();
             else if (scenario == "mission" || step <= 6 && scenario != "lobby") PilotMission();
+            else if (scenario == "migration" || scenario == "restart" || scenario == "loss") Migration();
             else if (scenario == "motion") MotionTest();
             else if (scenario == "world") WorldTest();
             else if (scenario == "hazards") HazardTest();
@@ -282,6 +288,7 @@ public sealed partial class Probe : BaseUnityPlugin
                 break;
             case 1:
                 if (!Host && !Seen("listening")) return;
+                if (scenario == "late" && index == count - 1 && !Seen("admit")) return;
                 Select(Host ? KeyCode.F5 : KeyCode.F6);
                 Check(GameMenus.Current.ActiveText == (Host ? "Host Lobby" : "Join Lobby"), "Wrong lobby");
                 if (!Host) Check(Rows.Exists(row => row.Text?.underlyingMenuItem?.Label == "Connecting..."),
@@ -297,11 +304,14 @@ public sealed partial class Probe : BaseUnityPlugin
             case 2:
                 string text = "";
                 foreach (var row in Rows) text += " | " + row.Text?.underlyingMenuItem?.Label;
-                if (!text.Contains(count + "/4")) return;
+                if (scenario == "restart" && !Host && Seen("fresh")) { step = 7; Next(); return; }
+                if (scenario == "late" && index == count - 1) { Next(); return; }
+                int initial = scenario == "late" ? count - 1 : count;
+                if (!text.Contains(initial + "/4")) return;
                 Check(text.Contains("Password protected") && text.Contains("HOST") && text.Contains("YOU"), "Lobby status");
                 Check(text.Contains("[S]tart Game") == Host, "Start permissions");
                 Check(text.Contains("[R]esume") == (Host && Resume), "Resume permissions");
-                for (int i = 0; i < count; i++) Check(text.Contains("Player " + i), "Missing player");
+                for (int i = 0; i < initial; i++) Check(text.Contains("Player " + i), "Missing player");
                 if (scenario == "chat")
                 {
                     var lobby = (Session)AccessTools.Field(typeof(CoopPlay.Plugin), "session").GetValue(plugin);
@@ -313,7 +323,7 @@ public sealed partial class Probe : BaseUnityPlugin
                 Mark("roster");
                 if (Host)
                 {
-                    if (!Together("roster")) return;
+                    for (int i = 0; i < initial; i++) if (!Seen("roster", i)) return;
                     Select(Resume ? KeyCode.R : KeyCode.S);
                 }
                 Log("Native lobby" + text);
@@ -325,7 +335,8 @@ public sealed partial class Probe : BaseUnityPlugin
                 Check(GameFileHelper.GetBaseGameFileLocation().StartsWith(
                     Path.Combine(ModdedRun.ProfileDirectory, "CoopPlay") + Path.DirectorySeparatorChar), "Profile escaped");
                 string ship = Campaign.UniverseSeed + "/" + Maps.CurrentSystem.InternalId + "/" + Maps.SelectedShip.InternalId;
-                if (!Together("map", ship)) return;
+                if (scenario == "late" && Host && Session.StableMap) Mark("admit");
+                if (Session.Count != count || !Together("map", ship)) return;
                 if (scenario == "chat")
                 {
                     if (Host && !Seen("map-chat")) { Edit(KeyCode.F4, "prepare"); Mark("map-chat"); }

@@ -80,7 +80,7 @@ namespace CoopPlay
                 Order.Add(value);
                 return false;
             }
-            for (int i = 1; i < game.Players.Length; i++) game.Notify(i, value);
+            for (int i = 0; i < game.Players.Length; i++) if (i != game.HostSlot) game.Notify(i, value);
             return true;
         }
 

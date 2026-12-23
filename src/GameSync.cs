@@ -24,7 +24,8 @@ namespace CoopPlay
         CrewNavigation navigation;
         int appliedRevision;
         byte[] appliedFleet = new byte[0];
-        float nextFleet, nextHistory;
+        float nextFleet, nextHistory, nextCheckpoint;
+        WorldFrame restoring;
         int fleetEpoch;
         string appliedMission;
         float nextTransition;
@@ -99,6 +100,18 @@ namespace CoopPlay
             });
         }
 
+        internal void Recover()
+        {
+            using (var reader = new BinaryReader(new MemoryStream(game.RestoreCampaign, false))) ReadSnapshot(reader);
+            using (var reader = new BinaryReader(new MemoryStream(game.RestoreFrame, false)))
+            {
+                restoring = WorldFrame.Read(reader);
+                if (reader.BaseStream.Position != reader.BaseStream.Length || restoring.Stage != game.Stage ||
+                    restoring.Dock != game.Ship || restoring.Galaxy != pendingFleet.Chart.Galaxy || restoring.Gate)
+                    throw new InvalidDataException("Invalid recovery state. Resume the last hosted save.");
+            }
+        }
+
         public void Clear()
         {
             MissionMessages.Clear();
@@ -118,7 +131,8 @@ namespace CoopPlay
             if (pausedHere && World.IsLoaded) MissionControl.Resume();
             pausedHere = announcedPause = Guest = following = false;
             appliedMission = null;
-            latest = null;
+            latest = restoring = null;
+            nextCheckpoint = 0;
             pendingFleet = null;
             published = history = fleetState = null;
             appliedRevision = 0;
@@ -169,7 +183,7 @@ namespace CoopPlay
             return true;
         }
 
-        void CaptureFleet(LocalPlayer player, bool force, int editor = 0)
+        void CaptureFleet(LocalPlayer player, bool force, int editor = -1)
         {
             float now = Time.realtimeSinceStartup;
             if (!force && game.Epoch == fleetEpoch && now < nextFleet && fleetState != null &&
@@ -185,11 +199,23 @@ namespace CoopPlay
             if (changed)
             {
                 fleetState = state;
-                game.FleetChanged(editor);
+                game.FleetChanged(editor < 0 ? game.HostSlot : editor);
             }
             var bytes = CampaignSnapshot.Capture(player, history);
-            if (!changed && game.Epoch == fleetEpoch && published != null && Protocol.Matches(published, bytes)) return;
+            if (!force && now < nextCheckpoint && !changed && game.Epoch == fleetEpoch && published != null && Protocol.Matches(published, bytes)) return;
             game.SetSnapshot(published = bytes);
+            nextCheckpoint = now + 3;
+            if (!Travel.IsMoving && !Maps.Universe.IsInTravelMode &&
+                (game.Stage == Stage.Boarding || game.Stage == Stage.Map))
+            {
+                using (var buffer = new MemoryStream())
+                using (var writer = new BinaryWriter(buffer))
+                {
+                    WorldFrame.Write(writer, Drops, true);
+                    if (buffer.Length > 1 && buffer.GetBuffer()[0] == (byte)game.Stage)
+                        game.SetCheckpoint(buffer.ToArray());
+                }
+            }
             fleetEpoch = game.Epoch;
         }
 
@@ -213,6 +239,23 @@ namespace CoopPlay
 
         public void PrepareHost()
         {
+            game.StableMap = false;
+            if (game.Restoring)
+            {
+                if (Maps.View == GalaxyMapState.None || MissionLog.Reading || Dialogs.Visible) return;
+                if (nextTransition == 0) nextTransition = Time.realtimeSinceStartup + 0.5f;
+                following = true;
+                try { latest = restoring; Follow(game.Slot); }
+                finally { following = false; }
+                if (pendingFleet == null && game.LocalReady && restoring != null)
+                {
+                    if (game.Stage == Stage.Boarding && !Boarding.Preparing) return;
+                    OnlineRun.Promote();
+                    game.Restored();
+                    restoring = null;
+                }
+                return;
+            }
             if (!GlobalSettings.GameStateIsLoaded) return;
             var player = GlobalSettings.GameState?.ThePlayer;
             var dock = player?.CurrentDockedDungeon;
@@ -222,11 +265,18 @@ namespace CoopPlay
             {
                 if (Maps.View == GalaxyMapState.None || Maps.Galaxy == null) return;
                 NavigationGuard.Map = GalaxyMapManager.Instance;
-                game.Views[0] = CrewNavigation.Current;
+                game.Views[game.HostSlot] = CrewNavigation.Current;
                 game.Begin(Boarding.Preparing ? Stage.Boarding : Stage.Map,
                     WorldFrame.DockedAt(player), WorldFrame.Destination(player).InternalId, GalaxySaveFile.CurrentGalaxyID);
                 if (!Travel.IsMoving)
                 {
+                    game.StableMap = game.Stage == Stage.Map && !Maps.Universe.IsInTravelMode &&
+                        !Maps.Universe.IsJumpingToGalaxy && !MissionLog.Reading;
+                    if (game.RestartMission && game.Stage == Stage.Boarding && game.AllReady && !game.Finalizing)
+                    {
+                        game.RestartMission = false;
+                        game.PrepareLaunch();
+                    }
                     if (!game.Finalizing) CaptureFleet(player, false);
                     else if (game.CanLaunch)
                     {
@@ -289,7 +339,7 @@ namespace CoopPlay
             {
                 CrewNavigation.BoardingPanels(game);
                 game.Views[game.Slot] = CrewNavigation.Current;
-                if (Guest && game.Stage == Stage.Map && game.Views[0] != CrewView.Travel &&
+                if (Guest && game.Stage == Stage.Map && game.Views[game.HostSlot] != CrewView.Travel &&
                     !Travel.IsMoving && !Boarding.Preparing && !game.Reconnecting &&
                     (DialogUI.Instance == null || !DialogUI.Instance.IsShowing) && Input.GetKeyDown(KeyCode.F))
                     game.FollowHost = !game.FollowHost;
@@ -299,7 +349,16 @@ namespace CoopPlay
                     game.FleetNotice = null;
                 }
             }
-            if (game.Reconnecting) controls.Clear();
+            if (game.Reconnecting)
+            {
+                controls.Clear();
+                if (Guest && World.IsLoaded && GlobalSettings.MissionStarted && !MissionControl.IsPaused)
+                {
+                    following = true;
+                    try { pausedHere = MissionControl.Pause().Succeeded; }
+                    finally { following = false; }
+                }
+            }
             if (Guest)
             {
                 following = true;
@@ -396,7 +455,7 @@ namespace CoopPlay
             bool board = frame.Stage == Stage.Boarding || frame.Stage == Stage.Mission;
             bool moving = Maps.Galaxy.InternalID != frame.Galaxy || player.CurrentStarSystem.InternalId != frame.SystemId ||
                 frame.Dock != 0 && player.CurrentDockedDungeon.InternalId != frame.Dock || frame.Gate ||
-                game.Views[0] == CrewView.Travel;
+                game.Views[game.HostSlot] == CrewView.Travel;
             navigation.Override(board, moving);
             if (Maps.Galaxy.InternalID != frame.Galaxy)
             {
@@ -424,6 +483,7 @@ namespace CoopPlay
             }
             if (Boarding.Preparing)
             {
+                if (pendingFleet != null) return;
                 if (frame.Stage == Stage.Mission)
                 {
                     if (player.CurrentDockedDungeon.InternalId != frame.Dock)
@@ -466,7 +526,7 @@ namespace CoopPlay
             {
                 frame.Resources.Apply(player);
                 Checks.CheckMap(game, player);
-                if (!MissionLog.Reading) game.Ready();
+                if (!MissionLog.Reading && pendingFleet == null) game.Ready();
             }
             if (!board && navigation.Independent(game, frame, moving)) return;
             var view = board || travel ? GalaxyMapState.Dungeons : frame.View;
@@ -522,7 +582,7 @@ namespace CoopPlay
             var selection = list?.Find(ship => ship.InternalId == target);
             if (selection == null) return;
             if (selection != Maps.SelectedShip) Maps.Select(selection);
-            else if (board && Boarding.Open().Succeeded) nextTransition = Time.realtimeSinceStartup + 0.4f;
+            else if (board && !MissionLog.Reading && !Dialogs.Visible && Boarding.Open().Succeeded) nextTransition = Time.realtimeSinceStartup + 0.4f;
         }
 
         static bool SamePoint(Vector3 a, Vector3 b) => Mathf.Abs(a.x - b.x) < 0.1f && Mathf.Abs(a.y - b.y) < 0.1f;

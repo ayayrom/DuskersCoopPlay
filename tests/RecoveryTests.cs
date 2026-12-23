@@ -1,0 +1,124 @@
+using CoopPlay;
+
+internal static class RecoveryTests
+{
+    sealed class Hub
+    {
+        internal int Owner = 1;
+        internal readonly Dictionary<int, Node> Users = new();
+    }
+
+    sealed class Node(Hub hub, int id) : IRelay, ILobbyMembers
+    {
+        readonly Queue<(int, byte[])> queued = new();
+        public IntPtr Local => new(id);
+        public IntPtr Owner => new(hub.Owner);
+        public string Member(IntPtr peer) => hub.Users.ContainsKey((int)peer) ? peer.ToString() : null;
+        public bool Present(string identity) => hub.Users.ContainsKey(int.Parse(identity));
+        public bool Tick() => true;
+        public bool Send(IntPtr peer, byte[] packet, int length)
+        {
+            if (hub.Users.TryGetValue((int)peer, out var user)) user.queued.Enqueue((id, packet[..length]));
+            return true;
+        }
+        public int Receive(out IntPtr peer, byte[] packet)
+        {
+            peer = IntPtr.Zero;
+            if (!queued.TryDequeue(out var pair)) return 0;
+            peer = new(pair.Item1);
+            pair.Item2.CopyTo(packet, 0);
+            return pair.Item2.Length == 0 ? -1 : pair.Item2.Length;
+        }
+        public void Close(IntPtr peer) { }
+        public void Dispose()
+        {
+            hub.Users.Remove(id);
+            foreach (var node in hub.Users.Values) node.queued.Enqueue((id, []));
+        }
+    }
+
+    public static void Run()
+    {
+        var hub = new Hub();
+        float time = 0;
+        var games = new List<Session>();
+        Session Connect(int member, string password = "key")
+        {
+            var node = hub.Users[member] = new Node(hub, member);
+            bool host = hub.Owner == member;
+            var game = new Session(host, new RelayTransport(host, node, time), "Operator" + member, password, time);
+            game.ReceivedSnapshot += r => { if (r.ReadByte() != 55) throw new Exception("Snapshot mismatch"); };
+            game.OwnershipChanged += () =>
+            {
+                if (game.RestoreFrame.Single() != 42) throw new Exception("Missing checkpoint");
+                if (game.Hosting) game.Restored();
+            };
+            games.Add(game);
+            return game;
+        }
+        void Exit(Session game) { games.Remove(game); game.Dispose(); }
+        void Until(Func<bool> done)
+        {
+            for (int i = 0; i < 400 && !done(); i++)
+            {
+                time += .02f;
+                foreach (var game in games)
+                {
+                    game.Tick(time, () => default, w => w.Write(1), r => r.ReadInt32());
+                    if (game.Started) game.Ready();
+                }
+            }
+            if (!done()) throw new Exception("Recovery timed out at " + time);
+        }
+        void Reject(int member, string reason, string password = "key")
+        {
+            var game = Connect(member, password);
+            try { Until(() => false); }
+            catch (IOException error) when (error.Message.Contains(reason)) { Exit(game); }
+        }
+        var host = Connect(1);
+        var a = Connect(2);
+        var b = Connect(3);
+        Until(() => games.All(g => g.Count == 3));
+        host.Start(77);
+        host.Begin(Stage.Map, 4);
+        host.SetSnapshot([55]);
+        host.SetCheckpoint([42]);
+        host.StableMap = true;
+        Until(() => games.All(g => g.AllReady));
+        var c = Connect(4);
+        Until(() => games.All(g => g.Count == 4 && g.AllReady));
+        int slot = c.Slot;
+        host.Begin(Stage.Boarding, 4);
+        host.SetSnapshot([55]);
+        host.SetCheckpoint([42]);
+        Until(() => games.All(g => g.AllReady));
+        host.Begin(Stage.Mission, 4);
+        Until(() => games.All(g => g.AllReady));
+        Exit(c);
+        Until(() => host.Count == 3);
+        Reject(5, "return to the campaign map");
+        Reject(4, "Incorrect password", "wrong");
+        host.SetOpen(false);
+        c = Connect(4);
+        Until(() => games.All(g => g.AllReady && g.Count == 4));
+        if (c.Slot != slot || c.Stage != Stage.Mission) throw new Exception("Lost restart reservation");
+        if (!host.Remove(slot)) throw new Exception("Failed removal");
+        Exit(c);
+        Reject(4, "Removed");
+        Until(() => games.All(g => g.Count == 3 && !g.Open));
+        Exit(host);
+        hub.Owner = 2;
+        Until(() => a.Hosting && games.All(g => g.AllReady && g.Generation == 2 && g.HostSlot == a.Slot));
+        if (!a.RestartMission || a.Stage != Stage.Boarding || b.Hosting) throw new Exception("Wrong fallback");
+        Reject(4, "Removed");
+        host = Connect(1);
+        Until(() => games.All(g => g.Count == 3 && g.AllReady));
+        if (host.Slot != 0 || host.Hosting) throw new Exception("Returning former host");
+        Exit(a);
+        hub.Owner = 3;
+        Until(() => b.Hosting && games.All(g => g.Generation == 3 && g.AllReady && g.HostSlot == b.Slot));
+        foreach (var game in games) game.Dispose();
+        Console.WriteLine("Map admission, restart, exclusion, host loss, former host rejoin and second transfer passed.");
+    }
+}

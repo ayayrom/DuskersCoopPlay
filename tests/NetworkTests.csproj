@@ -5,7 +5,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="../src/Compatibility.cs;../src/Communication.cs" />
+    <Compile Include="../src/Compatibility.cs;../src/Communication.cs;../src/Recovery.cs" />
     <Compile Remove="Integration/**/*.cs" />
     <Compile Include="../src/FleetProtocol.cs;../src/Transport.cs;../src/RelayTransport.cs;../src/EosNative.cs;../src/EosPipe.cs;../src/EosProcess.cs;../src/SteamInvites.cs" />
     <Compile Include="../src/Session.cs;../src/SyncPause.cs;../src/Protocol.cs;../src/PilotTable.cs;../src/WorldEvent.cs" />

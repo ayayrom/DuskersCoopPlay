@@ -69,8 +69,9 @@ namespace CoopPlay
             get
             {
                 if (!Hosting || !Finalizing || !AllReady || Launching) return false;
-                for (int i = 1; i < Players.Length; i++)
-                    if (Players[i] != null && states[i].Confirmed != FleetRevision) return false;
+                for (int i = 0; i < Players.Length; i++)
+                    if (i != HostSlot && Players[i] != null &&
+                        (states[i].Confirmed != FleetRevision || states[i].Checkpoint != snapshotVersion)) return false;
                 return true;
             }
         }
@@ -83,7 +84,7 @@ namespace CoopPlay
 
         public bool RequestFleet(params FleetEdit[] edits)
         {
-            if (Hosting || Finalizing || !AllReady || Editing || ApplyingSnapshot || Views[0] == CrewView.Travel ||
+            if (Hosting || Finalizing || !AllReady || Editing || ApplyingSnapshot || Views[HostSlot] == CrewView.Travel ||
                 (Stage != Stage.Map && Stage != Stage.Boarding) || edits.Length == 0 || edits.Length > MaxEdits) return false;
             pending = edits;
             editEpoch = Epoch;

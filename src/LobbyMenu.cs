@@ -171,7 +171,7 @@ namespace CoopPlay
                 for (int i = 0; i < roster.Length; i++)
                 {
                     int slot = i;
-                    if (game.Hosting && slot != 0)
+                    if (game.Hosting && slot != game.HostSlot)
                         roster[i] = Row("", KeyCode.None, "View latency or remove this operator.", () =>
                         {
                             string player = game.Players[slot];
@@ -219,7 +219,7 @@ namespace CoopPlay
                     if (lastSlot == game.Slot && previous[i] == player) continue;
                     previous[i] = player;
                     roster[i].Label = (i + 1) + "   " + (player ?? "Available") +
-                        (i == 0 ? "   HOST" : "") + (game.Slot == i ? "   YOU" : "");
+                        (i == game.HostSlot ? "   HOST" : "") + (game.Slot == i ? "   YOU" : "");
                     changed = true;
                 }
                 lastSlot = game.Slot;

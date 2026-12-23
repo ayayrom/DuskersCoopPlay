@@ -7,7 +7,7 @@ namespace CoopPlay
     // Positive peer numbers are scoped to one process. Empty frames mean close.
     internal sealed class EosPipe
     {
-        public const int Version = 0x43500001, Batch = 128, PacketSize = 1100;
+        public const int Version = 0x43500002, Batch = 128, PacketSize = 1100;
         public readonly int Peer;
         public readonly byte[] Data;
 

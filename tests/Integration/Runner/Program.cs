@@ -121,11 +121,35 @@ void Play(string scenario, int seconds)
         }
         var clock = Stopwatch.StartNew();
         var lines = new int[count];
+        bool terminated = false;
+        string sync = Path.Combine(run, scenario);
         while (true)
         {
             bool done = true;
+            if (!terminated && (scenario == "restart" || scenario == "loss") &&
+                File.Exists(Path.Combine(sync, "terminate-0")))
+            {
+                int victim = scenario == "loss" ? 0 : 1;
+                var process = processes[victim];
+                if (process.HasExited) throw new Exception("Player exited before termination test");
+                process.Kill(true);
+                process.WaitForExit();
+                terminated = true;
+                Console.WriteLine("Terminated isolated player " + victim);
+                if (scenario == "loss") File.WriteAllText(Path.Combine(sync, "change-0"), "");
+                else
+                {
+                    var start = process.StartInfo;
+                    process.Dispose();
+                    File.WriteAllText(Path.Combine(sync, "fresh-0"), "");
+                    File.WriteAllText(Path.Combine(roots[victim], "game", "probe.log"), "");
+                    lines[victim] = 0;
+                    processes[victim] = Process.Start(start)!;
+                }
+            }
             for (int i = 0; i < count; i++)
             {
+                if (i == 0 && terminated && scenario == "loss") continue;
                 var process = processes[i];
                 string copy = Path.Combine(roots[i], "game");
                 bool exited = process.HasExited;
@@ -195,7 +219,7 @@ else if (args.Contains("--resume"))
 }
 else
 {
-    string[] scenarios = { "lobby", "mission", "travel", "fleet", "campaign", "motion", "queue", "world", "hazards", "systems", "chat", "combat",
+    string[] scenarios = { "lobby", "mission", "travel", "fleet", "campaign", "motion", "queue", "world", "hazards", "systems", "chat", "late", "migration", "restart", "loss", "combat",
         "equipment", "galaxy", "ending", "offline", "impaired", "recovery", "catchup", "soak", "terminal",
         "cameras", "solo-cameras" };
     var chosen = scenarios.SingleOrDefault(name => args.Contains("--" + name)) ?? "lobby";

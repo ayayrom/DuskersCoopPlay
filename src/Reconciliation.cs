@@ -116,8 +116,8 @@ namespace CoopPlay
                     "  sync pauses " + game.SyncPauses);
                 if (game.Hosting)
                 {
-                    for (int i = 1; i < game.Players.Length; i++)
-                        if (game.Players[i] != null) Print(game.Players[i] + "  " +
+                    for (int i = 0; i < game.Players.Length; i++)
+                        if (i != game.HostSlot && game.Players[i] != null) Print(game.Players[i] + "  " +
                             (game.Latency(i) * 1000).ToString("0") + " ms RTT");
                 }
                 else Print((game.RoundTrip * 1000).ToString("0") + " ms RTT  corrections " +

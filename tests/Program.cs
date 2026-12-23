@@ -58,6 +58,7 @@ foreach (var order in Enum.GetValues<Order>())
     Reject<EndOfStreamException>(() => PilotInput.Read(new BinaryReader(buffer)));
 }
 RelayTests.Run();
+RecoveryTests.Run();
 SteamTests.Run();
 using (var stream = new MemoryStream())
 using (var output = new BinaryWriter(stream))
@@ -270,6 +271,7 @@ peers[0].Write(Packet.Input, w =>
         Revision = host.Pilots.Revision(2), Command = Order.Gather, Option = Option.All,
         OrderDrone = 2, OrderRevision = host.Pilots.Revision(2)
     }.Write(w);
+    w.Write(owner.Generation);
     w.Write(owner.TickNumber);
     w.Write(owner.TickNumber);
     w.Write(0);

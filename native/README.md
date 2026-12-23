@@ -16,9 +16,11 @@ The optional test uses isolated copies of Duskers and placeholder settings. It l
 
 Install `bin/Release/net35/CoopPlay.dll` in `BepInEx/plugins/CoopPlay/`. Copy the entire published `CoopPlayEOS` directory beside `Duskers.exe`. Keep the helper outside BepInEx's plugin directory. Leave the storefront's own libraries in place. SDK sources and published binaries stay out of source control.
 
+The Windows helper now permits EOS lobby ownership transfers. It reports authenticated membership to Unity using per-lobby SHA-256 fingerprints and local indices. Device identifiers and native handles stay in the helper. Relay policy checks continue across every owner change. Verify actual owner selection, lobby departure, reconnection and relay type on distinct authenticated devices before distribution.
+
 ## Other platforms
 
-The plugin uses the C bridge in this directory on non-Windows systems. Use CMake with `-DEOS_SDK=/path/to/SDK` and a matching native C SDK with `Include`, `Lib` and `Bin`. Build for the game process architecture. Place the bridge and EOS shared library on the game's loader path. This path still needs platform testing.
+The plugin uses the C bridge in this directory on non-Windows systems. Use CMake with `-DEOS_SDK=/path/to/SDK` and a matching native C SDK with `Include`, `Lib` and `Bin`. Build for the game process architecture. Place the bridge and EOS shared library on the game's loader path. This legacy bridge lacks the new membership and migration features. Use matching Windows helpers for private sessions with this version.
 
 ## Configure
 

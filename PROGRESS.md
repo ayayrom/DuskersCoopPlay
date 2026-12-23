@@ -1,5 +1,13 @@
 # CoopPlay — Multiplayer Progression Checklist
 
+### 1.0.0 session recovery (protocol 14)
+
+- [x] Windows helper reports authenticated session-specific identities, follows EOS owner changes and leaves the lobby on shutdown. Generation and stream checks retire old input. The current host can occupy any roster slot.
+- [x] Map and boarding recovery stores the campaign, resources and destination together with a digest. Guests acknowledge snapshot versions and the final fleet revision. The promoted operator restores into a fresh profile. In-flight inputs and post-boarding outcomes are discarded on mission restart.
+- [x] Four isolated games passed late admission. The first owner change stalled behind an opening log. Waiting for the log before boarding fixed the failure. Two and four games passed simulated transfers. The network suite also checked two successive transfers, removal, a closed lobby and the returning former host.
+- [x] Terminating the guest process and launching a new one restored its mission and slot in 42.2 s total test time. Terminating the host left three of four games on the regenerated ship in 37.3 s total. These tests simulated EOS membership, including selection of the successor.
+- [ ] Live device login, lobby owner callbacks, internet loss, transfers during travel, saving and extraction, and non-Windows transport remain unverified. The native simulation lacks a safe mid-mission resume path. Recovery uses the approved boarding fallback.
+
 ### 0.9.0 communication and admission (protocol 13)
 
 - [x] Added ordered chat, rate limits, a 64-line history, a gameplay plugin manifest and host roster controls.

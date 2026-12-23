@@ -69,7 +69,7 @@ namespace CoopPlay
 
         internal static bool Browse => Game != null && !Game.Hosting && Game.AllReady &&
             Game.Stage == Stage.Map && !Travel.IsMoving && !Boarding.Preparing && !Game.FollowHost &&
-            Game.Views[0] != CrewView.Travel;
+            Game.Views[Game.HostSlot] != CrewView.Travel;
 
         [HarmonyPatch]
         static class Selection

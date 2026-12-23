@@ -9,7 +9,7 @@ namespace CoopPlay
     {
         public Compatibility Manifest { get; set; } = new Compatibility();
         public bool Open { get; private set; } = true;
-        readonly HashSet<IntPtr> removed = new HashSet<IntPtr>();
+        readonly HashSet<string> removed = new HashSet<string>();
         readonly Queue<string> chat = new Queue<string>();
         public string[] Chat => chat.ToArray();
         public event Action<string> ChatReceived;
@@ -27,11 +27,11 @@ namespace CoopPlay
 
         public bool Remove(int slot)
         {
-            if (!Hosting || slot < 1 || slot >= Players.Length || Players[slot] == null) return false;
+            if (!Hosting || slot == HostSlot || slot < 0 || slot >= Players.Length || Players[slot] == null) return false;
             var peer = peers.Find(p => p.Name != null && p.Slot == slot);
             if (peer == null) return false;
-            var identity = RelayTransport.Identity(peer.Link);
-            if (identity != IntPtr.Zero) removed.Add(identity);
+            var identity = Relay?.Identity(peer.Link);
+            if (identity != null) removed.Add(identity);
             Drop(peer, clock);
             states[slot] = null;
             return true;

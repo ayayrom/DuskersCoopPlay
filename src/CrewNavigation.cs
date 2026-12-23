@@ -132,12 +132,12 @@ namespace CoopPlay
 
         internal bool Independent(Session game, WorldFrame frame, bool travel)
         {
-            if (travel || frame.Gate || game.Views[0] == CrewView.Travel || Maps.Universe.IsInTravelMode)
+            if (travel || frame.Gate || game.Views[game.HostSlot] == CrewView.Travel || Maps.Universe.IsInTravelMode)
                 return false;
             if (game.FollowHost)
             {
                 restore = false;
-                var target = game.Views[0];
+                var target = game.Views[game.HostSlot];
                 if (Panel(Current) && (Current != target || Maps.View != frame.View)) Dismiss();
                 if (Panel(target) && Maps.View == frame.View && Current != target) Toggle(target);
                 return Panel(Current);
@@ -171,8 +171,8 @@ namespace CoopPlay
                 "\nConfirming final loadout..." : "\n[F7] Modifications    [F8] Ship";
             for (int i = 0; i < game.Players.Length; i++)
                 if (game.Players[i] != null)
-                    text += "\n" + game.Players[i] + (i == 0 ? " [HOST]" : "") + "   " + labels[(int)game.Views[i]];
-            if (!game.Hosting && game.Stage == Stage.Map && game.Views[0] != CrewView.Travel)
+                    text += "\n" + game.Players[i] + (i == game.HostSlot ? " [HOST]" : "") + "   " + labels[(int)game.Views[i]];
+            if (!game.Hosting && game.Stage == Stage.Map && game.Views[game.HostSlot] != CrewView.Travel)
                 text += "\n[F] Follow Host   " + (game.FollowHost ? "ON" : "OFF");
             GUI.Box(new Rect(Screen.width - 294, 6, 288, 48 + game.Count * 17), text);
         }

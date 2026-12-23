@@ -35,6 +35,7 @@ namespace CoopPlay
                     int owner = check ? 0 : session.Poll(incoming);
                     writer.Write(accepted);
                     writer.Write(owner);
+                    session.WriteMembers(writer);
                     writer.Write(incoming.Count);
                     foreach (var message in incoming) message.Write(writer);
                     writer.Flush();

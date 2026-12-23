@@ -142,6 +142,12 @@ namespace CoopPlay
             catch { Restore(); throw; }
         }
 
+        internal static void Promote()
+        {
+            if (!Active || NativePiloting.Game?.Hosting != true) throw new IOException("No recovery profile.");
+            CampaignSlot.Record(directory, seed);
+        }
+
         public static void Finish()
         {
             if (Active && NativePiloting.Game?.Hosting == true) CampaignSlot.Finish(directory);

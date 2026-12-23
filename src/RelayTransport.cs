@@ -15,11 +15,27 @@ namespace CoopPlay
         void Close(IntPtr peer);
     }
 
+    internal interface ILobbyMembers
+    {
+        IntPtr Local { get; }
+        string Member(IntPtr peer);
+        bool Present(string identity);
+    }
+
     internal sealed class RelayTransport : ITransport
     {
         const int Header = 8, PacketSize = 1100;
         readonly IRelay relay;
-        readonly bool host;
+        bool host;
+        string owner;
+        internal string Owner => owner;
+        internal bool Present(string identity) => relay is ILobbyMembers lobby && lobby.Present(identity);
+        internal string Local => relay is ILobbyMembers lobby ? lobby.Member(lobby.Local) : null;
+        internal string Identity(ILink link)
+        {
+            if (!(link is StreamLink stream)) return null;
+            return relay is ILobbyMembers lobby ? lobby.Member(stream.Member) : stream.Member.ToString();
+        }
         readonly float deadline;
         readonly byte[] packet = new byte[PacketSize];
         readonly Dictionary<IntPtr, StreamLink> links = new Dictionary<IntPtr, StreamLink>();
@@ -40,6 +56,20 @@ namespace CoopPlay
             {
                 if (now > deadline) throw new IOException("EOS lobby timed out.");
                 return;
+            }
+            if (relay is ILobbyMembers lobby)
+            {
+                string current = lobby.Member(relay.Owner);
+                if (string.IsNullOrEmpty(current) || string.IsNullOrEmpty(Local))
+                    throw new IOException("Missing authenticated EOS owner.");
+                if (current != owner)
+                {
+                    foreach (var link in links.Values) link.Failed = true;
+                    incoming.Clear();
+                    links.Clear();
+                    owner = current;
+                    host = owner == Local;
+                }
             }
             for (int i = 0; i < 512; i++)
             {
@@ -81,8 +111,6 @@ namespace CoopPlay
 
         // One generation per login prevents queued fragments from a previous
         // connection being spliced into a fresh challenge or snapshot.
-        internal static IntPtr Identity(ILink link) => link is StreamLink stream ? stream.Member : IntPtr.Zero;
-
         sealed class StreamLink : ILink
         {
             readonly RelayTransport transport;

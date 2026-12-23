@@ -8,7 +8,7 @@ namespace CoopPlay
 {
     // Unity is x86. Keep the x64 SDK and its callbacks out of the Mono process.
     // Only this worker blocks on the anonymous pipes. Tick runs on the game thread.
-    internal sealed class EosProcess : IRelay
+    internal sealed class EosProcess : IRelay, ILobbyMembers
     {
         const int Limit = 2048;
         readonly object gate = new object();
@@ -17,7 +17,12 @@ namespace CoopPlay
         readonly Thread worker;
         volatile bool stopping;
         string failure;
-        int owner, lastResponse;
+        int owner, lastResponse, local;
+        Dictionary<IntPtr, string> members = new Dictionary<IntPtr, string>();
+        Dictionary<IntPtr, string> currentMembers;
+        public IntPtr Local { get; private set; }
+        public bool Present(string identity) => currentMembers.ContainsValue(identity);
+        public string Member(IntPtr id) => currentMembers.TryGetValue(id, out var name) ? name : null;
         public IntPtr Owner { get; private set; }
 
         public EosProcess(string root, bool host, string code, Func<string, string> setting)
@@ -67,12 +72,31 @@ namespace CoopPlay
                     writer.Flush();
                     int accepted = reader.ReadInt32();
                     if (accepted == -1) throw new IOException(reader.ReadString());
-                    int current = reader.ReadInt32(), count = reader.ReadInt32();
+                    int current = reader.ReadInt32();
+                    Dictionary<IntPtr, string> update = null;
+                    int self = 0;
+                    if (reader.ReadBoolean())
+                    {
+                        self = reader.ReadInt32();
+                        int total = reader.ReadInt32();
+                        if (total < 1 || total > 4) throw new IOException("Invalid EOS roster.");
+                        update = new Dictionary<IntPtr, string>();
+                        for (int i = 0; i < total; i++)
+                            update.Add(new IntPtr(reader.ReadInt32()), reader.ReadString());
+                        if (!update.ContainsKey(new IntPtr(current)) || !update.ContainsKey(new IntPtr(self)))
+                            throw new IOException("Missing EOS owner or user.");
+                    }
+                    int count = reader.ReadInt32();
                     if (accepted < 0 || accepted > batch.Count || current < 0 || count < 0 || count > EosPipe.Batch)
                         throw new IOException("Invalid EOS helper response.");
                     batch.RemoveRange(0, accepted);
                     lock (gate)
                     {
+                        if (update != null)
+                        {
+                            local = self;
+                            members = update;
+                        }
                         owner = current;
                         lastResponse = Environment.TickCount;
                     }
@@ -106,6 +130,8 @@ namespace CoopPlay
                 if (failure != null) throw new IOException("EOS: " + failure);
                 if (owner != 0 && unchecked(Environment.TickCount - lastResponse) > 15000)
                     throw new IOException("EOS helper stopped responding.");
+                Local = new IntPtr(local);
+                currentMembers = members;
                 Owner = new IntPtr(owner);
                 return owner != 0;
             }
@@ -129,7 +155,7 @@ namespace CoopPlay
             lock (gate)
             {
                 peer = IntPtr.Zero;
-                if (inbound.Count == 0) return 0;
+                if (inbound.Count == 0 || Owner.ToInt32() != owner || currentMembers != members) return 0;
                 var frame = inbound.Dequeue();
                 peer = new IntPtr(frame.Peer);
                 if (frame.Data.Length == 0) return -1;

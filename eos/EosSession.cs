@@ -10,8 +10,7 @@ using Epic.OnlineServices.Platform;
 
 namespace CoopPlay
 {
-    // All EOS calls and callbacks run on the same thread. Only process-local
-    // integers, never native handles or platform identities, go back to Mono.
+    // Only session-scoped fingerprints and local indices cross the pipe.
     internal sealed class EosSession : IDisposable
     {
         const string ChannelName = "CoopPlay9";
@@ -54,7 +53,7 @@ namespace CoopPlay
                 ClientCredentials = new ClientCredentials { ClientId = reader.ReadString(), ClientSecret = reader.ReadString() },
                 Flags = PlatformFlags.DisableOverlay
             };
-            var init = new InitializeOptions { ProductName = "CoopPlay", ProductVersion = "0.9.0" };
+            var init = new InitializeOptions { ProductName = "CoopPlay", ProductVersion = "1.0.0" };
             Require(PlatformInterface.Initialize(ref init), "Initialize EOS");
             initialized = true;
             platform = PlatformInterface.Create(ref options) ?? throw new IOException("Check EOS product configuration.");
@@ -146,7 +145,7 @@ namespace CoopPlay
                 var options = new CreateLobbyOptions {
                     LocalUserId = me, LobbyId = code, BucketId = ChannelName, MaxLobbyMembers = 4,
                     PermissionLevel = LobbyPermissionLevel.Joinviapresence,
-                    DisableHostMigration = true, EnableJoinById = true
+                    DisableHostMigration = false, EnableJoinById = true
                 };
                 lobby.CreateLobby(ref options, null, (ref CreateLobbyCallbackInfo info) => Joined(info.ResultCode));
             }
@@ -179,10 +178,12 @@ namespace CoopPlay
                     var at = new LobbyDetailsGetMemberByIndexOptions { MemberIndex = i };
                     next.Add(details.GetMemberByIndex(ref at));
                 }
-                if (current == null || (owner != null && current != owner) || (current == me) != host ||
+                if (current == null || (owner == null && (current == me) != host) ||
                     !next.Contains(me) || !next.Contains(current) || next.Contains(null) || next.Count != total)
                     throw new IOException("Lobby membership changed.");
                 owner = current;
+                host = current == me;
+                membershipChanged = true;
                 foreach (var previous in members)
                     if (!next.Contains(previous)) Disconnect(previous);
                 members.Clear();
@@ -192,6 +193,25 @@ namespace CoopPlay
                 dirty = false;
             }
             finally { details.Release(); }
+        }
+
+        bool membershipChanged;
+
+        public void WriteMembers(BinaryWriter writer)
+        {
+            writer.Write(membershipChanged);
+            if (!membershipChanged) return;
+            membershipChanged = false;
+            writer.Write(peers.IndexOf(me) + 1);
+            writer.Write(members.Count);
+            foreach (var member in members)
+            {
+                string identity = member.ToString();
+                if (string.IsNullOrEmpty(identity)) throw new IOException("Missing EOS identity.");
+                var bytes = System.Text.Encoding.UTF8.GetBytes(code + "/" + identity);
+                writer.Write(peers.IndexOf(member) + 1);
+                writer.Write(Convert.ToBase64String(System.Security.Cryptography.SHA256.HashData(bytes)));
+            }
         }
 
         bool Allowed(ProductUserId peer) => peer != me && members.Contains(peer) && (host || peer == owner);
@@ -265,16 +285,8 @@ namespace CoopPlay
             if (joined && forced)
             {
                 bool done = false;
-                if (host)
-                {
-                    var destroy = new DestroyLobbyOptions { LocalUserId = me, LobbyId = code };
-                    lobby.DestroyLobby(ref destroy, null, (ref DestroyLobbyCallbackInfo info) => done = true);
-                }
-                else
-                {
-                    var leave = new LeaveLobbyOptions { LocalUserId = me, LobbyId = code };
-                    lobby.LeaveLobby(ref leave, null, (ref LeaveLobbyCallbackInfo info) => done = true);
-                }
+                var leave = new LeaveLobbyOptions { LocalUserId = me, LobbyId = code };
+                lobby.LeaveLobby(ref leave, null, (ref LeaveLobbyCallbackInfo info) => done = true);
                 for (int i = 0; !done && i < 100; i++) { platform.Tick(); Thread.Sleep(10); }
             }
             platform?.Release();
