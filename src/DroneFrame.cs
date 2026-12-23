@@ -11,7 +11,7 @@ namespace CoopPlay
         public int Id, Number, Room, Corridor, TowDrone, TowDevice, Slots;
         public string Name;
         public Vector3 Position, Velocity;
-        public float Angle, Health, Maximum, MaxSpeed, Stun, Time;
+        public float Angle, Health, Maximum, MaxSpeed, Stun, Time, Veer, PermanentVeer;
         public bool Dead, Disabled, Salvage, Repairable, Towable, Space, Disconnected, Hidden, LostSignal;
         public bool Pumping, Gathering, Moving, Automatic;
         public EquipmentState[] Gear;
@@ -46,6 +46,8 @@ namespace CoopPlay
             w.Write(d.IsHidden);
             w.Write(d.VideoSignalLost);
             w.Write(d.TimeInMission);
+            w.Write(d.TraitVeer);
+            w.Write(d.TraitPermVeer);
             w.Write(d.IsStunned ? d.TimeStunned : 0);
             w.Write(d.isPumpingFuel);
             w.Write(d.isGatheringLoot);
@@ -68,7 +70,8 @@ namespace CoopPlay
                 Health = r.Real(), Maximum = r.Real(), Dead = r.ReadBoolean(), Disabled = r.ReadBoolean(),
                 Repairable = r.ReadBoolean(), Towable = r.ReadBoolean(), Space = r.ReadBoolean(),
                 Disconnected = r.ReadBoolean(), Hidden = r.ReadBoolean(), LostSignal = r.ReadBoolean(),
-                Time = r.Real(-1, 100000000), Stun = r.Real(), Pumping = r.ReadBoolean(), Gathering = r.ReadBoolean(),
+                Time = r.Real(-1, 100000000), Veer = r.Real(), PermanentVeer = r.Real(),
+                Stun = r.Real(), Pumping = r.ReadBoolean(), Gathering = r.ReadBoolean(),
                 Moving = r.ReadBoolean(), Automatic = r.ReadBoolean(), TowDrone = r.Range(0, 1024),
                 TowDevice = r.Range(-1), Slots = r.Range(0, 4), Gear = EquipmentState.ReadSlots(r)
             };
@@ -105,6 +108,8 @@ namespace CoopPlay
             d.InterfaceDisconnected = Disconnected;
             d.VideoSignalLost = LostSignal;
             d.TimeInMission = Time;
+            d.TraitVeer = Veer;
+            d.TraitPermVeer = PermanentVeer;
             if (!Dead && Stun > 0 && !d.IsStunned) d.Stun(Stun, Stun);
             if (Stun <= 0 && d.IsStunned) d.ClearStun();
             d.isPumpingFuel = Pumping;

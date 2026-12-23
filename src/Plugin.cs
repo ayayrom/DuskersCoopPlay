@@ -27,6 +27,7 @@ namespace CoopPlay
                 NavigationGuard.Install(mod);
                 Departure.Install(mod);
                 Authority.Install(mod);
+                CombatSync.Install(mod);
             });
             GameMenus.Opening.Subscribe(mod, menu =>
             {

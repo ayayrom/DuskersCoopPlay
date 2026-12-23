@@ -1,0 +1,150 @@
+using System;
+using CoopPlay;
+using DuskersAPI;
+using HarmonyLib;
+using UnityEngine;
+
+public sealed partial class Probe
+{
+    GameSync Sync => (GameSync)AccessTools.Field(typeof(CoopPlay.Plugin), "sync").GetValue(plugin);
+    static EnemyHandle guard;
+    static bool witnessed;
+    EnemyHandle patrol, slime, swarm;
+    int shots, hits, enemyId;
+    float initialHealth;
+    Vector3 startPoint;
+    DoorHandle passage;
+
+    [HarmonyPatch(typeof(Session), "Ready")]
+    static class InitialEncounter
+    {
+        static void Prefix(Session __instance)
+        {
+            if (__instance.Stage != Stage.Mission || GlobalSettings.MissionStarted || witnessed) return;
+            var room = Array.Find(World.Rooms, r => !r.IsBoardingVessel && Array.Exists(r.Doors, d => !d.IsAirlock));
+            if (__instance.Hosting)
+            {
+                Ok(Enemies.Spawn(EnemyKind.Brute, room, out guard));
+                Ok(room.SetSensorOutage(true, true));
+                room.Native.RadiationPossible = room.Native.RadiationLikely = true;
+            }
+            var enemy = Array.Find(Enemies.All, e => e.Kind == EnemyKind.Brute);
+            witnessed = enemy != null && enemy.Room?.Native == room.Native && room.Native.scannerBroken &&
+                room.Native.motionBroken && room.Native.RadiationLikely;
+        }
+    }
+
+    void CombatTest()
+    {
+        Check(Session != null, "Combat disconnected");
+        var drone = World.FindDrone(1);
+        var enemies = Enemies.All;
+        var brute = Array.Find(enemies, e => e.Kind == EnemyKind.Brute);
+        var bot = Array.Find(enemies, e => e.Kind == EnemyKind.PatrolBot);
+        var blob = Array.Find(enemies, e => e.Kind == EnemyKind.Slime);
+        var cloud = Array.FindAll(enemies, e => e.Kind == EnemyKind.Swarm);
+        switch (step)
+        {
+            case 7:
+                Check(witnessed && brute != null, "Enemy and hazard absent before ready");
+                if (!Together("initial-combat", enemies.Length.ToString())) return;
+                if (Host) Ok(MissionControl.Pause());
+                Next();
+                break;
+            case 8:
+                if (!MissionControl.IsPaused) return;
+                initialHealth = drone.Health;
+                Session.Notification += value =>
+                {
+                    if (value.Kind == EventKind.Projectile && value.Target == -1) shots++;
+                    if (value.Kind == EventKind.Damage && value.Target == -1) hits++;
+                };
+                if (!Host)
+                {
+                    Check(!Enemies.Spawn(EnemyKind.Slime, brute.Room, out _).Succeeded, "Guest spawned an enemy");
+                    drone.Native.TakeDamage(9, DamageType.Physical, brute.Native);
+                    Check(drone.Health == initialHealth, "Guest applied damage");
+                }
+                Next();
+                break;
+            case 9:
+                if (!Together("baseline", initialHealth.ToString())) return;
+                if (Host)
+                {
+                    var den = Array.Find(World.Rooms, r => !r.IsBoardingVessel && r.Native != brute.Room.Native);
+                    Ok(Enemies.Spawn(EnemyKind.PatrolBot, den, out patrol));
+                    Ok(Enemies.Spawn(EnemyKind.Swarm, den, out swarm, 3));
+                    Ok(Enemies.Spawn(EnemyKind.Slime, den, out slime));
+                }
+                Next();
+                break;
+            case 10:
+                if (bot == null || blob == null || cloud.Length != 3 || bot.Brain == null || blob.Brain == null ||
+                    !Array.TrueForAll(cloud, e => e.Native.MainVisibleObject != null)) return;
+                Check(Array.FindAll(cloud, e => e.IsAlpha).Length == 1, "Swarm formation");
+                if (!Together("spawned", enemies.Length + "/" + bot.Room.Label + "/" + blob.Room.Label)) return;
+                if (Host)
+                {
+                    patrol.Native.AttackTarget(drone.Native, 7, true);
+                    Ok(slime.Hibernate());
+                    guard.Native.TakeDamage(11, DamageType.Impact, drone.Native);
+                }
+                initialTick = Session.TickNumber;
+                Next();
+                break;
+            case 11:
+                if (Session.TickNumber - initialTick < 15 || !blob.IsHibernating || shots == 0 || hits == 0) return;
+                Check(shots == 1 && hits == 1 && drone.Health == initialHealth - 7, "Duplicate or missing hit " +
+                    shots + "/" + hits + " health " + drone.Health);
+                if (!Host) Check(Sync.Effects.Shots == 1 && Sync.Effects.Hits >= 2, "Guest effects");
+                if (!Together("shot", brute.Health + "/" + drone.Health)) return;
+                Log("Saw exactly one patrol shot and one drone hit, HP " + drone.Health + ", brute HP " + brute.Health);
+                if (Host)
+                {
+                    Ok(slime.Hibernate(false));
+                    Ok(patrol.Remove());
+                    guard.Native.TakeDamage(9999, DamageType.Impact, drone.Native);
+                }
+                Next();
+                break;
+            case 12:
+                if (bot != null || blob == null || blob.IsHibernating || brute == null || !brute.IsDead || cloud.Length != 3) return;
+                if (!Together("killed")) return;
+                if (Host)
+                {
+                    Ok(swarm.Remove());
+                    Ok(slime.Remove());
+                    passage = Array.Find(World.Doors, d => !d.IsAirlock && d.Rooms.Length == 2 && !d.Native.IsDead);
+                    Ok(passage.SetPower(true));
+                    Ok(passage.Open());
+                    Ok(Enemies.Spawn(EnemyKind.PatrolBot, passage.Rooms[0], out patrol));
+                }
+                Next();
+                break;
+            case 13:
+                if (bot == null || bot.Brain == null || blob != null || cloud.Length != 0 || brute == null || !brute.IsDead) return;
+                if (!Together("new-patrol", bot.Position.ToString())) return;
+                startPoint = bot.Position;
+                if (Host)
+                {
+                    enemyId = patrol.Native.Id;
+                    Mark("sentinel", enemyId.ToString());
+                    Ok(MissionControl.Resume());
+                    Ok(patrol.MoveTo(passage.Rooms[1]));
+                }
+                Next();
+                break;
+            case 14:
+                if (bot == null || Vector3.Distance(startPoint, bot.Position) < 0.45f) return;
+                if (Host) Ok(MissionControl.Pause());
+                if (!MissionControl.IsPaused || !Seen("sentinel")) return;
+                enemyId = int.Parse(System.IO.File.ReadAllText(Marker("sentinel", 0)));
+                if (!Host) Check(Sync.Enemies.Find(enemyId) == bot.Native, "Wrong enemy after removal");
+                if (!Together("moving", bot.Position.ToString("F2") + "/" + bot.Health)) return;
+                Log("Host enemy " + enemyId + " moved " + Vector3.Distance(startPoint, bot.Position) +
+                    " with the same final position after deaths and removals");
+                Finish("PASS");
+                break;
+        }
+    }
+}

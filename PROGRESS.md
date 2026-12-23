@@ -38,7 +38,7 @@ Deliver a fully synchronized Duskers campaign using the original game interface,
 - [x] Host-only boarding initiation.
 - [x] Synchronize boarding preparation and loadouts.
 - [x] Load identical ship layouts.
-- [ ] Synchronize initial enemies and environmental conditions.
+- [x] Synchronize initial enemies and environmental conditions.
 - [x] Wait for every player to finish loading.
 - [x] Start the mission simultaneously.
 
@@ -107,7 +107,7 @@ There are no acceptance prompts, forced takeovers or inactivity timers. The curr
 - [x] Doors and airlocks.
 - [x] Room discovery and visibility.
 - [x] Generators and power distribution.
-- [ ] Enemy movement, spawning, attacks and deaths.
+- [x] Enemy movement, spawning, attacks and deaths.
 - [x] Turrets and security systems.
 - [x] Radiation, vacuum and environmental hazards.
 - [x] Scrap, fuel and salvage.
@@ -173,7 +173,7 @@ There are no acceptance prompts, forced takeovers or inactivity timers. The curr
 - [x] Automatic handoff through schematic view.
 - [x] Automatic handoff following disconnection.
 - [x] Stationary pilot retains control.
-- [ ] Combat and environmental synchronization.
+- [x] Combat and environmental synchronization.
 - [ ] High latency, jitter and packet loss.
 - [x] Three consecutive synchronized missions.
 - [x] Save and resume a shared campaign.
@@ -213,3 +213,5 @@ Checked items beyond the 0.2.1 baseline require multiplayer evidence. Each game 
 - `--motion --four` detected a native impact from a remote pilot, measured a peak speed of 2.4 in all games, verified observer interpolation and local prediction, and corrected an injected position and angle error on the guests in 115–124 ms on loopback. `--queue` removed both a schematic viewer and a disconnected waiter, reconnected without reinstating the queue entry, rejected movement under the old revision for 35 ticks, then accepted fresh input. `--mission --four` and `--campaign --four` passed with the new movement code.
 
 - `--world` and `--world --four` boarded a generated ship with 15 rooms, 27 doors, four terminals, four defenses and a pump. The games matched generator connections, door and airlock state, discovery, scanning, sensor failures, security controls, a damaged and repaired gun, pressure loss, sealing, radiation cleanup, drone damage, revival and destruction, and a pause at 123 seconds. The four-player run also verified fuel extraction, scrap, a spawned salvage drone, scanner identity and cooldown after transfer, and redocking at A3. The probe sets generation rules and the host drives these actions. Terminal input and live combat are separate tests.
+
+- `--combat` and two `--combat --four` runs checked a host-only brute and sensor and radiation flags before mission readiness, spawned a patrol, slime and three-member swarm, blocked guest damage and spawns, and observed one projectile and a single seven-point hit. The games matched slime hibernation, enemy death, removal, replacement and the new patrol's position after native navigation. A socket test delivered 140 alternating combat events in order to three guests, with no duplicates after reconnect.

@@ -31,6 +31,7 @@ public sealed partial class Probe : BaseUnityPlugin
         hooks.PatchAll(typeof(Errors));
         if (scenario == "queue") hooks.PatchAll(typeof(DelayedInput));
         if (scenario == "world") ConfigureDevices();
+        if (scenario == "combat") hooks.PatchAll(typeof(InitialEncounter));
     }
     [HarmonyPatch(typeof(CoopPlay.Plugin), "ReportError")]
     static class Errors
@@ -115,6 +116,7 @@ public sealed partial class Probe : BaseUnityPlugin
             else if (scenario == "mission" || step <= 6 && scenario != "lobby") PilotMission();
             else if (scenario == "motion") MotionTest();
             else if (scenario == "world") WorldTest();
+            else if (scenario == "combat") CombatTest();
             else if (scenario == "queue") QueueTest();
             else if (Together("finish")) Finish("PASS");
         }

@@ -17,6 +17,10 @@ namespace CoopPlay
             mod.Patch(typeof(Events));
             mod.Patch(typeof(RoomUpdate));
             mod.Patch(typeof(Defense));
+            mod.Patch(typeof(EnemySimulation));
+            mod.Patch(typeof(SlimeContact));
+            mod.Patch(typeof(Vent));
+            mod.Patch(typeof(EnemyRemoval));
             Combat.BeforeDamage.Subscribe(mod, hit =>
             {
                 if (Replica) hit.Cancel("Waiting for the host's damage result.");
@@ -30,6 +34,58 @@ namespace CoopPlay
 
         [HarmonyPatch(typeof(GameEventManager), "Update")]
         static class Events
+        {
+            static bool Prefix() => Simulate();
+        }
+
+        [HarmonyPatch]
+        static class EnemySimulation
+        {
+            static IEnumerable<MethodBase> TargetMethods()
+            {
+                yield return AccessTools.Method(typeof(BaseEnemyBrain), "Update");
+                yield return AccessTools.Method(typeof(SlimeBrain), "Update");
+                yield return AccessTools.Method(typeof(EnemyManager), "CheckForRandomSlimeSpawn");
+                yield return AccessTools.Method(typeof(EnemyManager), "CalcEnemyCurrentRoom");
+                yield return AccessTools.Method(typeof(EnemyManager), "CalcEnemyCurrentCorridor");
+            }
+            static bool Prefix() => Simulate();
+        }
+
+        [HarmonyPatch(typeof(SlimeEnemy), "OnUpdate")]
+        static class SlimeContact
+        {
+            // Slime animation and scanning share their loop with contact damage.
+            static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions)
+            {
+                bool afterAnimation = false;
+                foreach (var instruction in instructions)
+                {
+                    yield return instruction;
+                    if (instruction.Calls(AccessTools.Method(typeof(SlimeEnemy), "GrowShrinkSlime"))) afterAnimation = true;
+                    if (afterAnimation && instruction.Calls(AccessTools.PropertyGetter(typeof(SlimeEnemy), "IsHibernating")))
+                    {
+                        yield return CodeInstruction.Call(typeof(Authority), nameof(Simulate));
+                        yield return new CodeInstruction(OpCodes.Ldc_I4_0);
+                        yield return new CodeInstruction(OpCodes.Ceq);
+                        yield return new CodeInstruction(OpCodes.Or);
+                        afterAnimation = false;
+                    }
+                }
+            }
+        }
+
+        [HarmonyPatch(typeof(EnemyManager), "VaporizeEnemy")]
+        static class EnemyRemoval
+        {
+            static void Postfix(EnemyManager __instance, BaseEnemy __0)
+            {
+                if (NativePiloting.Game != null) __instance.CollidingEnemies.Remove(__0);
+            }
+        }
+
+        [HarmonyPatch(typeof(SwamSpawnVent), "Update")]
+        static class Vent
         {
             static bool Prefix() => Simulate();
         }

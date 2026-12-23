@@ -1,7 +1,6 @@
 using System;
 using System.IO;
 using DuskersAPI;
-using UnityEngine;
 
 namespace CoopPlay
 {
@@ -22,7 +21,7 @@ namespace CoopPlay
         public RoomFrame[] Rooms;
         public DoorFrame[] Doors;
         public DeviceFrame[] Devices;
-        public EnemyState[] Enemies;
+        public EnemyFrame[] Enemies;
 
         // During an animated jump the game charges fuel immediately but keeps the
         // old system and dock until arrival. Send the destination once and let the
@@ -32,21 +31,6 @@ namespace CoopPlay
 
         internal static int DockedAt(LocalPlayer player) => player.CurrentDockedDungeon?.Parent == Destination(player)
             ? player.CurrentDockedDungeon.InternalId : 0;
-
-        internal struct EnemyState
-        {
-            public Vector3 Position;
-            public EnemyKind Kind;
-            public bool Dead;
-        }
-
-        static void Point(BinaryWriter w, Vector3 p)
-        {
-            w.Write(p.x);
-            w.Write(p.y);
-        }
-
-        static Vector3 Point(BinaryReader r) => new Vector3(r.Real(), r.Real(), 0);
 
         public static void Write(BinaryWriter w)
         {
@@ -102,14 +86,7 @@ namespace CoopPlay
             w.Size(doors.Length, 512);
             foreach (var door in doors) DoorFrame.Write(w, door);
             DeviceFrame.WriteAll(w);
-            var enemies = DuskersAPI.Enemies.All;
-            w.Size(enemies.Length, 1024);
-            foreach (var enemy in enemies)
-            {
-                w.Write((byte)enemy.Kind);
-                Point(w, enemy.Position);
-                w.Write(enemy.IsDead);
-            }
+            EnemyFrame.WriteAll(w);
         }
 
         public static WorldFrame Read(BinaryReader r)
@@ -153,9 +130,8 @@ namespace CoopPlay
             for (int i = 0; i < state.Doors.Length; i++) state.Doors[i] = DoorFrame.Read(r);
             state.Devices = new DeviceFrame[r.Size(4096)];
             for (int i = 0; i < state.Devices.Length; i++) state.Devices[i] = DeviceFrame.Read(r);
-            state.Enemies = new EnemyState[r.Size(1024)];
-            for (int i = 0; i < state.Enemies.Length; i++)
-                state.Enemies[i] = new EnemyState { Kind = (EnemyKind)r.ReadByte(), Position = Point(r), Dead = r.ReadBoolean() };
+            state.Enemies = new EnemyFrame[r.Size(4096)];
+            for (int i = 0; i < state.Enemies.Length; i++) state.Enemies[i] = EnemyFrame.Read(r);
             return state;
         }
     }

@@ -10,6 +10,8 @@ namespace CoopPlay
     {
         WorldFrame latest;
         internal readonly MotionSync Motion = new MotionSync();
+        internal readonly EnemySync Enemies = new EnemySync();
+        internal readonly CombatSync Effects = new CombatSync();
 
         public void Render()
         {
@@ -103,6 +105,8 @@ namespace CoopPlay
             controls.Clear();
             Departure.Clear();
             Motion.Clear();
+            Enemies.Clear();
+            Effects.Clear();
         }
 
         public void Write(BinaryWriter writer) => WorldFrame.Write(writer);
@@ -123,6 +127,11 @@ namespace CoopPlay
 
         void Show(WorldEvent value)
         {
+            if (value.Kind == EventKind.Damage || value.Kind == EventKind.Projectile)
+            {
+                if (Guest && game.Stage == Stage.Mission) Effects.Enqueue(value);
+                return;
+            }
             if (ConsoleWindow3.Instance == null) return;
             foreach (string line in value.Describe(game.Players).Split('\n'))
                 ConsoleWindow3.SendConsoleResponse(line, ConsoleMessageType.Healthy);
@@ -171,7 +180,17 @@ namespace CoopPlay
             }
             else game.ApplyOrders((slot, input) => GuestControls.Apply(input));
             Departure.Tick(game);
-            if (game.Stage == Stage.Map && !World.IsLoaded) Departure.Clear();
+            if (game.Stage == Stage.Map && !World.IsLoaded)
+            {
+                Departure.Clear();
+                if (appliedMission != null)
+                {
+                    appliedMission = null;
+                    Motion.Clear();
+                    Enemies.Clear();
+                    Effects.Clear();
+                }
+            }
             int current = game.Reconnecting ? -2 : game.AllReady ? -1 : game.ReadyCount;
             if (lastReady == current) return;
             lastReady = current;
@@ -350,6 +369,7 @@ namespace CoopPlay
                         throw new IOException("Door coordinates differ from host.");
                 appliedMission = mission.Id;
                 Motion.Clear();
+                Enemies.Clear();
                 controls.Clear();
                 World.FindDrone(slot + 1)?.Select();
             }
@@ -357,29 +377,21 @@ namespace CoopPlay
             for (int i = 0; i < rooms.Length; i++) frame.Rooms[i].Apply(rooms[i]);
             for (int i = 0; i < doors.Length; i++) frame.Doors[i].Apply(doors[i]);
             foreach (var device in frame.Devices) device.Apply(false);
+            frame.Resources.Apply(GlobalSettings.GameState.ThePlayer);
+            Motion.Apply(frame.Drones, !mission.HasStarted || frame.Paused);
+            frame.Salvage.Apply();
+            Enemies.Apply(frame.Enemies);
+            Effects.Render(Enemies);
             game.Ready();
             if (!mission.HasStarted)
             {
                 if (frame.Started && game.AllReady) MissionControl.Start(true);
                 return;
             }
-            frame.Resources.Apply(GlobalSettings.GameState.ThePlayer);
-            Motion.Apply(frame.Drones, frame.Paused);
-            frame.Salvage.Apply();
             if (frame.Paused && !MissionControl.IsPaused) pausedHere = MissionControl.Pause().Succeeded;
             if (!frame.Paused && pausedHere && MissionControl.Resume().Succeeded) pausedHere = false;
             if (frame.Speed > 0 && frame.Speed != MissionControl.Speed) MissionControl.SetSpeed(frame.Speed);
             if (frame.Paused || Mathf.Abs(MissionControl.Seconds - frame.Seconds) > 0.15f) MissionControl.SetTimer(frame.Seconds);
-            var enemies = Enemies.All;
-            for (int i = 0; i < enemies.Length && i < frame.Enemies.Length; i++)
-            {
-                var enemy = enemies[i];
-                var remote = frame.Enemies[i];
-                if (enemy.Kind != remote.Kind || enemy.IsDead || remote.Dead) continue;
-                var point = remote.Position;
-                point.z = enemy.Position.z;
-                enemy.Native.SetPosition(point);
-            }
         }
     }
 }

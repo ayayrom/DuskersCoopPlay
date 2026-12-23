@@ -133,6 +133,20 @@ first.RequestResync();
 Pump(() => snapshots == 4);
 Check(host.Resyncs == 1, "Duplicate snapshot");
 
+for (int eventId = 1; eventId <= 140; eventId++)
+    host.Broadcast(new WorldEvent(eventId % 2 == 0 ? EventKind.Damage : EventKind.Projectile)
+    {
+        Source = eventId, Target = -1, Amount = eventId + 0.5f, Variant = 1
+    });
+Pump(() => guests.All(g => events[g.Slot].Count(e => e.Source != 0) == 140));
+foreach (var guest in guests)
+{
+    var received = events[guest.Slot].Where(e => e.Source != 0).ToArray();
+    for (int i = 0; i < received.Length; i++)
+        Check(received[i].Source == i + 1 && received[i].Target == -1 && received[i].Amount == i + 1.5f &&
+            received[i].Kind == (i % 2 == 0 ? EventKind.Projectile : EventKind.Damage), "Combat event order");
+}
+
 controls[0] = new PilotInput { Ship = 42, Drone = 2 };
 Pump(() => guests.All(g => g.Pilots.Owner(2) == 0));
 for (int slot = 1; slot <= 3; slot++)
@@ -181,6 +195,7 @@ float start = now;
 Pump(() => now >= start + 3);
 Check(host.TickNumber - ticks is >= 115 and <= 125, "World cadence outside 40 Hz tolerance");
 Check(guests.All(g => host.TickNumber - g.TickNumber < 5), "World stream stalled");
+Check(guests.All(g => events[g.Slot].Count(e => e.Source != 0) == 140), "Replayed combat event");
 host.Begin(Stage.Map, 43);
 Pump(() => guests.All(g => g.Stage == Stage.Map && !g.AllReady && g.Pilots.Owner(2) == -1));
 foreach (var guest in guests) guest.Dispose();
