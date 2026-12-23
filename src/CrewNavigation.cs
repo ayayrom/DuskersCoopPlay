@@ -18,21 +18,48 @@ namespace CoopPlay
         {
             get
             {
-                if (Boarding.Preparing) return CrewView.Boarding;
                 if (Travel.IsMoving || Maps.Universe != null && Maps.Universe.IsInTravelMode) return CrewView.Travel;
                 if (ModificationUI.Instance != null && ModificationUI.Instance.IsShowing) return CrewView.Modifications;
                 if (BoardingConfigShipUpgradeUi.Instance != null && BoardingConfigShipUpgradeUi.Instance.IsVisible) return CrewView.Ship;
+                if (Boarding.Preparing) return CrewView.Boarding;
                 if (BoardingConfigUi.Instance != null && BoardingConfigUi.Instance.IsVisible) return CrewView.Drones;
                 return Maps.View == GalaxyMapState.Universe ? CrewView.Universe :
                     Maps.View == GalaxyMapState.StarSystems ? CrewView.Galaxy : CrewView.System;
             }
         }
 
+        internal static bool Switching { get; private set; }
+
+        internal static void BoardingPanels(Session game)
+        {
+            if (!Boarding.Preparing || game.Stage != Stage.Boarding || BoardingConfigUi.Instance == null ||
+                !game.AllReady || Dialogs.Visible || game.Finalizing) return;
+            if (Input.GetKeyDown(KeyCode.F7)) Toggle(CrewView.Modifications);
+            else if (Input.GetKeyDown(KeyCode.F8)) Toggle(CrewView.Ship);
+            else if (Current == CrewView.Boarding && !BoardingConfigUi.Instance.IsVisible) RestoreBoarding();
+        }
+
+        static void RestoreBoarding()
+        {
+            if (!Boarding.Preparing || BoardingConfigUi.Instance == null || Current != CrewView.Boarding) return;
+            BoardingConfigUi.Instance.SetLatestData(true);
+            BoardingConfigUi.Instance.IsVisible = true;
+        }
+
         internal static void Toggle(CrewView view)
         {
             string method = view == CrewView.Modifications ? "ModificationsButtonPressed" :
                 view == CrewView.Ship ? "ShipUpgradesButtonPressed" : "UpgradesButtonPressed";
-            AccessTools.Method(typeof(GalaxyMapManager), method).Invoke(GalaxyMapManager.Instance, null);
+            bool boarding = Boarding.Preparing;
+            if (boarding && Current != view && Current != CrewView.Boarding) return;
+            Switching = true;
+            try
+            {
+                if (boarding && Current == CrewView.Boarding) BoardingConfigUi.Instance.IsVisible = false;
+                AccessTools.Method(typeof(GalaxyMapManager), method).Invoke(GalaxyMapManager.Instance, null);
+                if (boarding) RestoreBoarding();
+            }
+            finally { Switching = false; }
         }
 
         static bool Panel(CrewView view) => view >= CrewView.Modifications && view <= CrewView.Drones;
@@ -96,6 +123,7 @@ namespace CoopPlay
 
         internal void Cancel()
         {
+            Dismiss();
             AccessTools.Method(typeof(GalaxyMapManager), "CancelButtonPressed").Invoke(GalaxyMapManager.Instance, null);
             Dismiss();
             restore = forced;
@@ -139,6 +167,8 @@ namespace CoopPlay
             if (game == null || World.IsLoaded || Maps.View == GalaxyMapState.None ||
                 (game.Stage != Stage.Map && game.Stage != Stage.Boarding)) return;
             string text = "CREW   " + game.Count + "/4";
+            if (game.Stage == Stage.Boarding) text += game.Finalizing ?
+                "\nConfirming final loadout..." : "\n[F7] Modifications    [F8] Ship";
             for (int i = 0; i < game.Players.Length; i++)
                 if (game.Players[i] != null)
                     text += "\n" + game.Players[i] + (i == 0 ? " [HOST]" : "") + "   " + labels[(int)game.Views[i]];

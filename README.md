@@ -1,11 +1,11 @@
-# CoopPlay 0.7.0
+# CoopPlay 0.8.0
 
 Play a shared Duskers campaign with up to four operators. Everyone can manage the fleet, fly drones and use their own map and cameras. The host runs the simulation, controls travel, boarding and extraction, and owns the save.
 
 ## Install
 
 1. Close Duskers. Install BepInEx 5 and DuskersAPI 1.0.0 for Duskers 1.205 on each machine. Use the same builds and gameplay mods. For builds without Steamworks, use the adjacent DuskersAPI checkout with the optional Steam stats check.
-2. Keep one copy of the plugin at `BepInEx/plugins/CoopPlay/CoopPlay.dll`. Protocol 11 requires matching versions.
+2. Keep one copy of the plugin at `BepInEx/plugins/CoopPlay/CoopPlay.dll`. Protocol 12 requires matching versions.
 3. Launch Duskers and check F3 for both plugins. If you use a named plugin selection, enable both and restart.
 
 For the Windows ZIP, install BepInEx 5 x86 first. Extract both folders beside `Duskers.exe`. The ZIP includes the API, profile patcher, EOS game client configuration, helper and a private x64 .NET 10 runtime. Keep the configuration private. See [EOS setup and release checks](native/README.md). Live Steam and Epic interoperability still needs verification. LAN works without the SDK.
@@ -24,7 +24,7 @@ Check the roster. The host starts a new campaign with **S** or resumes the displ
 
 Guests browse independently by default. **F** toggles Follow Host while browsing. The crew panel shows each operator's view. Use the native Modifications, Drone Config and Ship Config screens to spend shared scrap, repair, craft, equip and store items. Guests can submit up to eight modifications per batch. Wait for the host's automatic result before sending another edit. If the fleet changed while you were editing, review the refreshed selection and retry.
 
-Travel temporarily takes over the map. Opening boarding discards unconfirmed changes and brings everyone into the same loadout. Everyone can swap drones and their equipment. Only the host can cancel or launch. Cancellation restores the previous guest view where possible. The final loadout travels with the synchronized mission start.
+Travel temporarily takes over the map. Opening boarding discards unconfirmed changes and brings everyone into the same loadout. Everyone can arrange and rename drones and edit equipment. During boarding, press **F7** for Modifications or **F8** for Ship Config. Close that panel to return to the boarding loadout. Only the host can cancel or launch. Launch closes outstanding selections, locks edits and waits for everyone to acknowledge the last loadout. Cancellation restores the previous guest view where possible. The final loadout travels with the synchronized mission start.
 
 Each launch uses a dedicated directory under the DuskersAPI profile's `CoopPlay` folder. Keep the host's entire directory for later sessions. Return to the main menu to restore the ordinary modded profile. A completed game-over run stays on disk and leaves the resume list. Guest profiles never appear as hosted saves.
 

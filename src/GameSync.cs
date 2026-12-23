@@ -42,7 +42,16 @@ namespace CoopPlay
             NativePiloting.Game = game = session;
             Guest = !game.Hosting;
             navigation = new CrewNavigation();
-            if (!Guest) game.ExecuteFleet = ExecuteFleet;
+            if (!Guest)
+            {
+                game.ExecuteFleet = ExecuteFleet;
+                game.PrepareLaunch = () =>
+                {
+                    CrewNavigation.Dismiss();
+                    CaptureFleet(GlobalSettings.GameState.ThePlayer, true);
+                    game.SealFleet();
+                };
+            }
             game.Notification += Show;
             actions = GameActions.Before.Subscribe(mod, request =>
             {
@@ -82,7 +91,7 @@ namespace CoopPlay
             boarding = Boarding.Checking.Subscribe(mod, request =>
             {
                 if (!following && (Guest || !game.AllReady)) request.Cancel("The host starts boarding.");
-                if (!Guest && game.AllReady) CaptureFleet(GlobalSettings.GameState.ThePlayer, true);
+                if (!Guest && game.AllReady && !game.Finalizing) CaptureFleet(GlobalSettings.GameState.ThePlayer, true);
             });
             travel = Travel.Departing.Subscribe(mod, request =>
             {
@@ -191,7 +200,7 @@ namespace CoopPlay
                 MissionMessages.Receive(game, value);
                 return;
             }
-            if (value.Kind == EventKind.Damage || value.Kind == EventKind.Projectile)
+            if (value.Kind == EventKind.Damage || value.Kind == EventKind.Projectile || value.Kind == EventKind.Effect)
             {
                 if (Guest && game.Stage == Stage.Mission) Effects.Enqueue(value);
                 return;
@@ -218,7 +227,24 @@ namespace CoopPlay
                     WorldFrame.DockedAt(player), WorldFrame.Destination(player).InternalId, GalaxySaveFile.CurrentGalaxyID);
                 if (!Travel.IsMoving)
                 {
-                    CaptureFleet(player, false);
+                    if (!game.Finalizing) CaptureFleet(player, false);
+                    else if (game.CanLaunch)
+                    {
+                        // Do not launch a local edit which raced the final broadcast.
+                        if (!Protocol.Matches(fleetState, FleetOperations.State(player)))
+                        {
+                            CaptureFleet(player, true);
+                            return;
+                        }
+                        game.Launching = true;
+                        var result = Boarding.Ready(true);
+                        if (!result.Succeeded)
+                        {
+                            game.Launching = false;
+                            game.FleetNotice = result.Reason;
+                        }
+                        return;
+                    }
                     if (!MissionLog.Reading) game.Ready();
                 }
                 return;
@@ -261,6 +287,7 @@ namespace CoopPlay
             Checks.ReportOverflow(game, mod);
             if (!World.IsLoaded && (game.Stage == Stage.Map || game.Stage == Stage.Boarding))
             {
+                CrewNavigation.BoardingPanels(game);
                 game.Views[game.Slot] = CrewNavigation.Current;
                 if (Guest && game.Stage == Stage.Map && game.Views[0] != CrewView.Travel &&
                     !Travel.IsMoving && !Boarding.Preparing && !game.Reconnecting &&
@@ -406,6 +433,11 @@ namespace CoopPlay
                 else if (frame.Stage == Stage.Boarding)
                 {
                     frame.Resources.Apply(player);
+                    if (game.Finalizing)
+                    {
+                        CrewNavigation.Dismiss();
+                        game.ConfirmFleet(appliedRevision);
+                    }
                     game.Ready();
                 }
                 else if (!board)

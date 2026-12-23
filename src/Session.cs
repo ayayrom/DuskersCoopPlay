@@ -11,7 +11,7 @@ namespace CoopPlay
         // restores a pilot assignment, and old input numbers cannot be replayed.
         sealed class PlayerState
         {
-            public int Transaction;
+            public int Transaction, Confirmed;
             public bool Accepted;
             public string Name;
             public byte[] Key;
@@ -144,6 +144,7 @@ namespace CoopPlay
             Stage = stage;
             Ship = ship;
             Epoch++;
+            Finalizing = Launching = false;
             readyMask = 0;
             ready = false;
             nextWrite = 0;
@@ -522,6 +523,7 @@ namespace CoopPlay
                 Pilots.Leave(p.Slot);
                 Players[p.Slot] = null;
                 readyMask &= ~(1 << p.Slot);
+                states[p.Slot].Confirmed = 0;
                 states[p.Slot].Input = new PilotInput();
                 states[p.Slot].ResetProgress();
                 if (!Started) states[p.Slot] = null;

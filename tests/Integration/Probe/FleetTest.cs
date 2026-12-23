@@ -95,6 +95,16 @@ public sealed partial class Probe
                     BoardingConfigUi.Instance.IsVisible = false;
                     Check(Boarding.Preparing && BoardingConfigUi.Instance.IsVisible, "Guest dismissed boarding");
                 }
+                if (!Seen("boarding-panels", index))
+                {
+                    var panel = index % 2 == 0 ? CrewView.Ship : CrewView.Modifications;
+                    CrewNavigation.Toggle(panel);
+                    Check(CrewNavigation.Current == panel && Boarding.Preparing, "Boarding panel " + panel);
+                    CrewNavigation.Toggle(panel);
+                    Check(CrewNavigation.Current == CrewView.Boarding && BoardingConfigUi.Instance.IsVisible,
+                        "Boarding panel did not return");
+                    Mark("boarding-panels");
+                }
                 if (!Together("forced")) return;
                 if (index == 1) AccessTools.Method(typeof(BoardingConfigUi), "SwapDroneSlots")
                     .Invoke(BoardingConfigUi.Instance, new object[] { 2, 4 });
@@ -134,6 +144,12 @@ public sealed partial class Probe
                     Check(!DroneAbilities.Grant(DroneUpgradeType.Scanner, out _).Succeeded, "Guest granted equipment");
                 }
                 if (!Together("prepare")) return;
+                if (index == 1 && !Seen("rename", index))
+                {
+                    Check(Session.RequestFleet(new FleetEdit(FleetAction.Rename, 1, 0, "Voyager")), "Boarding rename");
+                    Mark("rename");
+                }
+                if (!AllObserved("renamed", Member(1)?.DroneName == "Voyager")) return;
                 if (Host) Refit();
                 Next();
                 break;
@@ -148,6 +164,7 @@ public sealed partial class Probe
                 {
                     Member(1).OverrideCurrentHitpoints(Member(1).TotalHitpoints);
                     Ok(Boarding.Ready(true));
+                    Check(Session.Finalizing && !Session.CanLaunch, "Launch did not wait for final acknowledgements");
                 }
                 Log("Matching ships, resources, cargo, reserve, repairs and loadouts");
                 Next();

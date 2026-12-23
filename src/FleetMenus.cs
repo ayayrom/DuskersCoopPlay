@@ -38,7 +38,7 @@ namespace CoopPlay
         [HarmonyPatch(typeof(BoardingConfigUi), "set_IsVisible")]
         static class KeepBoarding
         {
-            static bool Prefix(bool value) => value || Local || !Boarding.Preparing;
+            static bool Prefix(bool value) => value || Local || CrewNavigation.Switching || !Boarding.Preparing;
         }
 
         [HarmonyPatch(typeof(BoardingConfigUi), "SwapDroneSlots")]
@@ -46,6 +46,7 @@ namespace CoopPlay
         {
             static bool Prefix(int slot1, int slot2)
             {
+                if (Game?.Finalizing == true) return false;
                 if (Local) return true;
                 if (Array.Exists(Fleet.Members, d => d.DroneNumber == slot1 + 1))
                     Send(new FleetEdit(FleetAction.Assign, slot1 + 1, slot2 + 1));
@@ -63,6 +64,7 @@ namespace CoopPlay
 
             static bool Prefix(ModalWindowResult result, string inputString, int ____currentDroneSlot)
             {
+                if (Game?.Finalizing == true) return false;
                 if (Local) return true;
                 if (result == ModalWindowResult.OK && inputString.Length <= 20 &&
                     inputString.IndexOfAny(new[] { '|', '=', ':', '<', '>', '\n', '\r', '\0' }) < 0)
@@ -86,6 +88,7 @@ namespace CoopPlay
 
             static bool Prefix(object __instance, MethodBase __originalMethod)
             {
+                if (Game?.Finalizing == true) return false;
                 if (Local) return true;
                 bool install = __originalMethod.Name == "RemoveCurrentItemFromInventoryAndInstall";
                 var ui = Traverse.Create(__instance);
@@ -112,6 +115,7 @@ namespace CoopPlay
         {
             static bool Prefix(UIModListSimple __instance, ref bool __result)
             {
+                if (Game?.Finalizing == true) return false;
                 if (Local) return true;
                 if (__instance != ModificationUI.Instance.QueueContainer.modList) return false;
                 var batch = new List<FleetEdit>();

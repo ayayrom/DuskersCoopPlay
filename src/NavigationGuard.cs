@@ -20,6 +20,7 @@ namespace CoopPlay
             FleetMenus.Install(mod);
             mod.Patch(typeof(Actions));
             mod.Patch(typeof(Selection));
+            mod.Patch(typeof(Launch));
             mod.Patch(typeof(StartMission));
             mod.Patch(typeof(LeaveMission));
         }
@@ -53,6 +54,19 @@ namespace CoopPlay
             static bool Prefix() => HostAction;
         }
 
+        [HarmonyPatch(typeof(GalaxyMapManager), "ReadyButtonPressed")]
+        static class Launch
+        {
+            [HarmonyPriority(Priority.Last)]
+            static bool Prefix()
+            {
+                if (Game == null || Applying || Game.Launching) return true;
+                if (Game.Hosting && Game.Stage == Stage.Boarding && Game.AllReady && !Game.Finalizing)
+                    Game.PrepareLaunch();
+                return false;
+            }
+        }
+
         internal static bool Browse => Game != null && !Game.Hosting && Game.AllReady &&
             Game.Stage == Stage.Map && !Travel.IsMoving && !Boarding.Preparing && !Game.FollowHost &&
             Game.Views[0] != CrewView.Travel;
@@ -69,7 +83,9 @@ namespace CoopPlay
                     "set_selectedTravelNode", "MoveToNodeTravelMode")) yield return method;
             }
 
-            static bool Prefix() => HostAction || Browse || Map == null || Map != GalaxyMapManager.Instance;
+            static bool Prefix(MethodBase __originalMethod) => HostAction || Browse || Map == null ||
+                Map != GalaxyMapManager.Instance || Boarding.Preparing && Game.AllReady &&
+                (__originalMethod.Name == "ShipUpgradesButtonPressed" || __originalMethod.Name == "ModificationsButtonPressed");
         }
 
         [HarmonyPatch(typeof(DungeonManager), "StartMission")]

@@ -64,7 +64,7 @@ internal static class RelayTests
             snapshots++;
         };
         host.ExecuteFleet = (slot, batch) => {
-            Check(slot == 1 && batch.Single().Target == 2);
+            Check(slot == 1 && (batch.Single().Target == 2 || batch.Single().Action == FleetAction.Craft));
             host.FleetChanged(slot);
             edits++;
             return true;
@@ -113,13 +113,21 @@ internal static class RelayTests
         Pump(() => guest.AllReady);
         Check(guest.RequestFleet(new FleetEdit(FleetAction.Craft, 0, 0, "CraftGeneratorMod")));
         Pump(() => !guest.Editing);
-        Check(edits == 1);
+        Check(edits == 2);
         a.Messages.Enqueue([]);
         b.Messages.Enqueue([]);
         Pump(() => guest.Reconnects == 1 && snapshots == 2);
         Check(guest.Stage == Stage.Boarding && !guest.AllReady);
         guest.Ready();
         Pump(() => guest.AllReady);
+        host.SealFleet();
+        Pump(() => guest.Finalizing);
+        Check(!host.CanLaunch && !guest.RequestFleet(new FleetEdit(FleetAction.Assign, 2, 3)));
+        guest.ConfirmFleet(guest.FleetRevision - 1);
+        Tick();
+        Check(!host.CanLaunch);
+        guest.ConfirmFleet(guest.FleetRevision);
+        Pump(() => host.CanLaunch);
         b.Fail = true;
         try { Tick(); throw new Exception("Relay failure ignored."); }
         catch (IOException ex) when (ex.Message == "No relay") { }

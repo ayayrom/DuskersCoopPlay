@@ -56,6 +56,7 @@ namespace CoopPlay
         public static void Install(ModContext mod)
         {
             mod.Patch(typeof(Shoot));
+            Presentation.Install(mod);
             Combat.AfterDamage.Subscribe(mod, hit =>
             {
                 var game = NativePiloting.Game;
@@ -98,6 +99,11 @@ namespace CoopPlay
         {
             foreach (var effect in pending)
             {
+                if (effect.Kind == EventKind.Effect)
+                {
+                    Presentation.Play(effect);
+                    continue;
+                }
                 var target = Find(enemies, effect.Target);
                 if (target == null) continue;
                 if (effect.Kind == EventKind.Projectile)
@@ -113,6 +119,9 @@ namespace CoopPlay
                 }
                 Hits++;
                 if (!(target is Drone d) || d.DroneNumber < 1 || d.DroneNumber > PilotTable.Drones) continue;
+                if (d == DroneManager.Instance.CurrentDrone && GlobalSettings.cameraMode == CameraMode.Drone &&
+                    DroneManager.Instance.isGeneralGlitchEffectsInUse)
+                    HUDCameraController.Instance.FireGlitchOnDamage(d.DroneNumber);
                 if (!d.IsDead)
                     ((ColorBlinkManager)blink.GetValue(d)).Start((Color)normal.GetValue(d), d.HitColor, 0.2f, 2);
                 if (effect.Variant == (int)DamageType.Radiation && DroneManager.Instance.isGeneralGlitchEffectsInUse)

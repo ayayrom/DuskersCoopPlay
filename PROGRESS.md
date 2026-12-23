@@ -1,5 +1,12 @@
 # CoopPlay — Multiplayer Progression Checklist
 
+### 0.8.0 boarding and effects (protocol 12)
+
+- [x] Boarding accepts the same versioned fleet edits as the map. F7 and F8 switch to native management panels. Launch seals a new fleet revision and waits for connected clients to apply it before boarding.
+- [x] The four-player fleet run opened and closed both panels, renamed a drone from a guest, exercised competing map purchases, rejoined and cancelled, then launched with the final repair. The relay test rejects a stale acknowledgement and an edit following the lock.
+- [x] Added one-shot audio and room impact cues. Two-player combat observed one patrol shot, matching health and enemy removals. Two independent solo profiles passed.
+- [ ] Visual and audio fidelity on distinct cameras, physical machines and every supported device and enemy still need live verification. The headless combat test checks state and event counts.
+
 ### 0.7.0 command and upgrade coverage (protocol 11)
 
 - [x] Added targeted repairs, ship systems, flags, room door commands, pickup and timed destruction. Added native confirmation for destructive orders and replication of ship charges, wear, power and transporter state. See [the command matrix](COMMANDS.md).

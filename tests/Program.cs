@@ -23,6 +23,14 @@ static int FreePort()
 
 const string ip = "127.0.0.1";
 PilotTests.Run();
+using (var effects = new MemoryStream())
+{
+    new WorldEvent(EventKind.Effect) { Variant = 56, X = -1, Y = 5, Z = 2 }.Write(new BinaryWriter(effects));
+    effects.Position = 0;
+    var impact = WorldEvent.Read(new BinaryReader(effects));
+    Check(impact.Kind == EventKind.Effect && impact.Variant == 56 && impact.X == -1 &&
+        impact.Y == 5 && impact.Z == 2, "Effect position changed");
+}
 foreach (var order in Enum.GetValues<Order>())
 {
     using var buffer = new MemoryStream();

@@ -2,14 +2,14 @@ using System.IO;
 
 namespace CoopPlay
 {
-    internal enum EventKind : byte { Acquired, Requested, Queued, CommandResult, Damage, Hazard, Extraction, Story, Projectile, Console, SystemMessage }
+    internal enum EventKind : byte { Acquired, Requested, Queued, CommandResult, Damage, Hazard, Extraction, Story, Projectile, Console, SystemMessage, Effect }
 
     internal struct WorldEvent
     {
         public EventKind Kind;
         public int Drone, Slot, Position;
         public int Source, Target, Variant;
-        public float Amount;
+        public float Amount, X, Y, Z;
         public string Message;
         public byte Severity, Icon;
         public bool Native => Kind == EventKind.Console || Kind == EventKind.SystemMessage;
@@ -23,7 +23,7 @@ namespace CoopPlay
             Message = message;
             Severity = Icon = 0;
             Source = Target = Variant = 0;
-            Amount = 0;
+            X = Y = Z = Amount = 0;
         }
 
         public void Write(BinaryWriter writer)
@@ -39,6 +39,13 @@ namespace CoopPlay
                 writer.Display(Message);
             }
             else writer.Text(Message);
+            if (Kind == EventKind.Effect)
+            {
+                writer.Write(Variant);
+                writer.Write(X);
+                writer.Write(Y);
+                writer.Write(Z);
+            }
             if (Kind == EventKind.Damage || Kind == EventKind.Projectile)
             {
                 writer.Write(Source);
@@ -61,10 +68,17 @@ namespace CoopPlay
                 value.Message = reader.Display();
             }
             else value.Message = reader.Text();
-            if (value.Kind > EventKind.SystemMessage || value.Slot >= PilotTable.Slots ||
+            if (value.Kind > EventKind.Effect || value.Slot >= PilotTable.Slots ||
                 value.Position >= PilotTable.Slots || value.Kind <= EventKind.Queued &&
                 (value.Drone < 1 || value.Drone > PilotTable.Drones))
                 throw new InvalidDataException("Invalid world event.");
+            if (value.Kind == EventKind.Effect)
+            {
+                value.Variant = reader.Range(-2, 255);
+                value.X = reader.Real();
+                value.Y = reader.Real();
+                value.Z = reader.Real();
+            }
             if (value.Kind == EventKind.Damage || value.Kind == EventKind.Projectile)
             {
                 value.Source = reader.Range(-100000);

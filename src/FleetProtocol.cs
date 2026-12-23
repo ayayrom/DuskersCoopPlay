@@ -45,6 +45,35 @@ namespace CoopPlay
         public int FleetRevision { get; private set; }
         public int FleetEditor { get; private set; }
         public bool Editing => pending != null;
+        public bool Finalizing { get; private set; }
+        internal bool Launching;
+        int confirmedRevision;
+        public Action PrepareLaunch { get; set; }
+
+        public void SealFleet()
+        {
+            if (!Hosting || Stage != Stage.Boarding || !AllReady || Finalizing) return;
+            FleetChanged(Slot); // Always require a fresh install, even for an unchanged loadout.
+            Finalizing = true;
+            foreach (var peer in peers) peer.Snapshot = 0;
+        }
+
+        public void ConfirmFleet(int revision)
+        {
+            if (!Hosting && Finalizing && !Editing && !ApplyingSnapshot && revision == FleetRevision)
+                confirmedRevision = revision;
+        }
+
+        public bool CanLaunch
+        {
+            get
+            {
+                if (!Hosting || !Finalizing || !AllReady || Launching) return false;
+                for (int i = 1; i < Players.Length; i++)
+                    if (Players[i] != null && states[i].Confirmed != FleetRevision) return false;
+                return true;
+            }
+        }
         internal bool ApplyingSnapshot { get; set; }
         public string FleetNotice;
         public Func<int, FleetEdit[], bool> ExecuteFleet;
@@ -54,7 +83,7 @@ namespace CoopPlay
 
         public bool RequestFleet(params FleetEdit[] edits)
         {
-            if (Hosting || !AllReady || Editing || ApplyingSnapshot || Views[0] == CrewView.Travel ||
+            if (Hosting || Finalizing || !AllReady || Editing || ApplyingSnapshot || Views[0] == CrewView.Travel ||
                 (Stage != Stage.Map && Stage != Stage.Boarding) || edits.Length == 0 || edits.Length > MaxEdits) return false;
             pending = edits;
             editEpoch = Epoch;
@@ -82,6 +111,7 @@ namespace CoopPlay
         void WriteEdit(BinaryWriter w)
         {
             w.Write((byte)Views[Slot]);
+            w.Write(confirmedRevision);
             w.Write(Editing ? transaction : 0);
             if (!Editing) return;
             w.Write(editRevision);
@@ -92,6 +122,8 @@ namespace CoopPlay
         void ReceiveEdit(int slot, int epoch, BinaryReader r)
         {
             Views[slot] = ReadView(r);
+            int confirmed = r.Range(0, FleetRevision);
+            if (epoch == Epoch && Finalizing) states[slot].Confirmed = confirmed;
             int id = r.Range(0);
             if (id == 0) return;
             int revision = r.Range(0);
@@ -104,12 +136,8 @@ namespace CoopPlay
             if (id <= state.Transaction) return;
             state.Transaction = id;
             state.Accepted = false;
-            if (epoch != Epoch || !AllReady || revision != FleetRevision ||
+            if (Finalizing || epoch != Epoch || !AllReady || revision != FleetRevision ||
                 (Stage != Stage.Map && Stage != Stage.Boarding)) return;
-            if (Stage == Stage.Boarding)
-                foreach (var edit in edits)
-                    if (edit.Action != FleetAction.Assign && edit.Action != FleetAction.Equip &&
-                        edit.Action != FleetAction.Store) return;
             state.Accepted = ExecuteFleet != null && ExecuteFleet(slot, edits);
         }
 
@@ -117,6 +145,7 @@ namespace CoopPlay
         {
             for (int i = 0; i < Views.Length; i++) w.Write((byte)Views[i]);
             w.Write(FleetRevision);
+            w.Write(Finalizing);
             w.Write((byte)FleetEditor);
             w.Write(states[slot].Transaction);
             w.Write(states[slot].Accepted);
@@ -130,6 +159,8 @@ namespace CoopPlay
                 if (i != Slot) Views[i] = view;
             }
             FleetRevision = r.Range(FleetRevision);
+            Finalizing = r.ReadBoolean();
+            if (!Finalizing) confirmedRevision = 0;
             FleetEditor = r.ReadByte();
             if (FleetEditor >= Players.Length) throw new InvalidDataException("Invalid editor.");
             int ack = r.Range(0, transaction);
