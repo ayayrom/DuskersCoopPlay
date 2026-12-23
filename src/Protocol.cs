@@ -9,7 +9,7 @@ namespace CoopPlay
 
     internal static class Protocol
     {
-        public const int Version = 9;
+        public const int Version = 10;
         public const int MaxWorld = 1024 * 1024;
         static readonly Encoding Utf8 = new UTF8Encoding(false, true);
 
@@ -93,7 +93,7 @@ namespace CoopPlay
             writer.Write(bytes);
         }
 
-        // For the native log window only. Never pass these strings to a command parser or save API.
+        // For native displays only. Never pass these strings to a command parser or save API.
         public static string Display(this BinaryReader reader)
         {
             int length = reader.Size(32768);

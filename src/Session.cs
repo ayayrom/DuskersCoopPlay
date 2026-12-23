@@ -197,7 +197,8 @@ namespace CoopPlay
 
         public void Notify(int slot, WorldEvent value)
         {
-            if (!Hosting || Players[slot] == null) return;
+            // Retain mission output for reservations while the socket is down.
+            if (!Hosting || states[slot] == null || Players[slot] == null && !value.Native) return;
             if (slot == 0) { Notification?.Invoke(value); return; }
             var state = states[slot];
             // Never silently drop events from a slow reader. Bound memory even
@@ -415,7 +416,15 @@ namespace CoopPlay
             Pilots.Write(w);
             var pending = states[p.Slot].Pending;
             int count = 0;
-            foreach (var delivery in pending) if (delivery.Id > p.SentEvent && count < 64) count++;
+            // A native response can be much larger than a pilot notification.
+            int budget = Protocol.MaxWorld / 8;
+            foreach (var delivery in pending)
+            {
+                if (delivery.Id <= p.SentEvent) continue;
+                budget -= 24 + System.Text.Encoding.UTF8.GetByteCount(delivery.Value.Message ?? "");
+                if (budget < 0 || count == 64) break;
+                count++;
+            }
             w.Write((byte)count);
             foreach (var delivery in pending)
             {

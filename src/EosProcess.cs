@@ -28,8 +28,11 @@ namespace CoopPlay
             string directory = Path.Combine(root, "CoopPlayEOS");
             string path = Path.Combine(directory, "CoopPlay.EosHost.exe");
             if (!File.Exists(path)) throw new IOException("Install the CoopPlayEOS folder beside Duskers.exe.");
+            string runtime = Path.Combine(Path.Combine(directory, "runtime"), "dotnet.exe");
+            bool bundled = File.Exists(runtime);
             child = Process.Start(new ProcessStartInfo {
-                FileName = path, WorkingDirectory = directory, UseShellExecute = false, CreateNoWindow = true,
+                FileName = bundled ? runtime : path, Arguments = bundled ? "CoopPlay.EosHost.dll" : "",
+                WorkingDirectory = directory, UseShellExecute = false, CreateNoWindow = true,
                 WindowStyle = ProcessWindowStyle.Hidden, RedirectStandardInput = true, RedirectStandardOutput = true
             });
             worker = new Thread(() => Run(host, code, config, check)) { IsBackground = true };

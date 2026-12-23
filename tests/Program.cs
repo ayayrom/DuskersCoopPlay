@@ -143,6 +143,25 @@ float heldAt = now;
 Pump(() => !host.Synchronizing && guests.All(g => !g.Synchronizing));
 Check(now - heldAt is >= 0.19f and < 0.5f && host.SyncPauses == 1, "Missed short repair pause");
 
+string reportText = "Warning\n" + new string('u', 8000);
+for (int i = 0; i < 72; i++)
+    host.Broadcast(new WorldEvent(i % 2 == 0 ? EventKind.SystemMessage : EventKind.Console, message: reportText + i)
+        { Severity = 6, Icon = (byte)(i % 2 == 0 ? 2 : 0) });
+Pump(() => guests.All(g => events[g.Slot].Count(e => e.Native) == 72));
+foreach (var guest in guests)
+{
+    var messages = events[guest.Slot].Where(e => e.Native).ToArray();
+    for (int i = 0; i < messages.Length; i++)
+        Check(messages[i].Message == reportText + i && messages[i].Severity == 6 &&
+            messages[i].Icon == (i % 2 == 0 ? 2 : 0), "Multiline output or icon changed");
+}
+using (var bad = new MemoryStream())
+{
+    new WorldEvent(EventKind.SystemMessage) { Icon = 3 }.Write(new BinaryWriter(bad));
+    bad.Position = 0;
+    Reject<InvalidDataException>(() => WorldEvent.Read(new BinaryReader(bad)));
+}
+
 const int burst = 1024;
 for (int eventId = 1; eventId <= burst; eventId++)
     host.Broadcast(new WorldEvent(eventId % 2 == 0 ? EventKind.Damage : EventKind.Projectile)
@@ -223,10 +242,13 @@ Pump(() => {
 ((LanLink)peers[0].Link).Socket.Shutdown(SocketShutdown.Both);
 controls[1] = new PilotInput { Ship = 42 };
 Pump(() => host.Count == 3 && host.Pilots.Owner(2) == 2 && owner.Reconnecting);
+host.Broadcast(new WorldEvent(EventKind.Console, message: "Delayed result"));
 Pump(() => host.Count == 4 && owner.Reconnects == 1 && snapshots == 5);
 Check(!host.AllReady && owner.Slot == 1, "Reconnected guest bypassed loading barrier");
 owner.Ready();
 Pump(() => guests.All(g => g.AllReady && g.Pilots.Owner(2) == 2));
+Check(guests.All(g => events[g.Slot].Count(e => e.Message == "Delayed result") == 1),
+    "Missing or duplicated delayed response after reconnect");
 int ticks = host.TickNumber;
 float start = now;
 Pump(() => now >= start + 3);

@@ -52,10 +52,14 @@ void Prepare(string scratch)
 
     if (args.Contains("--eos-check"))
     {
-        string helper = Setting("EosHelper");
+        string helper = Environment.GetEnvironmentVariable("COOP_TEST_HELPER") ?? Setting("EosHelper");
         string destination = Directory.CreateDirectory(Path.Combine(copy, "CoopPlayEOS")).FullName;
-        foreach (var file in Directory.GetFiles(helper))
-            File.Copy(file, Path.Combine(destination, Path.GetFileName(file)));
+        foreach (var file in Directory.GetFiles(helper, "*", SearchOption.AllDirectories))
+        {
+            var target = Path.Combine(destination, Path.GetRelativePath(helper, file));
+            Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+            File.Copy(file, target);
+        }
     }
 
     // Exercise startup without the storefront bindings in the isolated copy.
@@ -164,6 +168,11 @@ void Play(string scenario, int seconds)
         link?.Check();
         Console.WriteLine($"{scenario} passed in {clock.Elapsed.TotalSeconds:F1}s with isolated profiles.");
     }
+    catch (Exception error)
+    {
+        Console.Error.WriteLine(error);
+        Environment.ExitCode = 1;
+    }
     finally
     {
         foreach (var process in processes)
@@ -177,22 +186,22 @@ void Play(string scenario, int seconds)
 if (args.Contains("--gate-resume") || args.Contains("--expedition"))
 {
     Play("galaxy", 240);
-    Play(args.Contains("--expedition") ? "expedition" : "return-gate", 360);
+    if (Environment.ExitCode == 0) Play(args.Contains("--expedition") ? "expedition" : "return-gate", 360);
 }
 else if (args.Contains("--resume"))
 {
     Play("save", 150);
-    Play("resume", 150);
+    if (Environment.ExitCode == 0) Play("resume", 150);
 }
 else
 {
-    string[] scenarios = { "lobby", "mission", "travel", "fleet", "campaign", "motion", "queue", "world", "combat",
+    string[] scenarios = { "lobby", "mission", "travel", "fleet", "campaign", "motion", "queue", "world", "hazards", "combat",
         "equipment", "galaxy", "ending", "offline", "impaired", "recovery", "catchup", "soak", "terminal",
         "cameras", "solo-cameras" };
     var chosen = scenarios.SingleOrDefault(name => args.Contains("--" + name)) ?? "lobby";
     Play(chosen, chosen == "soak" ? 3900 : chosen == "ending" ? 480 : chosen.EndsWith("cameras") ? 320 : 240);
 }
-if (!args.Contains("--keep") && Directory.GetParent(run)!.FullName == work.FullName)
+if (Environment.ExitCode == 0 && !args.Contains("--keep") && Directory.GetParent(run)!.FullName == work.FullName)
 {
     // Windows can keep the image mapped briefly after the Unity process exits.
     for (int attempt = 0; attempt < 12 && Directory.Exists(run); attempt++)

@@ -5,7 +5,7 @@ using UnityEngine;
 
 namespace CoopPlay
 {
-    [BepInPlugin("ayayrom.duskers.coopplay", "CoopPlay", "0.5.2")]
+    [BepInPlugin("ayayrom.duskers.coopplay", "CoopPlay", "0.6.0")]
     [BepInDependency(DuskersAPI.Plugin.PluginId, "1.0.0")]
     public sealed partial class Plugin : BaseUnityPlugin
     {
@@ -37,7 +37,7 @@ namespace CoopPlay
                 CampaignJournal.Install(mod);
                 Authority.Install(mod);
                 CombatSync.Install(mod);
-                mod.Patch(typeof(OrderExecution.Reply));
+                MissionMessages.Install(mod);
             });
             GameMenus.Opening.Subscribe(mod, menu =>
             {

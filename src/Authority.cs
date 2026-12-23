@@ -34,10 +34,17 @@ namespace CoopPlay
             name.StartsWith("console.", StringComparison.Ordinal) || name.StartsWith("view.", StringComparison.Ordinal) ||
             name.StartsWith("ui.", StringComparison.Ordinal) || name.StartsWith("help.", StringComparison.Ordinal);
 
-        [HarmonyPatch(typeof(GameEventManager), "Update")]
+        [HarmonyPatch]
         static class Events
         {
-            static bool Prefix() => Simulate();
+            static IEnumerable<MethodBase> TargetMethods()
+            {
+                yield return AccessTools.Method(typeof(GameEventManager), "Update");
+                yield return AccessTools.Method(typeof(VideoFailManager), "Update");
+                yield return AccessTools.Method(typeof(Hazards), "Advance");
+            }
+
+            static bool Prefix() => !Replica;
         }
 
         // Replica upgrades receive charge, active state and cooldown from the

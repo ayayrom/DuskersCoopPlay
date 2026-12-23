@@ -2,7 +2,7 @@
 
 ## Windows
 
-The 32-bit Unity plugin runs on .NET Framework 3.5. It launches a 64-bit helper for each private session. The helper loads Epic's C# bindings and native Windows library. Configuration and packets travel over redirected process pipes. The helper receives no credentials on the command line and opens no local TCP listener. Each player needs the x64 .NET 10 runtime. LAN works without the helper.
+The 32-bit Unity plugin runs on .NET Framework 3.5. It launches a 64-bit helper for each private session. The helper loads Epic's C# bindings and native Windows library. Configuration and packets travel over redirected process pipes. The helper receives no credentials on the command line and opens no local TCP listener. Windows packages include a private x64 .NET 10 runtime. Standalone helper builds require an installed runtime. LAN works without the helper.
 
 Build with the .NET 10 SDK on x64 Windows. Extract the EOS C# SDK next to the CoopPlay checkout as `EOS-SDK-CSharp-61511980-Release-v1.20.1.3`. For a different location, append `-p:EosSdkRoot="C:/path/to/SDK"` to the publish command, pointing at the directory containing `Source` and `Bin`. Run from CoopPlay with the game libraries available.
 

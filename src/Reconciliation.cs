@@ -92,11 +92,11 @@ namespace CoopPlay
             if (missedEvents == game.EventOverflows) return;
             missedEvents = game.EventOverflows;
             const string line = "A connection fell behind. Refreshing from host state.";
-            if (ConsoleWindow3.Instance != null) ConsoleWindow3.SendConsoleResponse(line, ConsoleMessageType.Warning);
+            if (ConsoleWindow3.Instance != null) MissionMessages.Local(line, ConsoleMessageType.Warning);
             else Screens.Notify(mod, line, 4);
         }
 
-        static void Print(string line) => ConsoleWindow3.SendConsoleResponse(line, ConsoleMessageType.Healthy);
+        static void Print(string line) => MissionMessages.Local(line, ConsoleMessageType.Healthy);
 
         public void Command(CommandExecution command, Session game, MotionSync motion)
         {
@@ -127,6 +127,12 @@ namespace CoopPlay
                     (game.Hosting ? "  rejected inputs " + game.RejectedInputs : "  mismatches " + Divergences));
                 return;
             }
+            if (text == "coop hazards")
+            {
+                foreach (var hazard in HazardFrame.Active) Print(hazard.Describe(MissionControl.Seconds));
+                command.Cancel(HazardFrame.Active.Length + " active hazards.");
+                return;
+            }
             if (text == "coop pilots")
             {
                 for (int d = 1; d <= PilotTable.Drones; d++)
@@ -143,7 +149,7 @@ namespace CoopPlay
             }
             Print("nav, stop, open, close, dock, generator, gather, tow, loot, swap and equipped upgrades.");
             Print("swap [drone] [slot] [target] [slot]    loot [drone] [upgrade] [target]");
-            command.Cancel("coop pilots    coop net    coop sync");
+            command.Cancel("coop pilots    coop net    coop sync    coop hazards");
         }
     }
 }

@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using DuskersAPI;
-using HarmonyLib;
 
 namespace CoopPlay
 {
@@ -10,7 +9,6 @@ namespace CoopPlay
     internal static class OrderExecution
     {
         static string response;
-        static bool executing;
         static readonly ActionResult invalid = ActionResult.Reject("Invalid order or target.");
 
         public static DroneUpgradeType Upgrade(Order order)
@@ -41,23 +39,15 @@ namespace CoopPlay
             }
         }
 
-        [HarmonyPatch(typeof(ConsoleWindow3), "SendConsoleResponse")]
-        internal static class Reply
-        {
-            static void Prefix(string __0)
-            {
-                if (executing && !string.IsNullOrEmpty(__0)) response = __0;
-            }
-        }
-
         public static void Apply(Session game, int slot, PilotInput input)
         {
             if (!game.Hosting) return;
             response = null;
             ActionResult result;
-            executing = true;
+            var replies = new List<WorldEvent>();
+            MissionMessages.Order = replies;
             try { result = Execute(input); }
-            finally { executing = false; }
+            finally { MissionMessages.Order = null; }
 
             string action = input.Command == Order.NavigateDoor ? "navigate" : input.Command == Order.TowEquipment
                 ? "tow" : input.Command.ToString().ToLowerInvariant();
@@ -67,7 +57,11 @@ namespace CoopPlay
             var line = game.Players[slot] + " > " + subject + "  " + message;
             var reply = new WorldEvent(EventKind.CommandResult, slot: slot, position: result.Succeeded ? 0 : 1,
                 message: Protocol.Line(line));
-            if (result.Succeeded) game.Broadcast(reply);
+            if (result.Succeeded)
+            {
+                game.Broadcast(reply);
+                foreach (var output in replies) game.Broadcast(output);
+            }
             else game.Notify(slot, reply);
         }
 

@@ -92,6 +92,8 @@ namespace CoopPlay
 
         public void Clear()
         {
+            MissionMessages.Clear();
+            HazardFrame.Clear();
             if (game != null) game.Notification -= Show;
             NativePiloting.Game = game = null;
             NavigationGuard.Map = null;
@@ -184,6 +186,11 @@ namespace CoopPlay
 
         void Show(WorldEvent value)
         {
+            if (value.Native)
+            {
+                MissionMessages.Receive(game, value);
+                return;
+            }
             if (value.Kind == EventKind.Damage || value.Kind == EventKind.Projectile)
             {
                 if (Guest && game.Stage == Stage.Mission) Effects.Enqueue(value);
@@ -191,7 +198,7 @@ namespace CoopPlay
             }
             if (ConsoleWindow3.Instance == null) return;
             foreach (string line in value.Describe(game.Players).Split('\n'))
-                ConsoleWindow3.SendConsoleResponse(line, value.Kind == EventKind.CommandResult && value.Position != 0
+                MissionMessages.Local(line, value.Kind == EventKind.CommandResult && value.Position != 0
                     ? ConsoleMessageType.Warning : ConsoleMessageType.Healthy);
         }
 
@@ -250,6 +257,7 @@ namespace CoopPlay
 
         public void Update(ModContext mod)
         {
+            MissionMessages.Flush(game);
             Checks.ReportOverflow(game, mod);
             if (!World.IsLoaded && (game.Stage == Stage.Map || game.Stage == Stage.Boarding))
             {
@@ -278,11 +286,12 @@ namespace CoopPlay
             {
                 announcedPause = game.Synchronizing;
                 if (ConsoleWindow3.Instance != null && game.Stage == Stage.Mission)
-                    ConsoleWindow3.SendConsoleResponse(announcedPause ?
+                    MissionMessages.Local(announcedPause ?
                         "Syncing with the host. Mission paused." : "Sync pause ended.", ConsoleMessageType.Healthy);
             }
             if (game.Stage == Stage.Map && !World.IsLoaded)
             {
+                HazardFrame.Clear();
                 Departure.Clear();
                 MissionLog.Clear();
                 if (appliedMission != null)
@@ -300,7 +309,7 @@ namespace CoopPlay
             lastReady = current;
             string text = game.Reconnecting ? "Reconnecting to host..." : game.AllReady ? "All operators ready." :
                 "Loading operators   " + current + "/" + game.Count;
-            if (ConsoleWindow3.Instance != null) ConsoleWindow3.SendConsoleResponse(text, ConsoleMessageType.Healthy);
+            if (ConsoleWindow3.Instance != null) MissionMessages.Local(text, ConsoleMessageType.Healthy);
             else if (Maps.View != GalaxyMapState.None) Screens.Notify(mod, text, 2);
         }
 
@@ -537,6 +546,7 @@ namespace CoopPlay
             if (!frame.Paused && pausedHere && MissionControl.Resume().Succeeded) pausedHere = false;
             if (frame.Speed > 0 && frame.Speed != MissionControl.Speed) MissionControl.SetSpeed(frame.Speed);
             if (frame.Paused || Mathf.Abs(MissionControl.Seconds - frame.Seconds) > 0.15f) MissionControl.SetTimer(frame.Seconds);
+            frame.Hazards.Apply();
             game.AppliedWorld();
         }
     }

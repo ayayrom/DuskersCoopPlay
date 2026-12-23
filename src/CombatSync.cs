@@ -12,7 +12,6 @@ namespace CoopPlay
         // fixed defense emplacements occupy disjoint negative ranges.
         const int Doors = 1025, Guns = Doors + 512;
         readonly List<WorldEvent> pending = new List<WorldEvent>();
-        readonly float[] nextWarning = new float[PilotTable.Drones + 1];
         static readonly System.Reflection.FieldInfo blink = AccessTools.Field(typeof(Drone), "blinkManager");
         static readonly System.Reflection.FieldInfo normal = AccessTools.Field(typeof(Drone), "startColor");
         public int Hits { get; private set; }
@@ -88,7 +87,6 @@ namespace CoopPlay
         public void Clear()
         {
             pending.Clear();
-            Array.Clear(nextWarning, 0, nextWarning.Length);
             Hits = Shots = 0;
         }
 
@@ -119,10 +117,6 @@ namespace CoopPlay
                     ((ColorBlinkManager)blink.GetValue(d)).Start((Color)normal.GetValue(d), d.HitColor, 0.2f, 2);
                 if (effect.Variant == (int)DamageType.Radiation && DroneManager.Instance.isGeneralGlitchEffectsInUse)
                     HUDCameraController.Instance.FireCompression(d.DroneNumber);
-                if (MissionControl.Seconds < nextWarning[d.DroneNumber] && !d.IsDead) continue;
-                nextWarning[d.DroneNumber] = MissionControl.Seconds + 10;
-                var result = !d.IsDead ? " taking damage" : d.CanBeFullyRepaired ? " was Disabled" : " was Destroyed";
-                SystemMessageManager.ShowSystemMessage("Drone " + d.DroneNumber + result, ConsoleMessageType.Error);
             }
             pending.Clear();
         }

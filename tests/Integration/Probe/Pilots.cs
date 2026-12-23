@@ -105,7 +105,7 @@ public sealed partial class Probe
         switch (step)
         {
             case 4:
-                if (scenario == "world")
+                if (scenario == "world" || scenario == "hazards")
                 {
                     if (Host && Maps.SelectedShip.IsDesignedShip) Ok(ShipGeneration.Generate(Maps.SelectedShip));
                     if (Maps.SelectedShip.IsDesignedShip) return;

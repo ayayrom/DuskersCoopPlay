@@ -12,7 +12,8 @@ namespace CoopPlay
         public bool Airlock;
         string label;
         bool open, power, welded, dead, disconnected, map, known, explored, hazard, docking;
-        bool partiallyOpen, partiallyClosed;
+        bool partiallyOpen, partiallyClosed, failing;
+        static readonly System.Reflection.FieldInfo seal = AccessTools.Field(typeof(Door), "isBlinkingAirlockSeal");
         float health;
         Vector3 a, b;
         static readonly System.Reflection.FieldInfo partialOpen = AccessTools.Field(typeof(Door), "isPartiallyOpen");
@@ -30,6 +31,7 @@ namespace CoopPlay
             w.Write(door.Position.y);
             w.Text(d.LabelSimple);
             w.Write(door.IsAirlock);
+            w.Write(door.IsAirlock && (bool)seal.GetValue(d));
             w.Write(door.State == DoorState.Open);
             w.Write(door.IsPowered);
             w.Write(door.IsWelded);
@@ -53,7 +55,7 @@ namespace CoopPlay
 
         public static DoorFrame Read(BinaryReader r) => new DoorFrame {
             Position = new Vector3(r.Real(), r.Real(), 0), label = r.GameName(24), Airlock = r.ReadBoolean(),
-            open = r.ReadBoolean(), power = r.ReadBoolean(), welded = r.ReadBoolean(), dead = r.ReadBoolean(),
+            failing = r.ReadBoolean(), open = r.ReadBoolean(), power = r.ReadBoolean(), welded = r.ReadBoolean(), dead = r.ReadBoolean(),
             disconnected = r.ReadBoolean(), map = r.ReadBoolean(), known = r.ReadBoolean(), explored = r.ReadBoolean(),
             hazard = r.ReadBoolean(), docking = r.ReadBoolean(), health = r.Real(),
             partiallyOpen = r.ReadBoolean(), partiallyClosed = r.ReadBoolean(),
@@ -85,6 +87,11 @@ namespace CoopPlay
             if (open && d.state != DoorState.Open) d.open(false, false);
             if (!open && d.state != DoorState.Closed) close.Invoke(d, null);
             if (changed) d.ForceSetDoorColorsRegardlessOfView();
+            if (Airlock && failing != (bool)seal.GetValue(d))
+            {
+                if (failing) d.BeginSealFailureVisual();
+                else d.EndSealFailureVisual();
+            }
             if (partiallyOpen != (bool)partialOpen.GetValue(d)) partialOpen.SetValue(d, partiallyOpen);
             if (partiallyClosed != (bool)partialClosed.GetValue(d)) partialClosed.SetValue(d, partiallyClosed);
             d.sliderA.localPosition = new Vector3(a.x, a.y, d.sliderA.localPosition.z);

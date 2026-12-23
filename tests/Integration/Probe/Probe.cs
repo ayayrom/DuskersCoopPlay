@@ -47,7 +47,8 @@ public sealed partial class Probe : BaseUnityPlugin
             hooks.PatchAll(typeof(StallApplication));
             hooks.PatchAll(typeof(DelayReconnect));
         }
-        if (scenario == "world") ConfigureDevices();
+        if (scenario == "world" || scenario == "hazards") ConfigureDevices();
+        if (scenario == "hazards") hooks.PatchAll(typeof(Printed));
         if (scenario == "combat") hooks.PatchAll(typeof(InitialEncounter));
     }
     [HarmonyPatch(typeof(CoopPlay.Plugin), "ReportError")]
@@ -177,6 +178,7 @@ public sealed partial class Probe : BaseUnityPlugin
             else if (scenario == "mission" || step <= 6 && scenario != "lobby") PilotMission();
             else if (scenario == "motion") MotionTest();
             else if (scenario == "world") WorldTest();
+            else if (scenario == "hazards") HazardTest();
             else if (scenario == "combat") CombatTest();
             else if (scenario == "equipment") EquipmentTest();
             else if (scenario == "soak") Soak();

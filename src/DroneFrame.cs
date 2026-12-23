@@ -11,6 +11,7 @@ namespace CoopPlay
         public int Id, Number, Room, Corridor, TowDrone, TowDevice, Slots;
         public string Name;
         public Vector3 Position, Velocity;
+        public float Restore, Duration;
         public float Angle, Health, Maximum, MaxSpeed, Stun, Time, Veer, PermanentVeer;
         public bool Dead, Disabled, Salvage, Repairable, Towable, Space, Disconnected, Hidden, LostSignal;
         public bool Pumping, Gathering, Moving, Automatic;
@@ -45,6 +46,8 @@ namespace CoopPlay
             w.Write(d.InterfaceDisconnected);
             w.Write(d.IsHidden);
             w.Write(d.VideoSignalLost);
+            w.Write(d.TimeOfNextVideoRestore);
+            w.Write(d.VideoLossDuration);
             w.Write(d.TimeInMission);
             w.Write(d.TraitVeer);
             w.Write(d.TraitPermVeer);
@@ -70,6 +73,7 @@ namespace CoopPlay
                 Health = r.Real(), Maximum = r.Real(), Dead = r.ReadBoolean(), Disabled = r.ReadBoolean(),
                 Repairable = r.ReadBoolean(), Towable = r.ReadBoolean(), Space = r.ReadBoolean(),
                 Disconnected = r.ReadBoolean(), Hidden = r.ReadBoolean(), LostSignal = r.ReadBoolean(),
+                Restore = r.Real(-1, 100000000), Duration = r.Real(),
                 Time = r.Real(-1, 100000000), Veer = r.Real(), PermanentVeer = r.Real(),
                 Stun = r.Real(), Pumping = r.ReadBoolean(), Gathering = r.ReadBoolean(),
                 Moving = r.ReadBoolean(), Automatic = r.ReadBoolean(), TowDrone = r.Range(0, 1024),
@@ -115,7 +119,9 @@ namespace CoopPlay
                 AccessTools.PropertySetter(typeof(Drone), "IsInSpace").Invoke(d, new object[] { Space });
             if (Hidden != d.IsHidden) hidden.SetValue(d, Hidden);
             d.InterfaceDisconnected = Disconnected;
-            d.VideoSignalLost = LostSignal;
+            d.TimeOfNextVideoRestore = Restore;
+            d.VideoLossDuration = Duration;
+            if (d.VideoSignalLost != LostSignal) d.VideoSignalLost = LostSignal;
             d.TimeInMission = Time;
             d.TraitVeer = Veer;
             d.TraitPermVeer = PermanentVeer;
