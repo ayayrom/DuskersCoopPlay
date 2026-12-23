@@ -1,0 +1,165 @@
+using System;
+using System.IO;
+using DuskersAPI;
+using HarmonyLib;
+using UnityEngine;
+
+namespace CoopPlay
+{
+    internal sealed class DroneFrame
+    {
+        public int Id, Number, Room, Corridor, TowDrone, TowDevice, Slots;
+        public string Name;
+        public Vector3 Position, Velocity;
+        public float Angle, Health, Maximum, MaxSpeed, Stun, Time;
+        public bool Dead, Disabled, Salvage, Repairable, Towable, Space, Disconnected, Hidden, LostSignal;
+        public bool Pumping, Gathering, Moving, Automatic;
+        public EquipmentState[] Gear;
+
+        static readonly System.Reflection.FieldInfo heading = AccessTools.Field(typeof(Drone), "_heading");
+        static readonly System.Reflection.FieldInfo hidden = AccessTools.Field(typeof(Drone), "_isHidden");
+
+        public static void Write(BinaryWriter w, Drone d, bool salvage)
+        {
+            var dungeon = DungeonManager.Instance;
+            w.Write(salvage);
+            w.Write(d.InternalID);
+            w.Write(d.DroneNumber);
+            w.Text(d.DroneName);
+            w.Write(d.CurrentRoom == null ? -1 : Array.IndexOf(dungeon.rooms, d.CurrentRoom));
+            w.Write(d.CurrentCorridor == null ? -1 : Array.IndexOf(dungeon.corridors, d.CurrentCorridor));
+            w.Write(d.Position.x);
+            w.Write(d.Position.y);
+            w.Write(d.transform.eulerAngles.z);
+            Vector3 v = d.GetVelocityVectorRawNoDelta(d.CurrentRawSpeed);
+            w.Write(v.x);
+            w.Write(v.y);
+            w.Write(d.CurrentMaxSpeed);
+            w.Write(d.CurrentHitPoints);
+            w.Write(d.TotalHitpoints);
+            w.Write(d.IsDead);
+            w.Write(d.IsDisabledButAlive);
+            w.Write(d.CanBeFullyRepaired);
+            w.Write(d.CanBeTowed);
+            w.Write(d.IsInSpace);
+            w.Write(d.InterfaceDisconnected);
+            w.Write(d.IsHidden);
+            w.Write(d.VideoSignalLost);
+            w.Write(d.TimeInMission);
+            w.Write(d.IsStunned ? d.TimeStunned : 0);
+            w.Write(d.isPumpingFuel);
+            w.Write(d.isGatheringLoot);
+            w.Write(d.isMoving);
+            w.Write(d.brain != null && d.brain.CurrentState != "Idle");
+            w.Write((d.ItemBeingTowed as Drone)?.DroneNumber ?? 0);
+            w.Write((d.ItemBeingTowed as ShipUpgradeInGameObject)?.ThisUpgrade?.Id ?? -1);
+            w.Write(d.NumberOfUpgradeSlots);
+            EquipmentState.WriteSlots(w, d);
+        }
+
+        public static DroneFrame Read(BinaryReader r)
+        {
+            bool salvage = r.ReadBoolean();
+            var frame = new DroneFrame {
+                Salvage = salvage, Id = r.ReadInt32(), Number = r.Range(1, salvage ? 1024 : 4), Name = r.GameName(40),
+                Room = r.Range(-1, 255), Corridor = r.Range(-1, 511),
+                Position = new Vector3(r.Real(), r.Real(), 0), Angle = r.Real(-360, 360),
+                Velocity = new Vector3(r.Real(), r.Real(), 0), MaxSpeed = r.Real(),
+                Health = r.Real(), Maximum = r.Real(), Dead = r.ReadBoolean(), Disabled = r.ReadBoolean(),
+                Repairable = r.ReadBoolean(), Towable = r.ReadBoolean(), Space = r.ReadBoolean(),
+                Disconnected = r.ReadBoolean(), Hidden = r.ReadBoolean(), LostSignal = r.ReadBoolean(),
+                Time = r.Real(-1, 100000000), Stun = r.Real(), Pumping = r.ReadBoolean(), Gathering = r.ReadBoolean(),
+                Moving = r.ReadBoolean(), Automatic = r.ReadBoolean(), TowDrone = r.Range(0, 1024),
+                TowDevice = r.Range(-1), Slots = r.Range(0, 4), Gear = EquipmentState.ReadSlots(r)
+            };
+            if (frame.TowDrone == frame.Number || frame.TowDevice >= 0 && frame.TowDrone != 0)
+                throw new InvalidDataException("Invalid tow target.");
+            return frame;
+        }
+
+        public void Apply(Drone d)
+        {
+            var dungeon = DungeonManager.Instance;
+            if (Room >= dungeon.rooms.Length || Corridor >= dungeon.corridors.Length)
+                throw new InvalidDataException("Unknown drone location.");
+            var room = Room < 0 ? null : dungeon.rooms[Room];
+            if (d.CurrentRoom != room) d.CurrentRoom = room;
+            d.CurrentCorridor = Corridor < 0 ? null : dungeon.corridors[Corridor];
+            if (d.DroneName != Name) d.DroneName = Name;
+            if (Salvage) d.InternalID = Id;
+            if (Maximum > 0 && d.TotalHitpoints != Maximum) d.OverrideTotalHitpoints(Maximum);
+            if (!Salvage && Dead != d.IsDead)
+            {
+                var drone = World.FindDrone(Number);
+                if (Dead) drone.Disable();
+                else if (Health > 0) drone.Revive(Health);
+            }
+            if (d.IsDead != Dead) d.OverrideIsDead(Dead);
+            if (d.CurrentHitPoints != Health) d.OverrideCurrentHitpoints(Health);
+            d.IsDisabledButAlive = Disabled;
+            d.CanBeFullyRepaired = Repairable;
+            d.CanBeTowed = Towable;
+            if (Space != d.IsInSpace)
+                AccessTools.PropertySetter(typeof(Drone), "IsInSpace").Invoke(d, new object[] { Space });
+            if (Hidden != d.IsHidden) hidden.SetValue(d, Hidden);
+            d.InterfaceDisconnected = Disconnected;
+            d.VideoSignalLost = LostSignal;
+            d.TimeInMission = Time;
+            if (!Dead && Stun > 0 && !d.IsStunned) d.Stun(Stun, Stun);
+            if (Stun <= 0 && d.IsStunned) d.ClearStun();
+            d.isPumpingFuel = Pumping;
+            d.isGatheringLoot = Gathering;
+            d.NumberOfUpgradeSlots = Slots;
+            ApplyEquipment(d);
+            if (!NativePiloting.Predicting(d)) ApplyVelocity(d);
+        }
+
+        public void ApplyVelocity(Drone d)
+        {
+            d.CurrentMaxSpeed = MaxSpeed;
+            d.CurrentRawSpeed = Velocity.magnitude;
+            if (d.CurrentRawSpeed > 0.0001f) heading.SetValue(d, Velocity.normalized);
+            d.isMoving = Moving;
+        }
+
+        void ApplyEquipment(Drone d)
+        {
+            int mask = 0;
+            foreach (var entry in Gear) mask |= 1 << entry.Slot;
+            for (int i = 0; i < d.Upgrades.Count; i++)
+                if (d.Upgrades[i] != null && (mask & 1 << i) == 0) d.RemoveDroneUpgrade(i, false);
+            foreach (var entry in Gear)
+            {
+                while (d.Upgrades.Count <= entry.Slot) d.Upgrades.Add(null);
+                var item = d.Upgrades[entry.Slot];
+                if (item == null || item.Id != entry.Id || item.Definition.Type != entry.DroneType)
+                {
+                    if (item != null) d.RemoveDroneUpgrade(entry.Slot, false);
+                    item = (BaseDroneUpgrade)entry.Create();
+                    d.AddDroneUpgrade(entry.Slot, item);
+                }
+                entry.Apply(item);
+            }
+        }
+
+        public void ApplyTow(Drone d)
+        {
+            var manager = DroneManager.Instance;
+            ITowItem item = null;
+            if (TowDrone > 0)
+                item = manager.dronesList.Find(x => x != null && x.DroneNumber == TowDrone) ??
+                    manager.LootableDronesList.Find(x => x != null && x.DroneNumber == TowDrone);
+            else if (TowDevice >= 0)
+                item = DungeonManager.Instance.ShipUpgrades.Find(x => x != null && x.ThisUpgrade?.Id == TowDevice);
+            if (d.ItemBeingTowed == item) return;
+            if (d.ItemBeingTowed != null)
+            {
+                d.ItemBeingTowed.IsBeingTowed = false;
+                d.EndTowItem();
+            }
+            if (item == null) return;
+            item.IsBeingTowed = true;
+            d.BeginTowItem(item);
+        }
+    }
+}

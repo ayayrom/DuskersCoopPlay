@@ -28,6 +28,7 @@ public sealed partial class Probe : BaseUnityPlugin
         hooks.PatchAll(typeof(Steering));
         hooks.PatchAll(typeof(ReadLog));
         hooks.PatchAll(typeof(SlowLoad));
+        if (scenario == "queue") hooks.PatchAll(typeof(DelayedInput));
     }
     static void Check(bool pass, string reason) { if (!pass) throw new Exception(reason); }
     static void Log(string message) => File.AppendAllText(Path.Combine(Paths.GameRootPath, "probe.log"), message + Environment.NewLine);
@@ -100,11 +101,13 @@ public sealed partial class Probe : BaseUnityPlugin
                     Session.ReadyCount + "/" + Session.Count + " tick " + Session.TickNumber + " " +
                     Maps.View + " " + Maps.CurrentSystem?.InternalId + "/" + Maps.SelectedShip?.InternalId);
             if (step <= 3) Lobby();
-            else if (scenario == "mission") PilotMission();
             else if (scenario == "travel") Navigation();
             else if (scenario == "fleet") FleetTest();
             else if (scenario == "save" || scenario == "resume") Persistence();
             else if (scenario == "campaign") CampaignTest();
+            else if (scenario == "mission" || step <= 6 && scenario != "lobby") PilotMission();
+            else if (scenario == "motion") MotionTest();
+            else if (scenario == "queue") QueueTest();
             else if (Together("finish")) Finish("PASS");
         }
         catch (Exception error) { Finish("FAIL " + error); }

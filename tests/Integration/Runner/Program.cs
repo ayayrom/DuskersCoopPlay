@@ -9,7 +9,7 @@ string Setting(string name) => Path.GetFullPath(Assembly.GetExecutingAssembly()
     .GetCustomAttributes<AssemblyMetadataAttribute>().Single(m => m.Key == name).Value!);
 string game = Setting("Game");
 var launch = GameLaunch.Detect(game, false);
-int count = args.Contains("--four") ? 4 : 2;
+int count = args.Contains("--four") || args.Contains("--queue") ? 4 : 2;
 using var listener = new TcpListener(IPAddress.Loopback, 0);
 listener.Start();
 int port = ((IPEndPoint)listener.LocalEndpoint).Port;
@@ -152,8 +152,11 @@ if (args.Contains("--resume"))
     Play("save", 150);
     Play("resume", 150);
 }
-else Play(args.Contains("--mission") ? "mission" : args.Contains("--travel") ? "travel" :
-    args.Contains("--fleet") ? "fleet" : args.Contains("--campaign") ? "campaign" : "lobby", 240);
+else
+{
+    string[] scenarios = { "lobby", "mission", "travel", "fleet", "campaign", "motion", "queue" };
+    Play(scenarios.SingleOrDefault(name => args.Contains("--" + name)) ?? "lobby", 240);
+}
 if (!args.Contains("--keep") && Directory.GetParent(run)!.FullName == work.FullName)
 {
     // Windows can keep the image mapped briefly after the Unity process exits.

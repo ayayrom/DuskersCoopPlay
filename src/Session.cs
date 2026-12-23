@@ -18,6 +18,7 @@ namespace CoopPlay
             public readonly Queue<Delivery> Pending = new Queue<Delivery>();
             public PilotInput Input;
             public float Received;
+            public float Latency;
         }
 
         struct Delivery
@@ -70,6 +71,7 @@ namespace CoopPlay
         public int Reconnects { get; private set; }
         public int RejectedInputs { get; private set; }
         public float RoundTrip { get; private set; }
+        public PilotInput LocalInput { get; private set; }
         public bool Reconnecting => retryUntil != 0;
         public int Available { get; set; }
         public bool AllReady => Started && Stage != Stage.Loading && !Reconnecting && ReadyCount == Count;
@@ -132,6 +134,7 @@ namespace CoopPlay
             nextWrite = 0;
             Available = 0;
             Pilots.Reset();
+            LocalInput = new PilotInput();
             orders.Clear();
             foreach (var state in states) if (state != null) state.Input = new PilotInput();
         }
@@ -228,7 +231,7 @@ namespace CoopPlay
             if (input.Sequence <= state.Sequence) { RejectedInputs++; return; }
             state.Sequence = input.Sequence;
             if (tick > 0 && TickNumber - tick < sentAt.Length)
-                RoundTrip = now - sentAt[tick % sentAt.Length];
+                state.Latency = RoundTrip = Math.Max(0, now - sentAt[tick % sentAt.Length]);
             while (state.Pending.Count != 0 && state.Pending.Peek().Id <= ack) state.Pending.Dequeue();
             if (resync) { p.Snapshot = 0; Resyncs++; }
             if (!Started || input.Epoch != Epoch) return;
@@ -293,6 +296,7 @@ namespace CoopPlay
             Stage = stage;
             Ship = r.ReadInt32();
             readyMask = r.ReadByte();
+            RoundTrip = r.Real(0, 3600);
             Pilots.Read(r);
             int events = r.ReadByte();
             for (int i = 0; i < events; i++)
@@ -330,6 +334,7 @@ namespace CoopPlay
             w.Write((byte)Stage);
             w.Write(Ship);
             w.Write((byte)readyMask);
+            w.Write(states[p.Slot].Latency);
             Pilots.Write(w);
             var pending = states[p.Slot].Pending;
             int count = 0;
@@ -363,7 +368,7 @@ namespace CoopPlay
                 input.Buttons != 0 ? PilotRequest.Drive : PilotRequest.Observe;
             input.Revision = Pilots.Revision(input.Drone);
             input.OrderRevision = Pilots.Revision(input.OrderDrone);
-            return input;
+            return LocalInput = input;
         }
 
         void Submit(int slot, PilotInput input, float now)

@@ -9,6 +9,12 @@ namespace CoopPlay
     internal sealed class GameSync
     {
         WorldFrame latest;
+        internal readonly MotionSync Motion = new MotionSync();
+
+        public void Render()
+        {
+            if (game.Stage == Stage.Mission && World.IsLoaded && GlobalSettings.MissionStarted) Motion.Render(game);
+        }
         FleetFrame pendingFleet;
         byte[] published;
         float nextFleet;
@@ -91,6 +97,7 @@ namespace CoopPlay
             nextTransition = 0;
             controls.Clear();
             Departure.Clear();
+            Motion.Clear();
         }
 
         public void Write(BinaryWriter writer) => WorldFrame.Write(writer);
@@ -181,7 +188,11 @@ namespace CoopPlay
                 var mission = Mission.Current;
                 if (frame.Stage == Stage.Exiting && frame.Dock == player.CurrentDockedDungeon.InternalId)
                 {
-                    if (mission != null && !mission.IsExiting) frame.Salvage.Apply();
+                    if (mission != null && !mission.IsExiting)
+                    {
+                        Motion.Apply(frame.Drones, true);
+                        frame.Salvage.Apply();
+                    }
                     frame.Results?.Follow();
                     return;
                 }
@@ -332,6 +343,7 @@ namespace CoopPlay
                     if (!SamePoint(doors[i].Position, frame.Doors[i].Position))
                         throw new IOException("Door coordinates differ from host.");
                 appliedMission = mission.Id;
+                Motion.Clear();
                 controls.Clear();
                 World.FindDrone(slot + 1)?.Select();
             }
@@ -342,6 +354,7 @@ namespace CoopPlay
                 return;
             }
             frame.Resources.Apply(GlobalSettings.GameState.ThePlayer);
+            Motion.Apply(frame.Drones, frame.Paused);
             frame.Salvage.Apply();
             if (frame.Paused && !MissionControl.IsPaused) pausedHere = MissionControl.Pause().Succeeded;
             if (!frame.Paused && pausedHere && MissionControl.Resume().Succeeded) pausedHere = false;
@@ -362,21 +375,6 @@ namespace CoopPlay
                 if (remote.Powered != door.IsPowered) door.SetPower(remote.Powered);
                 if (remote.Open && door.State == DoorState.Closed) door.Open();
                 if (!remote.Open && door.State == DoorState.Open) door.Close();
-            }
-            foreach (var state in frame.Drones)
-            {
-                var drone = World.FindDrone(state.Number);
-                if (drone == null) continue;
-                if (drone.Name != state.Name) drone.Rename(state.Name);
-                var native = drone.Native;
-                var position = state.Position;
-                position.z = drone.Position.z;
-                native.MoveToPosition(position);
-                native.transform.rotation = Quaternion.Euler(0, 0, state.Angle);
-                if (state.Maximum > 0 && drone.MaxHealth != state.Maximum) native.OverrideTotalHitpoints(state.Maximum);
-                if (state.Health <= 0 && !native.IsDead) drone.Disable();
-                else if (state.Health > 0 && native.IsDead) drone.Revive(state.Health);
-                else if (state.Health > 0 && drone.Health != state.Health) native.OverrideCurrentHitpoints(state.Health);
             }
             var enemies = Enemies.All;
             for (int i = 0; i < enemies.Length && i < frame.Enemies.Length; i++)

@@ -48,7 +48,7 @@ Deliver a fully synchronized Duskers campaign using the original game interface,
 
 - [x] Every player can pilot any available drone.
 - [x] Independent cameras and drone selection.
-- [ ] Synchronize movement, rotation, velocity and collisions.
+- [x] Synchronize movement, rotation, velocity and collisions.
 - [ ] Synchronize automatic navigation.
 - [x] Allow simultaneous piloting of different drones.
 
@@ -63,7 +63,7 @@ Deliver a fully synchronized Duskers campaign using the original game interface,
 - [x] Automatically release control when the pilot enters top-down schematic view, switches drones or disconnects.
 - [x] Automatically transfer control to the next queued player.
 - [x] Process multiple requests in first-come, first-served order.
-- [ ] Remove queued players who disconnect or leave that drone's view.
+- [x] Remove queued players who disconnect or leave that drone's view.
 - [x] Prevent duplicate requests and notification spam.
 - [x] Synchronize pilot assignments across all clients.
 
@@ -101,7 +101,7 @@ There are no acceptance prompts, forced takeovers or inactivity timers. The curr
 
 ## Phase 6 — Complete world synchronization
 
-- [ ] Drone positions, rotation and velocity.
+- [x] Drone positions, rotation and velocity.
 - [ ] Drone health, damage and destruction.
 - [ ] Upgrades and cooldowns.
 - [ ] Doors and airlocks.
@@ -145,10 +145,10 @@ There are no acceptance prompts, forced takeovers or inactivity timers. The curr
 - [ ] Persistent network identifiers for gameplay entities.
 - [x] Numbered input requests and simulation ticks.
 - [x] Host-managed pilot queues and ownership changes.
-- [ ] Movement prediction and interpolation.
-- [ ] Authoritative position correction.
+- [x] Movement prediction and interpolation.
+- [x] Authoritative position correction.
 - [ ] Reliable gameplay event delivery.
-- [ ] Reject stale inputs following pilot handoffs.
+- [x] Reject stale inputs following pilot handoffs.
 - [ ] Automatic desynchronization detection.
 - [ ] Full world-state resynchronization.
 - [x] Reconnection support.
@@ -209,3 +209,5 @@ Checked items beyond the 0.2.1 baseline require multiplayer evidence. Each game 
 - `--resume` ran two separate launches of both games. The host refitted the fleet and traveled to a second ship. Only the host could resume the saved campaign. The fresh guest matched the seed, galaxy, system, dock, renamed mothership, days, fuel, scrap, reserve drone, damage, item IDs, charges, use counts and cargo.
 
 - `--campaign` and `--campaign --four` boarded and extracted from three successive derelicts, compared the real statistics window, change list, stranded drone IDs, inventory, damage and balances, and returned to the same map after each. Each run collected a placed scrap pile and added jump fuel through the host gatherer. The second mission deliberately stranded a disabled drone. In the four-player run all three other clients waited for the slow summary reader.
+
+- `--motion --four` detected a native impact from a remote pilot, measured a peak speed of 2.4 in all games, verified observer interpolation and local prediction, and corrected an injected position and angle error on the guests in 115–124 ms on loopback. `--queue` removed both a schematic viewer and a disconnected waiter, reconnected without reinstating the queue entry, rejected movement under the old revision for 35 ticks, then accepted fresh input. `--mission --four` and `--campaign --four` passed with the new movement code.

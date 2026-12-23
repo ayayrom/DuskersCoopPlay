@@ -18,7 +18,7 @@ namespace CoopPlay
         public SalvageFrame Salvage;
         public bool Started, Paused;
         public float Seconds;
-        public DroneState[] Drones;
+        public DroneFrame[] Drones;
         public RoomState[] Rooms;
         public DoorStateInfo[] Doors;
         public EnemyState[] Enemies;
@@ -32,13 +32,6 @@ namespace CoopPlay
         internal static int DockedAt(LocalPlayer player) => player.CurrentDockedDungeon?.Parent == Destination(player)
             ? player.CurrentDockedDungeon.InternalId : 0;
 
-        internal struct DroneState
-        {
-            public int Number;
-            public string Name;
-            public Vector3 Position;
-            public float Angle, Health, Maximum;
-        }
         internal struct RoomState
         {
             public Vector3 Center;
@@ -94,6 +87,13 @@ namespace CoopPlay
                 MapManifest.Write(w, Maps.SelectedShip?.Parent ?? Destination(player));
                 return;
             }
+            var manager = DroneManager.Instance;
+            int count = 0;
+            foreach (var d in manager.dronesList) if (d != null) count++;
+            foreach (var d in manager.LootableDronesList) if (d != null) count++;
+            w.Size(count, 128);
+            foreach (var d in manager.dronesList) if (d != null) DroneFrame.Write(w, d, false);
+            foreach (var d in manager.LootableDronesList) if (d != null) DroneFrame.Write(w, d, true);
             SalvageFrame.Write(w);
             if (stage == Stage.Exiting)
             {
@@ -103,17 +103,6 @@ namespace CoopPlay
             w.Write(mission.HasStarted);
             w.Write(MissionControl.IsPaused);
             w.Write(MissionControl.Seconds);
-            var drones = World.Drones;
-            w.Size(drones.Length, 16);
-            foreach (var d in drones)
-            {
-                w.Write((byte)d.Number);
-                w.Text(d.Name);
-                Point(w, d.Position);
-                w.Write(d.Native.transform.eulerAngles.z);
-                w.Write(d.Health);
-                w.Write(d.MaxHealth);
-            }
             var rooms = World.Rooms;
             w.Size(rooms.Length, 256);
             foreach (var room in rooms)
@@ -150,7 +139,12 @@ namespace CoopPlay
             state.Dock = r.ReadInt32();
             state.Galaxy = r.ReadInt32();
             state.Resources = ResourcesFrame.Read(r);
-            if (state.Stage == Stage.Mission || state.Stage == Stage.Exiting) state.Salvage = SalvageFrame.Read(r);
+            if (state.Stage == Stage.Mission || state.Stage == Stage.Exiting)
+            {
+                state.Drones = new DroneFrame[r.Size(128)];
+                for (int i = 0; i < state.Drones.Length; i++) state.Drones[i] = DroneFrame.Read(r);
+                state.Salvage = SalvageFrame.Read(r);
+            }
             if (state.Stage == Stage.Exiting)
             {
                 state.Results = Departure.Read(r);
@@ -170,12 +164,6 @@ namespace CoopPlay
             state.Started = r.ReadBoolean();
             state.Paused = r.ReadBoolean();
             state.Seconds = r.Real(0, 10000000);
-            state.Drones = new DroneState[r.Size(16)];
-            for (int i = 0; i < state.Drones.Length; i++)
-                state.Drones[i] = new DroneState {
-                    Number = r.ReadByte(), Name = r.GameName(40), Position = Point(r),
-                    Angle = r.Real(-360, 360), Health = r.Real(), Maximum = r.Real(0)
-                };
             state.Rooms = new RoomState[r.Size(256)];
             for (int i = 0; i < state.Rooms.Length; i++)
                 state.Rooms[i] = new RoomState {

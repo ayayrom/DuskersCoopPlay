@@ -14,6 +14,14 @@ namespace CoopPlay
     {
         internal static Session Game;
         static bool Online() => Game != null;
+        internal static bool Predicting(Drone drone)
+        {
+            if (Game == null || Game.Hosting || !Game.AllReady || Game.Stage != Stage.Mission ||
+                !GuestControls.Manual || DroneManager.Instance.CurrentDrone != drone) return false;
+            var input = Game.LocalInput;
+            return input.Epoch == Game.Epoch && input.Drone == drone.DroneNumber && input.Buttons != 0 &&
+                input.Revision == Game.Pilots.Revision(input.Drone) && Game.Pilots.Owner(input.Drone) == Game.Slot;
+        }
         static bool Controlled(Drone drone)
         {
             int d = drone.DroneNumber;
@@ -27,9 +35,8 @@ namespace CoopPlay
         static bool Button(string name, Drone drone)
         {
             if (Game == null) return Input.GetButton(name);
-            if (!Game.Hosting) return GuestControls.Manual && DroneManager.Instance.CurrentDrone == drone &&
-                Input.GetButton(name);
             int bit = name == "Up" ? 1 : name == "Down" ? 2 : name == "Left" ? 4 : 8;
+            if (!Game.Hosting) return Predicting(drone) && (Game.LocalInput.Buttons & bit) != 0;
             return (Game.Buttons(drone.DroneNumber, Time.realtimeSinceStartup) & bit) != 0;
         }
 
@@ -66,5 +73,14 @@ namespace CoopPlay
                 else yield return instruction;
             }
         }
+    }
+
+    // A remote drone receives the host's route and collision outcome. Only local
+    // prediction should integrate another force on the guest between samples.
+    [HarmonyPatch(typeof(DroneBrain), "Update")]
+    internal static class RemoteSteering
+    {
+        static bool Prefix(DroneBrain __instance) => NativePiloting.Game == null ||
+            NativePiloting.Game.Hosting || NativePiloting.Predicting(__instance.ThisDrone);
     }
 }

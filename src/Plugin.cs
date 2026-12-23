@@ -23,6 +23,7 @@ namespace CoopPlay
             {
                 OnlineRun.Install(mod);
                 mod.Patch(typeof(NativePiloting));
+                mod.Patch(typeof(RemoteSteering));
                 NavigationGuard.Install(mod);
                 Departure.Install(mod);
             });
@@ -97,6 +98,13 @@ namespace CoopPlay
             Leave();
             if (!Dialogs.Warn("Online Play", error.Message).Succeeded)
                 Screens.Notify(mod, error.Message);
+        }
+
+        void LateUpdate()
+        {
+            if (!launched || !sync.Guest || session == null) return;
+            try { sync.Render(); }
+            catch (Exception error) { ReportError(error); }
         }
 
         void Update()

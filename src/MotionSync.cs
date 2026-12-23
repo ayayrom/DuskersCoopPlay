@@ -1,0 +1,149 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using DuskersAPI;
+using UnityEngine;
+
+namespace CoopPlay
+{
+    internal sealed class MotionSync
+    {
+        sealed class Sample
+        {
+            public Drone Drone;
+            public DroneFrame Target;
+            public Vector3 From;
+            public float Angle, Received, Interval;
+            public int Serial;
+        }
+
+        readonly Dictionary<Drone, Sample> samples = new Dictionary<Drone, Sample>();
+        int serial;
+        public int Corrections { get; private set; }
+        public int Predictions { get; private set; }
+        public int Interpolations { get; private set; }
+        public bool IsNavigating(int number)
+        {
+            var drone = World.FindDrone(number)?.Native;
+            return drone != null && samples.TryGetValue(drone, out var sample) && sample.Target.Automatic;
+        }
+
+        public void Clear()
+        {
+            samples.Clear();
+            serial = Corrections = Predictions = Interpolations = 0;
+        }
+
+        static Drone Resolve(DroneFrame state)
+        {
+            var manager = DroneManager.Instance;
+            if (!state.Salvage)
+            {
+                var drone = World.FindDroneById(state.Id);
+                if (drone == null) return null;
+                if (drone.Number != state.Number && !drone.SwapNumber(state.Number).Succeeded)
+                    throw new InvalidDataException("Inconsistent drone roster.");
+                return drone.Native;
+            }
+            var item = manager.LootableDronesList.Find(d => d != null && d.DroneNumber == state.Number);
+            if (item != null) return item;
+            var rooms = DungeonManager.Instance.rooms;
+            if (state.Room < 0 || state.Room >= rooms.Length) return null;
+            int count = manager.LootableDronesList.Count;
+            manager.PlaceLootableDrone(state.Number, rooms[state.Room], state.Position, true, state.Repairable);
+            return count < manager.LootableDronesList.Count ? manager.LootableDronesList[count] : null;
+        }
+
+        public void Apply(DroneFrame[] drones, bool instant)
+        {
+            serial++;
+            float now = Time.realtimeSinceStartup;
+            foreach (var state in drones)
+            {
+                var d = Resolve(state);
+                if (d == null) continue;
+                if (!samples.TryGetValue(d, out var s))
+                    samples.Add(d, s = new Sample { Drone = d });
+                if (s.Serial == serial) throw new InvalidDataException("Duplicate drone.");
+                s.Serial = serial;
+                s.From = d.Position;
+                s.From.z = 0;
+                s.Angle = d.transform.eulerAngles.z;
+                s.Interval = Mathf.Clamp(now - s.Received, 0.01f, 0.05f);
+                s.Received = now;
+                float error = Vector3.Distance(s.From, state.Position);
+                if (error > 0.4f) Corrections++;
+                if (s.Target == null || instant || state.Dead || state.Space || error > 1.5f)
+                {
+                    d.MoveToPosition(state.Position);
+                    d.SetRotation(Quaternion.Euler(0, 0, state.Angle));
+                    s.From = state.Position;
+                    s.Angle = state.Angle;
+                    s.Interval = 0;
+                }
+                s.Target = state;
+                state.Apply(d);
+            }
+            var manager = DroneManager.Instance;
+            RemoveAbsent(manager.LootableDronesList, drones, true);
+            RemoveAbsent(manager.dronesList, drones, false);
+            foreach (var s in samples.Values)
+                if (s.Serial == serial && s.Drone != null) s.Target.ApplyTow(s.Drone);
+        }
+
+        static void RemoveAbsent(List<Drone> local, DroneFrame[] drones, bool salvage)
+        {
+            for (int i = local.Count - 1; i >= 0; i--)
+            {
+                var d = local[i];
+                if (d == null) continue;
+                bool found = false;
+                foreach (var item in drones)
+                    if (item.Salvage == salvage && (salvage ? d.DroneNumber == item.Number : d.InternalID == item.Id))
+                    { found = true; break; }
+                if (found) continue;
+                if (!salvage && d == DroneManager.Instance.CurrentDrone)
+                {
+                    var other = local.Find(x => x != null && x != d && !x.IsDead);
+                    if (other != null) DroneManager.Instance.SetDroneNumber(other.DroneNumber);
+                }
+                d.Vaporize(false);
+            }
+        }
+
+        // Remote frames blend over one sample interval. A local pilot uses native
+        // collision-aware steering and is pulled back to the host's observed path.
+        public void Render(Session game)
+        {
+            float now = Time.realtimeSinceStartup;
+            foreach (var s in samples.Values)
+            {
+                var d = s.Drone;
+                if (d == null || s.Serial != serial || d.IsInSpace) continue;
+                var state = s.Target;
+                float age = Mathf.Max(0, now - s.Received);
+                bool predict = age < 0.15f && NativePiloting.Predicting(d) && !state.Dead && !state.Automatic;
+                Vector3 point;
+                float angle;
+                if (predict)
+                {
+                    float horizon = Mathf.Min(0.075f, age + game.RoundTrip * 0.5f);
+                    Vector3 estimate = state.Position + Vector3.ClampMagnitude(state.Velocity * horizon, 0.25f);
+                    float weight = 1 - Mathf.Exp(-22 * Time.unscaledDeltaTime);
+                    point = Vector3.Lerp(d.Position, estimate, weight);
+                    angle = Mathf.LerpAngle(d.transform.eulerAngles.z, state.Angle, weight);
+                    Predictions++;
+                }
+                else
+                {
+                    float t = s.Interval <= 0 ? 1 : Mathf.Clamp01(age / s.Interval);
+                    point = Vector3.Lerp(s.From, state.Position, t);
+                    angle = Mathf.LerpAngle(s.Angle, state.Angle, t);
+                    if (t < 1 && s.From != state.Position) Interpolations++;
+                }
+                d.MoveToPosition(point);
+                d.SetRotation(Quaternion.Euler(0, 0, angle));
+            }
+        }
+    }
+}
