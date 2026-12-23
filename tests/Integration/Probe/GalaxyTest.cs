@@ -74,7 +74,7 @@ public sealed partial class Probe
                     Mark("journal", pages.Count.ToString());
                     ui.Hide();
                 }
-                if (!Together("journal", File.ReadAllText(Marker("journal", index)))) return;
+                if (!Together("journal", ReadMarker("journal", index))) return;
                 if (!Seen("corrupt-chart", index))
                 {
                     if (!Together("chart", ChartKey())) return;

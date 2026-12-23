@@ -37,7 +37,7 @@ public sealed partial class Probe
                     return;
                 }
                 if (GlobalSettings.GameState.ThePlayer.CurrentDockedDungeon.InternalId !=
-                    int.Parse(File.ReadAllText(Marker("last-route", 0))) || !Together("last-ship", SaveKey())) return;
+                    int.Parse(ReadMarker("last-route")) || !Together("last-ship", SaveKey())) return;
                 if (Host) Ok(Boarding.Open());
                 Next();
                 break;

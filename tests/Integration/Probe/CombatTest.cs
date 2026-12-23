@@ -138,7 +138,7 @@ public sealed partial class Probe
                 if (bot == null || Vector3.Distance(startPoint, bot.Position) < 0.45f) return;
                 if (Host) Ok(MissionControl.Pause());
                 if (!MissionControl.IsPaused || !Seen("sentinel")) return;
-                enemyId = int.Parse(System.IO.File.ReadAllText(Marker("sentinel", 0)));
+                enemyId = int.Parse(ReadMarker("sentinel"));
                 if (!Host) Check(Sync.Enemies.Find(enemyId) == bot.Native, "Wrong enemy after removal");
                 if (!Together("moving", bot.Position.ToString("F2") + "/" + bot.Health)) return;
                 Log("Host enemy " + enemyId + " moved " + Vector3.Distance(startPoint, bot.Position) +

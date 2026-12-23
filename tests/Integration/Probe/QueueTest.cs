@@ -35,11 +35,7 @@ public sealed partial class Probe
                 Next();
                 break;
             case 12:
-                // The last observer to reach a barrier can immediately change
-                // the queue. Validate each intermediate state once per game.
-                if (!Seen("removed-viewer", index) &&
-                    (seats.Position(2, 2) != 0 || seats.Position(2, 3) != 2)) return;
-                if (!Together("removed-viewer")) return;
+                if (!AllObserved("removed-viewer", seats.Position(2, 2) == 0 && seats.Position(2, 3) == 2)) return;
                 if (slot == 3)
                 {
                     var peers = (List<Peer>)AccessTools.Field(typeof(Session), "peers").GetValue(Session);

@@ -1,5 +1,4 @@
 using System;
-using System.IO;
 using CoopPlay;
 using DuskersAPI;
 using HarmonyLib;
@@ -87,7 +86,7 @@ public sealed partial class Probe
             case 11:
                 if (!Seen("correct") || Vector3.Distance(first, drone.Position) > 0.015f ||
                     Mathf.Abs(Mathf.DeltaAngle(57, drone.Native.transform.eulerAngles.z)) > 0.1f) return;
-                var ms = TimeSpan.FromTicks(DateTime.UtcNow.Ticks - long.Parse(File.ReadAllText(Marker("correct", 0)))).TotalMilliseconds;
+                var ms = TimeSpan.FromTicks(DateTime.UtcNow.Ticks - long.Parse(ReadMarker("correct"))).TotalMilliseconds;
                 float fps = (Time.frameCount - motionFrame) / (Time.realtimeSinceStartup - motionStarted);
                 Log("Collision speed " + peakSpeed + " correction " + ms + "ms, interpolation " +
                     Motion.Interpolations + ", prediction " + Motion.Predictions + ", FPS " + fps.ToString("0.0"));

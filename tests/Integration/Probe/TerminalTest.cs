@@ -9,6 +9,7 @@ public sealed partial class Probe
     readonly List<string> results = new List<string>();
     RoomHandle entry;
     DoorHandle bay;
+    int[] pickupIds;
     int denied;
     bool sawRoute;
 
@@ -36,6 +37,31 @@ public sealed partial class Probe
             if (value.Position == 1 || value.Message.StartsWith("Another pilot")) denied++;
             else results.Add(value.Message);
         };
+    }
+
+    // Native gather picks up every eligible pile touching the drone, including
+    // any the ship generated under our two test drops. Compare item identities.
+    bool PilesReady(DroneHandle drone)
+    {
+        var items = DungeonManager.Instance.LootItems;
+        if (Host && !Seen("pickup-ids"))
+        {
+            var bounds = drone.Native.GetComponent<Collider>().bounds;
+            var ids = new List<string>();
+            foreach (var pile in entry.Native.GetRoomItems<LootItem>(typeof(LootItem), false))
+            {
+                if (pile.collected || !pile.CanGather() || !bounds.Contains(pile.transform.position)) continue;
+                int id = Array.IndexOf(items, pile);
+                Check(id >= 0 && !ids.Contains(id.ToString()), "Invalid scrap identity");
+                ids.Add(id.ToString());
+            }
+            if (ids.Count < 2) return false;
+            Mark("pickup-ids", string.Join(",", ids.ToArray()));
+        }
+        if (!Seen("pickup-ids")) return false;
+        if (pickupIds == null) pickupIds = Array.ConvertAll(ReadMarker("pickup-ids").Split(','), s => int.Parse(s));
+        return drone.Scrap == 0 && items != null && Array.TrueForAll(pickupIds, i =>
+            i < items.Length && items[i] != null && items[i].roomLocation == entry.Native && !items[i].collected);
     }
 
     void TerminalTest()
@@ -106,8 +132,8 @@ public sealed partial class Probe
                 Next();
                 break;
             case 13:
-                if (!entry.Inlet.IsPowered || !one.Upgrade(DroneUpgradeType.Generator).IsActivated || results.Count < 3 ||
-                    !Together("power")) return;
+                if (!AllObserved("power", entry.Inlet.IsPowered && one.Upgrade(DroneUpgradeType.Generator).IsActivated &&
+                    results.Count >= 3)) return;
                 if (pilot) Issue("generator 1 off");
                 Next();
                 break;
@@ -117,22 +143,30 @@ public sealed partial class Probe
                 {
                     Ok(entry.SetExplored(true));
                     Ok(Loot.Place(entry, one.Position, out _));
+                    Ok(Loot.Place(entry, one.Position, out _));
                 }
                 Next();
                 break;
             case 15:
-                if (!Array.Exists(Loot.All, l => l.Room?.Native == entry.Native &&
-                    Vector3.Distance(l.Position, one.Position) < 0.7f) || !Together("pile")) return;
+                if (!Seen("pile", index) && !PilesReady(one)) return;
+                if (!Together("pile")) return;
                 if (pilot) Issue("gather 1");
                 Next();
                 break;
             case 16:
-                if (one.Scrap != 1 || results.Count < 5 || !Together("scrap")) return;
+                if (one.Scrap == 0 || results.Count < 5) return;
+                var stored = ((GathererUpgrade)one.Upgrade(DroneUpgradeType.Gatherer)).LootItems;
+                var items = DungeonManager.Instance.LootItems;
+                Check(one.Scrap == pickupIds.Length && stored.Count == pickupIds.Length &&
+                    Array.TrueForAll(pickupIds, i => items[i].collected && stored.Contains(items[i])),
+                    "Missing or duplicate scrap after gathering");
+                if (!Together("scrap", one.Scrap.ToString())) return;
+                Log("Collected " + one.Scrap + " distinct piles with one gather command");
                 if (Host) Issue("turret 2 on");
                 Next();
                 break;
             case 17:
-                if (!two.TurretArmed || results.Count < 6 || !Together("turret")) return;
+                if (!AllObserved("turret", two.TurretArmed && results.Count >= 6)) return;
                 if (index == Math.Min(count - 1, 2)) Issue("turret 2 off");
                 Next();
                 break;
@@ -152,8 +186,8 @@ public sealed partial class Probe
                 Next();
                 break;
             case 20:
-                if (two.TowTarget != (ITowItem)three.Native || !three.Native.IsBeingTowed || results.Count < 8 ||
-                    !Together("attached")) return;
+                if (!AllObserved("attached", two.TowTarget == (ITowItem)three.Native && three.Native.IsBeingTowed &&
+                    results.Count >= 8)) return;
                 if (pilot) Issue("tow 2 off");
                 Next();
                 break;
@@ -163,12 +197,12 @@ public sealed partial class Probe
                 Next();
                 break;
             case 22:
-                if (two.Native.Upgrades[1] != null || !Together("freed")) return;
+                if (!AllObserved("freed", two.Native.Upgrades[1] == null)) return;
                 if (pilot) Issue("loot 2 scan 3");
                 Next();
                 break;
             case 23:
-                if (two.Upgrade(DroneUpgradeType.Scanner) == null || results.Count < 10 || !Together("looted")) return;
+                if (!AllObserved("looted", two.Upgrade(DroneUpgradeType.Scanner) != null && results.Count >= 10)) return;
                 if (pilot) Issue("swap 2 2 3 3");
                 Next();
                 break;
@@ -200,8 +234,8 @@ public sealed partial class Probe
                 Next();
                 break;
             case 29:
-                if (results.Count < 15 || !(Host ? one.MovementState != "Idle" : Motion.IsNavigating(1)) ||
-                    !Together("en-route")) return;
+                if (!AllObserved("en-route", results.Count >= 15 &&
+                    (Host ? one.MovementState != "Idle" : Motion.IsNavigating(1)))) return;
                 if (pilot) Issue("stop 1");
                 Next();
                 break;

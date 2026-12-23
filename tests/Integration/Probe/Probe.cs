@@ -70,6 +70,27 @@ public sealed partial class Probe : BaseUnityPlugin
     }
     string Marker(string key, int who) => Path.Combine(sync, key + "-" + who);
     bool Seen(string key, int who = 0) => File.Exists(Marker(key, who));
+
+    string ReadMarker(string key, int who = 0)
+    {
+        // A published marker is immutable. On Windows its new name can be
+        // visible just before the publisher releases the rename handle.
+        string file = Marker(key, who);
+        for (int attempt = 0; ; attempt++)
+        {
+            try
+            {
+                using (var stream = File.Open(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                using (var reader = new StreamReader(stream))
+                    return reader.ReadToEnd();
+            }
+            catch (IOException) when (attempt < 4)
+            {
+                System.Threading.Thread.Sleep(1 << attempt);
+            }
+        }
+    }
+
     void Mark(string key, string value = "")
     {
         string file = Marker(key, index);
@@ -83,10 +104,14 @@ public sealed partial class Probe : BaseUnityPlugin
         for (int i = 0; i < count; i++)
         {
             if (!Seen(key, i)) return false;
-            Check(File.ReadAllText(Marker(key, i)) == value, "Players disagree on " + key + " for player " + i);
+            Check(ReadMarker(key, i) == value, "Players disagree on " + key + " for player " + i);
         }
         return true;
     }
+
+    // The last player to observe a transient condition can immediately
+    // reverse it. Keep each player's proof until all have reached the step.
+    bool AllObserved(string key, bool observed) => (observed || Seen(key, index)) && Together(key);
 
     void Next() { step++; frames = 0; started = Time.realtimeSinceStartup; }
     void Finish(string result) { Log(result); step = -1; Application.Quit(); }

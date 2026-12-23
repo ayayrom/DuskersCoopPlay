@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.IO;
 using System.Linq;
 using CoopPlay;
 using DuskersAPI;
@@ -22,7 +21,7 @@ public sealed partial class Probe
     {
         string key = "destination" + trip;
         if (Travel.IsMoving || !Session.AllReady || Maps.CurrentSystem == null) return false;
-        if (Seen(key)) return Maps.SelectedShip?.InternalId == int.Parse(File.ReadAllText(Marker(key, 0)));
+        if (Seen(key)) return Maps.SelectedShip?.InternalId == int.Parse(ReadMarker(key));
         if (!Host) return false;
         if (Maps.View == GalaxyMapState.StarSystems)
         {

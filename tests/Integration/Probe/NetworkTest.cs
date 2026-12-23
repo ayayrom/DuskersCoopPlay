@@ -163,7 +163,7 @@ public sealed partial class Probe
             return true;
         }
         if (!Seen(marker)) return false;
-        string data = File.ReadAllText(Marker(marker, 0));
+        string data = ReadMarker(marker);
         using (var r = new BinaryReader(new MemoryStream(Convert.FromBase64String(data))))
         {
             float offset = new Vector2(drone.Position.x - r.ReadSingle(), drone.Position.y - r.ReadSingle()).magnitude;

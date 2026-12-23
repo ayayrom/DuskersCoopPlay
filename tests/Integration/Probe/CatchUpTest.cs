@@ -1,5 +1,4 @@
 using System;
-using System.IO;
 using System.Linq;
 using CoopPlay;
 using DuskersAPI;
@@ -146,7 +145,7 @@ public sealed partial class Probe
                         Ok(Maps.Select(ship));
                         Ok(Travel.Visit(ship));
                     }
-                    else if (player.CurrentDockedDungeon.InternalId == int.Parse(File.ReadAllText(Marker("target", 0))))
+                    else if (player.CurrentDockedDungeon.InternalId == int.Parse(ReadMarker("target")))
                         Mark("arrived", SaveKey());
                 }
                 if (!Seen("arrived")) return;
@@ -156,7 +155,7 @@ public sealed partial class Probe
             case 18:
                 if (Session.Count != count || !Session.AllReady || Session.Reconnecting || World.IsLoaded ||
                     Session.Stage != Stage.Map || Travel.IsMoving || Maps.SelectedShip == null ||
-                    SaveKey() != File.ReadAllText(Marker("arrived", 0))) return;
+                    SaveKey() != ReadMarker("arrived")) return;
                 if (Host || index == pilot) Check(Session.Reconnects == 1, "Unexpected connection count");
                 if (!Together("manifest", SaveKey())) return;
                 pauses = Session.SyncPauses;

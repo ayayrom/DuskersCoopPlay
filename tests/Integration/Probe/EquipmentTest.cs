@@ -111,8 +111,8 @@ public sealed partial class Probe
                 Next();
                 break;
             case 11:
-                if (devices.Length != 5 || bomb != null || trap.Quantity != trapCharges ||
-                    results.Count != 7 || !Together("retrieved")) return;
+                if (!AllObserved("retrieved", devices.Length == 5 && bomb == null && trap.Quantity == trapCharges &&
+                    results.Count == 7)) return;
                 if (index == 1) Issue("trap 1");
                 Next();
                 break;

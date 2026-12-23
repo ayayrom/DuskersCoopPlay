@@ -126,7 +126,7 @@ public sealed partial class Probe
                 Next();
                 break;
             case 12:
-                if (!isolated.IsPunctured || !isolated.IsVacuum || !Together("vacuum")) return;
+                if (!AllObserved("vacuum", isolated.IsPunctured && isolated.IsVacuum)) return;
                 if (Host)
                 {
                     Ok(isolated.SealBreach(true));
@@ -135,8 +135,8 @@ public sealed partial class Probe
                 Next();
                 break;
             case 13:
-                if (isolated.IsVacuum || isolated.IsPunctured || !isolated.IsContaminated || isolated.RadiationFactor != 0.5f ||
-                    !Together("radiation")) return;
+                if (!AllObserved("radiation", !isolated.IsVacuum && !isolated.IsPunctured && isolated.IsContaminated &&
+                    isolated.RadiationFactor == 0.5f)) return;
                 if (Host)
                 {
                     Ok(isolated.Decontaminate());
