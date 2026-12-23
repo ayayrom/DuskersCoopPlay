@@ -8,7 +8,7 @@ using UnityEngine;
 
 public sealed partial class Probe
 {
-    static bool holdWorld, holdConnection;
+    static bool holdWorld, holdConnection, holdFirst;
     float pauseStarted, pauseLength;
     int pauses;
 
@@ -17,7 +17,7 @@ public sealed partial class Probe
     [HarmonyPatch(typeof(GameSync), "Follow")]
     static class StallApplication
     {
-        static bool Prefix() => !holdWorld;
+        static bool Prefix() => !holdWorld && !(holdFirst && GlobalSettings.MissionStarted);
     }
 
     [HarmonyPatch(typeof(Session), "Connect")]
@@ -159,6 +159,8 @@ public sealed partial class Probe
                     SaveKey() != File.ReadAllText(Marker("arrived", 0))) return;
                 if (Host || index == pilot) Check(Session.Reconnects == 1, "Unexpected connection count");
                 if (!Together("manifest", SaveKey())) return;
+                pauses = Session.SyncPauses;
+                holdFirst = index == pilot;
                 if (Host) Ok(Boarding.Open());
                 Next();
                 break;
@@ -169,9 +171,18 @@ public sealed partial class Probe
                 Next();
                 break;
             case 20:
+                if (!World.IsLoaded || !GlobalSettings.MissionStarted || !Session.AllReady ||
+                    !Session.Synchronizing || !holdFirst && !MissionControl.IsPaused) return;
+                if (!Together("first-frame")) return;
+                holdFirst = false;
+                Next();
+                break;
+            case 21:
                 if (!World.IsLoaded || !GlobalSettings.MissionStarted || !Session.AllReady || MissionControl.IsPaused ||
                     !Terminal.Available || frames < 120 || !Together("second", MissionLog.Briefing + "/" +
                     World.FindDrone(1).Health + "/" + World.FindDrone(2).Health + "/" + Session.Ship)) return;
+                Check(Session.SyncPauses == pauses + 1 && !Session.Synchronizing, "First update recovery");
+                Log("Recovered a stall before the first live update on the next ship");
                 Log("Manual pause preserved, operator rejoined after extraction and travel, boarded " + Session.Ship);
                 Finish("PASS");
                 break;

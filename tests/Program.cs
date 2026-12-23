@@ -261,6 +261,34 @@ Pump(() => now > heldAt + 7.9f);
 Check(host.SyncPauses == priorPauses + 1, "Recovery stole a manual pause");
 host.Begin(Stage.Map, 43);
 Pump(() => guests.All(g => g.Stage == Stage.Map && !g.AllReady && g.Pilots.Owner(2) == -1));
+
+// Wait for the loading barrier, then stall before applying the very first
+// world. A manual pause interrupting recovery must still start the cooldown.
+stall = 3;
+priorPauses = host.SyncPauses;
+host.Begin(Stage.Mission, 43);
+host.Ready();
+Pump(() => guests.All(g => g.Stage == Stage.Mission));
+foreach (var guest in guests) if (guest.Slot != stall) guest.Ready();
+start = now;
+Pump(() => now > start + 1.6f);
+Check(!host.AllReady && host.SyncPauses == priorPauses, "Timed out while still loading");
+var stalled = guests.Single(g => g.Slot == stall);
+refreshes = stalled.FullUpdates;
+stalled.Ready();
+Pump(() => host.AllReady);
+start = now;
+Pump(() => stalled.FullUpdates > refreshes && guests.All(g => g.Synchronizing));
+Check(now - start is >= 1.2f and < 1.6f && host.SyncPauses == priorPauses + 1, "First world stall missed");
+manualPause = true;
+Pump(() => guests.All(g => !g.Synchronizing));
+stall = -1;
+manualPause = false;
+refreshes = first.FullUpdates;
+first.RequestResync();
+Pump(() => first.FullUpdates > refreshes);
+Pump(() => now > start + 2);
+Check(host.SyncPauses == priorPauses + 1, "Interrupted pause bypassed cooldown");
 foreach (var guest in guests) guest.Dispose();
 Console.WriteLine("Password, capacity, roster, host start, barriers, 40 Hz worlds, pilot queues, numbered orders, bounded recovery pauses, resync and reconnect passed.");
 

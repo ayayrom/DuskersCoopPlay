@@ -23,12 +23,19 @@ namespace CoopPlay
             pauseRequested = false;
         }
 
+        void EndPause(float now)
+        {
+            pauseTick = 0;
+            nextPause = now + PauseCooldown;
+            nextWrite = 0;
+        }
+
         public bool UpdatePause(float now, bool eligible)
         {
             if (!Hosting) return Synchronizing;
             if (Stage != Stage.Mission || Count < 2 || !eligible)
             {
-                pauseTick = 0;
+                if (Synchronizing) EndPause(now);
                 pauseRequested = false;
                 return false;
             }
@@ -39,7 +46,11 @@ namespace CoopPlay
                 if (peer.Name == null) continue;
                 var state = states[peer.Slot];
                 if (state.Applied < pauseTick) caughtUp = false;
-                if (state.Applied == 0 || state.Stalled || now - state.LastProgress < ProgressTimeout) continue;
+                // A ready client can stall before applying even its first
+                // live frame. Exclude time spent loading or reading the log.
+                if ((readyMask & (1 << peer.Slot)) == 0) continue;
+                if (state.LastProgress < 0) state.LastProgress = now;
+                if (state.Stalled || now - state.LastProgress < ProgressTimeout) continue;
                 state.Stalled = true;
                 ResetStream(peer);
                 Resyncs++;
@@ -47,12 +58,7 @@ namespace CoopPlay
             if (Synchronizing)
             {
                 float elapsed = now - pausedAt;
-                if (elapsed >= MaxPause || elapsed >= MinPause && caughtUp)
-                {
-                    pauseTick = 0;
-                    nextPause = now + PauseCooldown;
-                    nextWrite = 0;
-                }
+                if (elapsed >= MaxPause || elapsed >= MinPause && caughtUp) EndPause(now);
             }
             else if (pauseRequested && now >= nextPause)
             {

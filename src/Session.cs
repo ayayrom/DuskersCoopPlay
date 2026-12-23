@@ -21,6 +21,13 @@ namespace CoopPlay
             public PilotInput Input;
             public float Received;
             public float Latency;
+
+            public void ResetProgress()
+            {
+                Applied = 0;
+                LastProgress = -1;
+                Stalled = false;
+            }
         }
 
         struct Delivery
@@ -154,8 +161,7 @@ namespace CoopPlay
                 if (state != null)
                 {
                     state.Input = new PilotInput();
-                    state.Applied = 0;
-                    state.Stalled = false;
+                    state.ResetProgress();
                 }
         }
 
@@ -502,6 +508,7 @@ namespace CoopPlay
                 Players[p.Slot] = null;
                 readyMask &= ~(1 << p.Slot);
                 states[p.Slot].Input = new PilotInput();
+                states[p.Slot].ResetProgress();
                 if (!Started) states[p.Slot] = null;
                 nextWrite = 0;
             }
