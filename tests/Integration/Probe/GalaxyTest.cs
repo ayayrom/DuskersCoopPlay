@@ -8,6 +8,7 @@ using HarmonyLib;
 public sealed partial class Probe
 {
     int priorRepairs;
+    bool gateVerified;
 
     static string ChartKey()
     {
@@ -32,7 +33,8 @@ public sealed partial class Probe
             "Saved objective lost at gate");
         if (!Together("gate-resumed", actual) || !Together("gate-chart", ChartKey())) return;
         Log("Resumed gate arrival, objective and chart " + actual);
-        Finish("PASS");
+        gateVerified = true;
+        if (scenario != "expedition") Finish("PASS");
     }
 
     void GalaxyTest()

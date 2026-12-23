@@ -21,7 +21,7 @@ public sealed partial class Probe : BaseUnityPlugin
     float started;
     CoopPlay.Plugin plugin;
     bool Host => index == 0;
-    bool Resume => scenario == "resume" || scenario == "return-gate";
+    bool Resume => scenario == "resume" || scenario == "return-gate" || scenario == "expedition";
     Session Session => NativePiloting.Game;
     void InstallHooks()
     {
@@ -130,10 +130,10 @@ public sealed partial class Probe : BaseUnityPlugin
             else if (step <= 3) Lobby();
             else if (scenario == "travel") Navigation();
             else if (scenario == "galaxy") GalaxyTest();
-            else if (scenario == "return-gate") ResumeAtGate();
+            else if (scenario == "return-gate" || scenario == "expedition" && !gateVerified) ResumeAtGate();
             else if (scenario == "fleet") FleetTest();
             else if (scenario == "save" || scenario == "resume") Persistence();
-            else if (scenario == "campaign" || scenario == "ending" && step <= 10) CampaignTest();
+            else if (scenario == "campaign" || scenario == "expedition" || scenario == "ending" && step <= 10) CampaignTest();
             else if (scenario == "ending") EndCampaign();
             else if (scenario == "mission" || step <= 6 && scenario != "lobby") PilotMission();
             else if (scenario == "motion") MotionTest();

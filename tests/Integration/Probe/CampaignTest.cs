@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using CoopPlay;
 using DuskersAPI;
@@ -11,6 +13,46 @@ public sealed partial class Probe
     int priorScrap, priorFuel, oldShip;
     string capturedReport;
     bool SyncTrip(string tag, string state = "") => Together(tag + trip, state);
+
+    readonly HashSet<int> searched = new HashSet<int>();
+
+    // Exercise normal procedural ships after leaving the starting galaxy.
+    // Keep the game's original generation settings and travel costs.
+    bool AtDerelict()
+    {
+        string key = "destination" + trip;
+        if (Travel.IsMoving || !Session.AllReady || Maps.CurrentSystem == null) return false;
+        if (Seen(key)) return Maps.SelectedShip?.InternalId == int.Parse(File.ReadAllText(Marker(key, 0)));
+        if (!Host) return false;
+        if (Maps.View == GalaxyMapState.StarSystems)
+        {
+            if (!searched.Contains(Maps.CurrentSystem.InternalId)) Ok(Maps.SwitchTo(GalaxyMapState.Dungeons));
+            else
+            {
+                var system = Travel.Routes(true, true).Where(r => !searched.Contains(r.System.InternalId) &&
+                    !r.System.IsNursery).OrderBy(r => r.Days).First().System;
+                Ok(Travel.Jump(system));
+            }
+            return false;
+        }
+        if (Maps.View != GalaxyMapState.Dungeons || Maps.SelectedShip == null || Maps.Locations.Length == 0) return false;
+        var target = Travel.Routes(false, true).Where(r => !r.Destination.IsDesignedShip &&
+            r.Destination.DungeonType == DungeonTypeEnum.Derelict &&
+            Derelicts.Inspect(r.Destination) is ShipReport report && !report.Visited && report.HasEquipment)
+            .OrderByDescending(r => r.Destination.InfestationTypeCountValue).ThenBy(r => r.Days).FirstOrDefault();
+        if (target == null)
+        {
+            searched.Add(Maps.CurrentSystem.InternalId);
+            Ok(Maps.SwitchTo(GalaxyMapState.StarSystems));
+        }
+        else
+        {
+            Mark(key, target.Destination.InternalId.ToString());
+            Ok(Maps.Select(target.Destination));
+            Ok(Travel.Visit(target.Destination));
+        }
+        return false;
+    }
 
     void CampaignTest()
     {
@@ -25,12 +67,13 @@ public sealed partial class Probe
                 {
                     GameSaveFile.Save("MSG_DJ", true);
                     GameSaveFile.Save("HNT_DISABLE", true);
-                    Ok(Cargo.Set(Supply.Reserve, 30));
+                    Ok(Cargo.Set(Supply.Reserve, scenario == "expedition" ? 100 : 30));
                     Member(2).DroneName = "Wayfarer";
                 }
                 Next();
                 break;
             case 5:
+                if (scenario == "expedition" && !AtDerelict()) return;
                 if (Travel.IsMoving || !Session.AllReady || Maps.SelectedShip == null ||
                     Member(2)?.DroneName != "Wayfarer" || Cargo.Get(Supply.Reserve) < 1 ||
                     Maps.SelectedShip != player.CurrentDockedDungeon || Maps.SelectedShip.InternalId == oldShip) return;
@@ -54,6 +97,13 @@ public sealed partial class Probe
                 if (!Host) Check(!MissionControl.Extract().Succeeded, "Guest extraction");
                 Check(!string.IsNullOrEmpty(MissionLog.Briefing), "Ship log missing");
                 if (!SyncTrip("mission", World.Rooms.Length + "/" + World.Doors.Length + "/" + MissionLog.Briefing)) return;
+                if (scenario == "expedition")
+                {
+                    Check(!player.CurrentDockedDungeon.IsDesignedShip && !player.CurrentStarSystem.IsNursery,
+                        "Expected a normal generated derelict");
+                    Log("Boarded " + Session.Ship + " with " + World.Rooms.Length + " rooms, " +
+                        World.Doors.Length + " doors, " + Enemies.All.Length + " enemies");
+                }
                 if (Host)
                 {
                     var drone = World.FindDrone(1);
@@ -115,7 +165,7 @@ public sealed partial class Probe
                     if (Together("finish")) Finish("PASS");
                     return;
                 }
-                if (Host)
+                if (Host && scenario != "expedition")
                 {
                     var target = Travel.Routes(false, true).Where(x => !x.Destination.HaveVisited)
                         .OrderBy(x => x.Days).First().Destination;

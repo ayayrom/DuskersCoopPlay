@@ -150,10 +150,10 @@ void Play(string scenario, int seconds)
     }
 }
 
-if (args.Contains("--gate-resume"))
+if (args.Contains("--gate-resume") || args.Contains("--expedition"))
 {
     Play("galaxy", 240);
-    Play("return-gate", 240);
+    Play(args.Contains("--expedition") ? "expedition" : "return-gate", 360);
 }
 else if (args.Contains("--resume"))
 {
