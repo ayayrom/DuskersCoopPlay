@@ -41,6 +41,14 @@ namespace CoopPlay
             nextId = 0;
         }
 
+        internal DropableItem Find(int id) => replicas.TryGetValue(id, out var item) ? item : null;
+
+        internal int Identify(DropableItem item)
+        {
+            if (!ids.TryGetValue(item, out var id)) ids.Add(item, id = ++nextId);
+            return id;
+        }
+
         public int Id(DropableItem item)
         {
             if (ids.TryGetValue(item, out var id)) return id;
@@ -67,7 +75,7 @@ namespace CoopPlay
             {
                 var item = handle.Native;
                 if (!Live(item)) continue;
-                if (!ids.TryGetValue(item, out var id)) ids.Add(item, id = ++nextId);
+                int id = Identify(item);
                 var gear = item.DroppingUpgrade as BaseDroneUpgrade;
                 w.Write(id);
                 w.Write((int)item.DropType);

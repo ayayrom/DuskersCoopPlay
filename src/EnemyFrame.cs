@@ -17,7 +17,13 @@ namespace CoopPlay
         Vector3 velocity, swarmPoint;
         bool stunned, traveling, light;
         float angle, health, speed, stun;
-        int animation;
+        int animation, target;
+        internal string State, GroupState;
+        int groupTarget;
+        static readonly System.Reflection.FieldInfo swarmBrain = AccessTools.Field(typeof(SwarmManager), "_brain");
+        internal static SwarmBrain Brain(SwarmManager swarm) => (SwarmBrain)swarmBrain.GetValue(swarm);
+        float sinceAttack, charge, stealth, doorChew;
+        static readonly System.Reflection.FieldInfo brainField = AccessTools.Field(typeof(BaseEnemy), "_brain");
         float animationTime;
 
         static readonly System.Reflection.FieldInfo hp = AccessTools.Field(typeof(BaseEnemy), "_currentHitpoints");
@@ -58,6 +64,17 @@ namespace CoopPlay
                 w.Write(e is PatrolBotEnemy patrol && patrol.LightIsOn);
                 w.Write(e.IsStunned);
                 w.Write(e.TimeStunned);
+                var brain = item.Brain;
+                w.Text(brain?.CurrentState);
+                if (brain != null && !string.IsNullOrEmpty(brain.CurrentState))
+                {
+                    w.Write(CombatSync.Id(brain.CombatTarget));
+                    // Unity clocks have different origins, including after reconnect.
+                    w.Write(Time.time - brain.LastAttackTimestamp);
+                    w.Write(brain.ChargeCooldownTimer);
+                    w.Write(brain.SeeStealthedDronesTimer);
+                    w.Write(brain.GeneralDoorChewTimer);
+                }
                 var anim = Animating(e) ? e.animator.GetCurrentAnimatorStateInfo(0) : default(AnimatorStateInfo);
                 w.Write(anim.fullPathHash);
                 w.Write(anim.normalizedTime);
@@ -67,6 +84,12 @@ namespace CoopPlay
                     if (!groups.TryGetValue(member.swarmManager, out int group))
                         groups.Add(member.swarmManager, group = e.Id);
                     w.Write(group);
+                    if (group == e.Id)
+                    {
+                        var leader = Brain(member.swarmManager);
+                        w.Text(leader.CurrentState);
+                        w.Write(CombatSync.Id(leader.CombatTarget));
+                    }
                     w.Write(e.Position.x);
                     w.Write(e.Position.y);
                 }
@@ -80,17 +103,46 @@ namespace CoopPlay
                 Position = new Vector3(r.Real(), r.Real(), r.Real()), angle = r.Real(), speed = r.Real(),
                 velocity = new Vector3(r.Real(), r.Real(), 0), health = r.Real(),
                 Dead = r.ReadBoolean(), Hibernating = r.ReadBoolean(), traveling = r.ReadBoolean(),
-                light = r.ReadBoolean(), stunned = r.ReadBoolean(), stun = r.Real(), animation = r.ReadInt32(),
-                animationTime = r.Real(-10000000, 10000000)
+                light = r.ReadBoolean(), stunned = r.ReadBoolean(), stun = r.Real(), State = r.GameName(64)
             };
+            if (item.State.Length != 0)
+            {
+                item.target = r.Range(-100000);
+                item.sinceAttack = r.Real(-10000000, 10000000);
+                item.charge = r.Real();
+                item.stealth = r.Real();
+                item.doorChew = r.Real();
+            }
+            item.animation = r.ReadInt32();
+            item.animationTime = r.Real(-10000000, 10000000);
             if (item.Kind == EnemyKind.Swarm)
             {
                 item.Group = r.Range(1);
+                if (item.Group == item.Id)
+                {
+                    item.GroupState = r.GameName(64);
+                    item.groupTarget = r.Range(-100000);
+                }
                 item.swarmPoint = new Vector3(r.Real(), r.Real(), 0);
             }
             if (item.Hibernating && (item.Dead || item.Kind != EnemyKind.Slime))
                 throw new InvalidDataException("Invalid enemy state.");
             return item;
+        }
+
+        // Resolve references only after all spawns, removals and drops for this tick.
+        public void ApplyTarget(EnemySync enemies)
+        {
+            var enemy = enemies.Find(Id);
+            if (Group == Id && enemy is SwarmEnemy member)
+                Brain(member.swarmManager).SetCombatTarget(CombatSync.Find(enemies, groupTarget));
+            var brain = (BaseEnemyBrain)brainField.GetValue(enemy);
+            if (brain == null) return;
+            brain.SetCombatTarget(Dead ? null : CombatSync.Find(enemies, target));
+            brain.LastAttackTimestamp = Time.time - sinceAttack;
+            brain.ChargeCooldownTimer = charge;
+            brain.SeeStealthedDronesTimer = stealth;
+            brain.GeneralDoorChewTimer = doorChew;
         }
 
         public void Apply(BaseEnemy e)

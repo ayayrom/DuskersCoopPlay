@@ -8,6 +8,7 @@ namespace CoopPlay
 {
     internal sealed class GameSync
     {
+        internal static GameSync Active { get; private set; }
         WorldFrame latest;
         internal readonly MotionSync Motion = new MotionSync();
         internal readonly EnemySync Enemies = new EnemySync();
@@ -40,6 +41,7 @@ namespace CoopPlay
         int lastReady = -1;
         public void Join(ModContext mod, Session session)
         {
+            Active = this;
             NativePiloting.Game = game = session;
             Guest = !game.Hosting;
             navigation = new CrewNavigation();
@@ -117,6 +119,7 @@ namespace CoopPlay
             MissionMessages.Clear();
             HazardFrame.Clear();
             if (game != null) game.Notification -= Show;
+            Active = null;
             NativePiloting.Game = game = null;
             NavigationGuard.Map = null;
             loading?.Dispose();

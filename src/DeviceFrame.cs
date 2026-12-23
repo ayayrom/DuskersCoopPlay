@@ -16,7 +16,13 @@ namespace CoopPlay
         int[] grid;
         TerminalFeatures features;
         bool dead, scanned, active, stunned;
-        float health, stun, angle;
+        float health, stun, angle, elapsed, next;
+        int released;
+        bool responding;
+        TransporterShipUpgrade.ReceiverStrengthEnum strength;
+        static readonly System.Reflection.FieldInfo ventTimer = AccessTools.Field(typeof(SwamSpawnVent), "timer");
+        static readonly System.Reflection.FieldInfo ventSpawn = AccessTools.Field(typeof(SwamSpawnVent), "timeAtNextSpawn");
+        static readonly System.Reflection.FieldInfo ventCount = AccessTools.Field(typeof(SwamSpawnVent), "enemiesReleased");
         static readonly System.Reflection.MethodInfo showDead = AccessTools.Method(typeof(RoomItem), "SetDead");
 
         static Kind TypeOf(RoomItem item)
@@ -28,6 +34,28 @@ namespace CoopPlay
             if (item is TransporterReceiver) return Kind.Receiver;
             if (item is SwamSpawnVent) return Kind.Vent;
             return Kind.None;
+        }
+
+        // Same traversal as WriteAll, ignoring loose pickups and moving drones.
+        internal static int CombatIndex(RoomItem target, int index, out ICombatTarget found)
+        {
+            found = null;
+            int slot = 0;
+            foreach (var room in DungeonManager.Instance.rooms)
+            {
+                if (room == null || room.roomItems == null) continue;
+                foreach (var item in room.roomItems)
+                {
+                    if (item == null || TypeOf(item) == Kind.None) continue;
+                    if (index < 0 ? item == target : slot == index)
+                    {
+                        found = item as ICombatTarget;
+                        return slot;
+                    }
+                    slot++;
+                }
+            }
+            return -1;
         }
 
         public static void WriteAll(BinaryWriter w)
@@ -82,8 +110,21 @@ namespace CoopPlay
                         w.Write(defense.armed);
                         w.Write(defense.droneViewModel.transform.eulerAngles.z);
                     }
-                    if (item is TransporterReceiver receiver) w.Write(!receiver.IsOffline);
-                    if (item is SwamSpawnVent vent) w.Write(!vent.benign);
+                    if (item is TransporterReceiver receiver)
+                    {
+                        var signal = SystemsFrame.Signal(receiver);
+                        w.Write(!receiver.IsOffline);
+                        w.Write(receiver.IsResponding);
+                        w.Write((int)(signal?.CurrentStrength ?? TransporterShipUpgrade.ReceiverStrengthEnum.None));
+                        w.Write(signal?.delayUntilEventChange ?? 0);
+                    }
+                    if (item is SwamSpawnVent vent)
+                    {
+                        w.Write(!vent.benign);
+                        w.Write((float)ventTimer.GetValue(vent));
+                        w.Write((float)ventSpawn.GetValue(vent));
+                        w.Write((int)ventCount.GetValue(vent));
+                    }
                 }
             }
         }
@@ -104,6 +145,16 @@ namespace CoopPlay
             device.active = r.ReadBoolean();
             switch (device.kind)
             {
+                case Kind.Receiver:
+                    device.responding = r.ReadBoolean();
+                    device.strength = r.Kind<TransporterShipUpgrade.ReceiverStrengthEnum>();
+                    device.next = r.Real(-10000000, 10000000);
+                    break;
+                case Kind.Vent:
+                    device.elapsed = r.Real(0);
+                    device.next = r.Real(0);
+                    device.released = r.Range(0, 20);
+                    break;
                 case Kind.Inlet:
                     device.grid = new int[r.Size(256)];
                     for (int i = 0; i < device.grid.Length; i++) device.grid[i] = r.Range(-1, 255);
@@ -192,13 +243,39 @@ namespace CoopPlay
                 var rotation = model.eulerAngles;
                 model.eulerAngles = new Vector3(rotation.x, rotation.y, angle);
             }
-            if (item is TransporterReceiver receiver && active == receiver.IsOffline)
+            if (item is TransporterReceiver receiver)
             {
-                if (active) receiver.BringOnline();
-                else receiver.TakeOffline();
-                receiver.RefreshIcon();
+                // An online receiver can temporarily lose its signal. BringOnline
+                // sets IsResponding, so apply the actual signal afterwards.
+                bool refresh = active == receiver.IsOffline || responding != receiver.IsResponding;
+                if (active == receiver.IsOffline)
+                {
+                    if (active) receiver.BringOnline();
+                    else receiver.TakeOffline();
+                }
+                if (responding != receiver.IsResponding) receiver.IsResponding = responding;
+                var signal = SystemsFrame.Signal(receiver);
+                if (signal != null)
+                {
+                    refresh |= signal.CurrentStrength != strength;
+                    signal.CurrentStrength = strength;
+                    signal.delayUntilEventChange = next;
+                    if (refresh)
+                    {
+                        if (responding && strength == TransporterShipUpgrade.ReceiverStrengthEnum.Weak) receiver.SetDamaged();
+                        else if (responding) receiver.SetActive();
+                        receiver.roomLocation.UpdateTransporterReceiver(strength);
+                    }
+                }
+                if (refresh) receiver.RefreshIcon();
             }
-            if (item is SwamSpawnVent vent) vent.benign = !active;
+            if (item is SwamSpawnVent vent)
+            {
+                vent.benign = !active;
+                ventTimer.SetValue(vent, elapsed);
+                ventSpawn.SetValue(vent, next);
+                ventCount.SetValue(vent, released);
+            }
             if (changed)
             {
                 if (dead) showDead.Invoke(item, null);

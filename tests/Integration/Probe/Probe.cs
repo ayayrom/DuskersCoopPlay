@@ -70,6 +70,7 @@ public sealed partial class Probe : BaseUnityPlugin
         }
         if (scenario == "world" || scenario == "hazards" || scenario == "systems" || UpgradeScenario) ConfigureDevices();
         if (scenario == "hazards") hooks.PatchAll(typeof(Printed));
+        if (scenario == "abilities") hooks.PatchAll(typeof(Detonation));
         if (scenario == "combat") hooks.PatchAll(typeof(InitialEncounter));
     }
     [HarmonyPatch(typeof(CoopPlay.Plugin), "ReportError")]

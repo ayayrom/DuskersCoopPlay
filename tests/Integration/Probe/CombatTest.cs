@@ -85,6 +85,9 @@ public sealed partial class Probe
                 if (!Together("spawned", enemies.Length + "/" + bot.Room.Label + "/" + blob.Room.Label)) return;
                 if (Host)
                 {
+                    EnemyFrame.Brain(((SwarmEnemy)cloud[0].Native).swarmManager).SetCombatTarget(drone.Native);
+                    patrol.Brain.SetCombatTarget(drone.Native);
+                    patrol.Brain.ChargeCooldownTimer = 2.5f;
                     patrol.Native.AttackTarget(drone.Native, 7, true);
                     Ok(slime.Hibernate());
                     guard.Native.TakeDamage(11, DamageType.Impact, drone.Native);
@@ -97,7 +100,10 @@ public sealed partial class Probe
                 Check(shots == 1 && hits == 1 && drone.Health == initialHealth - 7, "Duplicate or missing hit " +
                     shots + "/" + hits + " health " + drone.Health);
                 if (!Host) Check(Sync.Effects.Shots == 1 && Sync.Effects.Hits >= 2, "Guest effects");
-                if (!Together("shot", brute.Health + "/" + drone.Health)) return;
+                Check(ReferenceEquals(bot.Target, drone.Native) && bot.Brain.ChargeCooldownTimer == 2.5f, "Lost patrol target or cooldown");
+                var leader = EnemyFrame.Brain(((SwarmEnemy)cloud[0].Native).swarmManager);
+                Check(ReferenceEquals(leader.CombatTarget, drone.Native), "Lost swarm target");
+                if (!Together("shot", brute.Health + "/" + drone.Health + "/" + bot.State + "/" + leader.CurrentState)) return;
                 Log("Saw exactly one patrol shot and one drone hit, HP " + drone.Health + ", brute HP " + brute.Health);
                 if (Host)
                 {
@@ -140,7 +146,7 @@ public sealed partial class Probe
                 if (!MissionControl.IsPaused || !Seen("sentinel")) return;
                 enemyId = int.Parse(ReadMarker("sentinel"));
                 if (!Host) Check(Sync.Enemies.Find(enemyId) == bot.Native, "Wrong enemy after removal");
-                if (!Together("moving", bot.Position.ToString("F2") + "/" + bot.Health)) return;
+                if (!Together("moving", bot.Position.ToString("F2") + "/" + bot.Health + "/" + bot.State)) return;
                 Log("Host enemy " + enemyId + " moved " + Vector3.Distance(startPoint, bot.Position) +
                     " with the same final position after deaths and removals");
                 Finish("PASS");

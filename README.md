@@ -1,13 +1,13 @@
-# CoopPlay 1.1.0
+# CoopPlay 0.10.0
 
-This Windows candidate is for local testing. Steam and Epic interoperability and live EOS host transfers remain unverified.
+This is a pre-1.0 test build for Windows. Earlier builds used the labels 1.0.0 and 1.1.0. Replace those builds on every machine before connecting. Gameplay synchronization still needs testing across computers, including Steam and Epic sessions and live EOS host transfers.
 
 Play a shared Duskers campaign with up to four operators. Everyone can manage the fleet, fly drones and use their own map and cameras. The host runs the simulation, controls travel, boarding and extraction, and owns the save.
 
 ## Install
 
 1. Close Duskers. Install BepInEx 5 and DuskersAPI 1.0.0 for Duskers 1.205 on each machine. Use the same builds and gameplay mods. For builds without Steamworks, use the adjacent DuskersAPI checkout with the optional Steam stats check.
-2. Keep one copy of the plugin at `BepInEx/plugins/CoopPlay/CoopPlay.dll`. Protocol 15 requires matching versions.
+2. Keep one copy of the plugin at `BepInEx/plugins/CoopPlay/CoopPlay.dll`. Protocol 16 requires matching versions.
 3. Launch Duskers and check F3 for both plugins. If you use a named plugin selection, enable both and restart.
 
 For the Windows ZIP, install BepInEx 5 x86 first. Extract both folders beside `Duskers.exe`. The ZIP includes the API, profile patcher, EOS game client configuration, helper and a private x64 .NET 10 runtime. Keep the configuration private. See [EOS setup and release checks](native/README.md). Live Steam and Epic interoperability still needs verification. LAN works without the SDK.
@@ -50,7 +50,7 @@ The host validates each shared command against the current mission and pilot ass
 
 | Task | Examples |
 |---|---|
-| Check the session | `coop`, `coop pilots`, `coop net`, `coop sync` |
+| Check the session | `coop`, `coop pilots`, `coop routes`, `coop hazards`, `coop net`, `coop sync` |
 | Move or stop | `nav 2 r3`, `navigate 1 2 home`, `nav 2 d3`, `stop 2`, `stop all` |
 | Manage doors and docking | `d1`, `open a1`, `close d1 d2`, `close all`, `dock a2` |
 | Power and scan | `generator 2 on`, `generator 2 off`, `scan 1`, `motion 3 on` |
@@ -65,7 +65,11 @@ Cannon, overload, solder and self-destruction request confirmation. See the [com
 
 To open an airlock exposed to vacuum, check the warning and deliberately enter `open a2 confirm` with the correct label. Opening all doors excludes airlocks and vacuum hazards. The host handles native commands outside the shared set, including extraction and operations requiring local confirmation.
 
-### Warnings and countdowns
+### Routes, warnings and countdowns
+
+Type `coop routes` to check automatic movement, including the destination room when known and the number of waypoints left. The host handles pathfinding and pending actions. If a transporter receiver loses its signal it disappears from the available destinations until it responds again.
+
+`coop hazards` includes self-destruct fuses, impending door failures and corruption of the `close` command. During corruption you can still close the airlock currently attached to the boarding ship. A normal guest reconnect restores active timers. A change of host can restart the mission as described under Recovery.
 
 The host shares mission warnings, native status icons, delayed results and multiline output. Type `coop hazards` for current threats and remaining mission seconds. The list refreshes with each world update. Pausing the host pauses the countdowns. Terminal input, help, diagnostics and rejection messages remain private.
 

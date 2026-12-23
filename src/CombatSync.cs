@@ -9,15 +9,15 @@ namespace CoopPlay
     internal sealed class CombatSync
     {
         // Enemy IDs are positive. Fleet and salvage numbers, corridor slots and
-        // fixed defense emplacements occupy disjoint negative ranges.
-        const int Doors = 1025, Guns = Doors + 512;
+        // fixed installations and deployed devices occupy disjoint negative ranges.
+        const int Doors = 1025, Fixed = Doors + 512, Drops = Fixed + 4096;
         readonly List<WorldEvent> pending = new List<WorldEvent>();
         static readonly System.Reflection.FieldInfo blink = AccessTools.Field(typeof(Drone), "blinkManager");
         static readonly System.Reflection.FieldInfo normal = AccessTools.Field(typeof(Drone), "startColor");
         public int Hits { get; private set; }
         public int Shots { get; private set; }
 
-        static int Id(object actor)
+        internal static int Id(object actor)
         {
             if (actor is BaseEnemy enemy) return enemy.Id;
             if (actor is Drone drone) return -drone.DroneNumber;
@@ -26,15 +26,17 @@ namespace CoopPlay
                 int index = Array.IndexOf(DungeonManager.Instance.corridors, door.corridor);
                 if (index >= 0) return -Doors - index;
             }
-            if (actor is DungeonDefense gun)
+            if (actor is DropableItem drop && drop != null)
+                return -Drops - GameSync.Active.Drops.Identify(drop);
+            if (actor is RoomItem device && device != null)
             {
-                int index = Array.FindIndex(Devices.Defenses, d => d.Native == gun);
-                if (index >= 0) return -Guns - index;
+                int index = DeviceFrame.CombatIndex(device, -1, out _);
+                if (index >= 0) return -Fixed - index;
             }
             return 0;
         }
 
-        static ICombatTarget Find(EnemySync enemies, int id)
+        internal static ICombatTarget Find(EnemySync enemies, int id)
         {
             if (id > 0) return enemies.Find(id);
             if (id == 0) return null;
@@ -44,13 +46,14 @@ namespace CoopPlay
                 return drones.dronesList.Find(d => d != null && d.DroneNumber == -id) ??
                     drones.LootableDronesList.Find(d => d != null && d.DroneNumber == -id);
             }
-            if (-id < Guns)
+            if (-id < Fixed)
             {
                 var list = DungeonManager.Instance.corridors;
                 return -id - Doors < list.Length ? list[-id - Doors]?.door : null;
             }
-            var guns = Devices.Defenses;
-            return -id - Guns < guns.Length ? guns[-id - Guns].Native as ICombatTarget : null;
+            if (-id >= Drops) return GameSync.Active.Drops.Find(-id - Drops) as ICombatTarget;
+            DeviceFrame.CombatIndex(null, -id - Fixed, out var device);
+            return device;
         }
 
         public static void Install(ModContext mod)

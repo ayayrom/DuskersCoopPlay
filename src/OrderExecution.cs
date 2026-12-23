@@ -88,6 +88,11 @@ namespace CoopPlay
         static ActionResult DoorOrder(PilotInput input)
         {
             bool open = input.Command == Order.Open;
+            // The native command parser exempts the airlock attached to our ship.
+            // Shared orders call the door API directly, including room and label shortcuts.
+            if (input.Command == Order.Close && HazardFrame.CloseDisabled &&
+                (input.Option == Option.All || Door(input.Target)?.IsDocked != true))
+                return ActionResult.Reject("'close' is a corrupted command.");
             if (input.Option == Option.All && input.Command != Order.Dock)
             {
                 int changed = 0;

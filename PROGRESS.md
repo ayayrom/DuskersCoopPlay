@@ -1,6 +1,31 @@
 # CoopPlay — Multiplayer Progression Checklist
 
-### 1.1.0 Windows candidate (protocol 15)
+### 0.10.0 development build (protocol 16)
+
+The earlier 1.x labels below identify historical test builds. Gameplay verification is still open. Protocol 16 changes the mission frame format. The DuskersAPI dependency stays at 1.0.0.
+
+#### Local gameplay checks
+
+The integration runner uses isolated Duskers 1.205 processes on one Windows PC. The probe sets up rare events deliberately. A passing scenario covers the conditions listed in this table.
+
+| Scenario | Observations |
+|---|---|
+| Four-player `--hazards` | The probe enumerated all five concrete BaseGameEvent types in the game assembly and triggered each on the host. It checked an asteroid warning and resolution, an airlock seal countdown, a pending door failure and disconnection, a corrupted close command and a radiation warning. A separate room at half speed with 10 of 60 units filled reported 100 seconds remaining. The guest recovered a deliberately removed close restriction on reconnect. Only the sender saw the rejection of `close all`. |
+| Four-player `--abilities` | The players checked the teleport cooldown, self-destruct arming and cancellation. The host paused a separate three-second fuse. A guest disconnected, cleared its local fuse and recovered the exact value on reconnect. Resuming produced one host detonation, zero guest detonations and matching health and repairability. |
+| `--terminal` and four-player `--mission` | The guest saw automatic navigation and the final waypoint in the correct destination room. The crew tested shared piloting and independent views. |
+| Four-player `--combat` and two-player `--equipment` | Patrol and swarm targets, AI state, charge cooldown, movement, deaths and replacements matched. The equipment test resolved a 13-point hit to the deployed sensor and checked the remaining health. |
+| `--transport` | A receiver stayed online while losing its signal. Both players saw the destination disappear, return with a weak signal and accept a jump after signal recovery. |
+| `--world`, `--security`, `--recovery`, `--impaired`, `--campaign` and `--offline` | Two-player tests checked doors, redocking, salvage, equipment, repairs after drift, delayed and dropped traffic, three successive extraction reports and independent solo play. |
+
+The network suite passed, including explicit rejection of protocol 9 and 15 clients. The release builds of the plugin, probe and Windows EOS helper succeeded. The two-player `--legacy` test used temporary definitions for repair and swarm turret checks.
+
+#### Remaining work before 1.0
+
+- [ ] Exercise combinations of events during long missions, including simultaneous damage, delayed jumps, vent releases, fuel collection and missed updates during unpaused fuses. Compare terminal output, sound and rendering on separate PCs.
+- [ ] Verify the live Steam, Epic and EOS scenarios below. The host still makes random choices and runs AI. Replicas receive decisions, targets, timers and outcomes. They cannot resume the exact simulation after losing the host. Owner changes during a mission or extraction still restore boarding.
+- [ ] Check mod-specific events separately. The native event inventory test covers classes in the game assembly. The plugin manifest checks compatibility and does not serialize arbitrary mod state.
+
+### Historical 1.1.0 Windows candidate (protocol 15)
 
 #### Implemented
 

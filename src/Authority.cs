@@ -16,8 +16,11 @@ namespace CoopPlay
         {
             mod.Patch(typeof(Events));
             mod.Patch(typeof(RoomUpdate));
+            mod.Patch(typeof(DoorUpdate));
             mod.Patch(typeof(Defense));
             mod.Patch(typeof(EnemySimulation));
+            mod.Patch(typeof(EnemySync.ObservedState));
+            mod.Patch(typeof(MotionSync.ObservedState));
             mod.Patch(typeof(SlimeContact));
             mod.Patch(typeof(Vent));
             mod.Patch(typeof(EnemyRemoval));
@@ -109,6 +112,33 @@ namespace CoopPlay
             static void Postfix(EnemyManager __instance, BaseEnemy __0)
             {
                 if (NativePiloting.Game != null) __instance.CollidingEnemies.Remove(__0);
+            }
+        }
+
+        // Door.Update performs visual work first, then resolves disconnects,
+        // blocked closes and pry attempts. Never run those decisions twice.
+        [HarmonyPatch(typeof(Door), "Update")]
+        static class DoorUpdate
+        {
+            static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions, ILGenerator generator)
+            {
+                var code = new List<CodeInstruction>(instructions);
+                int start = code.FindIndex(i => i.LoadsField(DoorFrame.Disconnecting)) - 1;
+                if (start < 0 || code[start].opcode != OpCodes.Ldarg_0)
+                    throw new MissingMethodException("Unknown door simulation.");
+                var run = generator.DefineLabel();
+                for (int i = 0; i < code.Count; i++)
+                {
+                    if (i == start)
+                    {
+                        yield return new CodeInstruction(OpCodes.Call, AccessTools.PropertyGetter(typeof(Authority), "Replica"))
+                            .MoveLabelsFrom(code[i]);
+                        yield return new CodeInstruction(OpCodes.Brfalse, run);
+                        yield return new CodeInstruction(OpCodes.Ret);
+                        code[i].labels.Add(run);
+                    }
+                    yield return code[i];
+                }
             }
         }
 

@@ -23,6 +23,13 @@ namespace CoopPlay
         MotionReading motion;
         int airlock;
         float factor;
+        static readonly System.Reflection.FieldInfo[] clocks = Array.ConvertAll(new[] {
+            "preNaturalRadiationTimer", "destructionTimer", "destructionTime", "destructionAttackTimer",
+            "destructionComtaminationTimer", "timerExposureEvents", "timerDecontaminateEvents"
+        }, name => AccessTools.Field(typeof(Room), name));
+        static readonly System.Reflection.FieldInfo falseAlarm = AccessTools.Field(typeof(Room), "willNaturalRadiationFail");
+        float[] timers;
+        bool warningFails;
         static readonly System.Reflection.FieldInfo pressure = AccessTools.Field(typeof(Room), "_blinkManagerPressureLayer");
         static readonly System.Reflection.FieldInfo radiation = AccessTools.Field(typeof(Room), "_blinkManagerRadiationLayer");
         static readonly System.Reflection.FieldInfo source = AccessTools.Field(typeof(Room), "radiationSourceFactor");
@@ -53,12 +60,15 @@ namespace CoopPlay
             w.Write(d.openAirlock == null ? -1 : Array.IndexOf(DungeonManager.Instance.corridors, d.openAirlock));
             w.Write(room.RadiationFactor);
             w.Write(d.isFlagged);
+            w.Write((bool)falseAlarm.GetValue(d));
+            foreach (var field in clocks) w.Write((float)field.GetValue(d));
         }
 
         public static RoomFrame Read(BinaryReader r) => new RoomFrame {
             Center = new Vector3(r.Real(), r.Real(), 0), label = r.GameName(24),
             state = (State)r.Range(0, (1 << 21) - 1), motion = r.Kind<MotionReading>(),
-            airlock = r.Range(-1, 511), factor = r.Real(), flagged = r.ReadBoolean()
+            airlock = r.Range(-1, 511), factor = r.Real(), flagged = r.ReadBoolean(),
+            warningFails = r.ReadBoolean(), timers = Array.ConvertAll(clocks, field => r.Real(-10000000, 10000000))
         };
 
         public bool Matches(RoomHandle room) => room.IsPunctured == Has(State.Puncture) &&
@@ -150,6 +160,8 @@ namespace CoopPlay
                 else blink.Stop();
                 refresh = true;
             }
+            falseAlarm.SetValue(d, warningFails);
+            for (int i = 0; i < clocks.Length; i++) clocks[i].SetValue(d, timers[i]);
             if (refresh)
             {
                 d.SetSchematicViewMaterial();

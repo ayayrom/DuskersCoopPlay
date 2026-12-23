@@ -28,10 +28,27 @@ namespace CoopPlay
         public int Corrections { get; private set; }
         public int Predictions { get; private set; }
         public int Interpolations { get; private set; }
+        [HarmonyPatch(typeof(DroneBrain), "get_CurrentState")]
+        internal static class ObservedState
+        {
+            static void Postfix(DroneBrain __instance, ref string __result)
+            {
+                if (Authority.Replica && __instance.ThisDrone != null &&
+                    GameSync.Active.Motion.samples.TryGetValue(__instance.ThisDrone, out var sample) && sample.Target != null)
+                    __result = sample.Target.Route?.State ?? "Idle";
+            }
+        }
+
+        internal RouteFrame Route(Drone drone)
+        {
+            if (NativePiloting.Game?.Hosting == true) return RouteFrame.Capture(drone.brain);
+            return samples.TryGetValue(drone, out var sample) ? sample.Target?.Route : null;
+        }
+
         public bool IsNavigating(int number)
         {
             var drone = World.FindDrone(number)?.Native;
-            return drone != null && samples.TryGetValue(drone, out var sample) && sample.Target.Automatic;
+            return drone != null && Route(drone) != null;
         }
 
         public void Clear()

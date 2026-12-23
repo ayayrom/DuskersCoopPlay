@@ -12,7 +12,22 @@ namespace CoopPlay
         public bool Airlock;
         string label;
         bool open, power, welded, dead, disconnected, map, known, explored, hazard, docking;
-        bool partiallyOpen, partiallyClosed, failing;
+        bool partiallyOpen, partiallyClosed, failing, opening, closing, disconnecting;
+        float animation, retry;
+        int pass;
+        internal static readonly System.Reflection.FieldInfo Disconnecting = AccessTools.Field(typeof(Door), "isDisconnecting");
+        static readonly System.Reflection.FieldInfo animate = AccessTools.Field(typeof(Door), "timerAnimate");
+        static readonly System.Reflection.FieldInfo retryTime = AccessTools.Field(typeof(Door), "timerRetry");
+        static readonly System.Reflection.FieldInfo attempt = AccessTools.Field(typeof(Door), "pryAttemptPass");
+        static readonly System.Reflection.FieldInfo blink = AccessTools.Field(typeof(Door), "_blinkManager");
+        static readonly System.Reflection.FieldInfo cameraBlink = AccessTools.Field(typeof(Door), "_blinkManagerDroneView");
+
+        internal static bool Failing(Door d, out float delay)
+        {
+            bool active = (bool)Disconnecting.GetValue(d);
+            delay = active ? (float)animate.GetValue(d) : 0;
+            return active;
+        }
         static readonly System.Reflection.FieldInfo seal = AccessTools.Field(typeof(Door), "isBlinkingAirlockSeal");
         float health;
         Vector3 a, b;
@@ -45,6 +60,12 @@ namespace CoopPlay
             w.Write(door.IsAirlock && ship != null &&
                 (ship.IsRedockingShip ? ship.destinationAirlock == c : ship.CurrentAirlock == c));
             w.Write(door.Health);
+            w.Write((bool)Disconnecting.GetValue(d));
+            w.Write(d.IsTryingToOpen);
+            w.Write(d.IsTryingToClose);
+            w.Write((float)animate.GetValue(d));
+            w.Write((float)retryTime.GetValue(d));
+            w.Write((int)attempt.GetValue(d));
             w.Write((bool)partialOpen.GetValue(d));
             w.Write((bool)partialClosed.GetValue(d));
             w.Write(d.sliderA.localPosition.x);
@@ -58,6 +79,8 @@ namespace CoopPlay
             failing = r.ReadBoolean(), open = r.ReadBoolean(), power = r.ReadBoolean(), welded = r.ReadBoolean(), dead = r.ReadBoolean(),
             disconnected = r.ReadBoolean(), map = r.ReadBoolean(), known = r.ReadBoolean(), explored = r.ReadBoolean(),
             hazard = r.ReadBoolean(), docking = r.ReadBoolean(), health = r.Real(),
+            disconnecting = r.ReadBoolean(), opening = r.ReadBoolean(), closing = r.ReadBoolean(),
+            animation = r.Real(), retry = r.Real(), pass = r.Range(0, 3),
             partiallyOpen = r.ReadBoolean(), partiallyClosed = r.ReadBoolean(),
             a = new Vector3(r.Real(), r.Real(), 0), b = new Vector3(r.Real(), r.Real(), 0)
         };
@@ -86,6 +109,22 @@ namespace CoopPlay
             if (health != d.CurrentHitPoints) hp.SetValue(d, health);
             if (open && d.state != DoorState.Open) d.open(false, false);
             if (!open && d.state != DoorState.Closed) close.Invoke(d, null);
+            if (disconnecting != (bool)Disconnecting.GetValue(d))
+            {
+                if (disconnecting) d.DisconnectDoor();
+                else
+                {
+                    Disconnecting.SetValue(d, false);
+                    ((ColorBlinkManager)blink.GetValue(d)).Stop();
+                    ((ColorBlinkManager)cameraBlink.GetValue(d)).Stop();
+                    changed = true;
+                }
+            }
+            if (opening != d.IsTryingToOpen) Authority.Set(d, "IsTryingToOpen", opening);
+            d.IsTryingToClose = closing;
+            animate.SetValue(d, animation);
+            retryTime.SetValue(d, retry);
+            attempt.SetValue(d, pass);
             if (changed) d.ForceSetDoorColorsRegardlessOfView();
             if (Airlock && failing != (bool)seal.GetValue(d))
             {

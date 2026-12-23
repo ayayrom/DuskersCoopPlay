@@ -11,11 +11,20 @@ namespace CoopPlay
         public int Id, Number, Room, Corridor, TowDrone, TowDevice, Slots;
         public string Name;
         public Vector3 Position, Velocity;
-        public float Restore, Duration;
+        public float Restore, Duration, Fuse, Snare, SlimeDamage;
         public float Angle, Health, Maximum, MaxSpeed, Stun, Time, Veer, PermanentVeer;
         public bool Dead, Disabled, Salvage, Repairable, Towable, Space, Disconnected, Hidden, LostSignal;
-        public bool Pumping, Gathering, Moving, Automatic;
+        public bool Pumping, Gathering, Moving;
+        public RouteFrame Route;
+        public bool Automatic => Route != null;
         public EquipmentState[] Gear;
+
+        static readonly System.Reflection.FieldInfo armed = AccessTools.Field(typeof(Drone), "isInSelfDestructMode");
+        static readonly System.Reflection.FieldInfo timer = AccessTools.Field(typeof(Drone), "_selfDestructTimer");
+        static readonly System.Reflection.FieldInfo blink = AccessTools.Field(typeof(Drone), "blinkManager");
+        static readonly System.Reflection.FieldInfo snare = AccessTools.Field(typeof(Drone), "_slimeSnareTimer");
+
+        internal static float DestructTime(Drone d) => (bool)armed.GetValue(d) ? (float)timer.GetValue(d) : 0;
 
         static readonly System.Reflection.FieldInfo heading = AccessTools.Field(typeof(Drone), "_heading");
         static readonly System.Reflection.FieldInfo hidden = AccessTools.Field(typeof(Drone), "_isHidden");
@@ -52,14 +61,17 @@ namespace CoopPlay
             w.Write(d.TraitVeer);
             w.Write(d.TraitPermVeer);
             w.Write(d.IsStunned ? d.TimeStunned : 0);
+            w.Write(DestructTime(d));
+            w.Write(Mathf.Max(0, (float)snare.GetValue(d)));
+            w.Write(d.SlimeDamageTimer);
             w.Write(d.isPumpingFuel);
             w.Write(d.isGatheringLoot);
             w.Write(d.isMoving);
-            w.Write(d.brain != null && d.brain.CurrentState != "Idle");
+            RouteFrame.Write(w, d.brain);
             w.Write((d.ItemBeingTowed as Drone)?.DroneNumber ?? 0);
             w.Write((d.ItemBeingTowed as ShipUpgradeInGameObject)?.ThisUpgrade?.Id ?? -1);
             w.Write(d.NumberOfUpgradeSlots);
-            EquipmentState.WriteSlots(w, d);
+            EquipmentState.WriteSlots(w, d, true);
         }
 
         public static DroneFrame Read(BinaryReader r)
@@ -75,9 +87,10 @@ namespace CoopPlay
                 Disconnected = r.ReadBoolean(), Hidden = r.ReadBoolean(), LostSignal = r.ReadBoolean(),
                 Restore = r.Real(-1, 100000000), Duration = r.Real(),
                 Time = r.Real(-1, 100000000), Veer = r.Real(), PermanentVeer = r.Real(),
-                Stun = r.Real(), Pumping = r.ReadBoolean(), Gathering = r.ReadBoolean(),
-                Moving = r.ReadBoolean(), Automatic = r.ReadBoolean(), TowDrone = r.Range(0, 1024),
-                TowDevice = r.Range(-1), Slots = r.Range(0, 4), Gear = EquipmentState.ReadSlots(r)
+                Stun = r.Real(), Fuse = r.Real(0, 60), Snare = r.Real(0), SlimeDamage = r.Real(),
+                Pumping = r.ReadBoolean(), Gathering = r.ReadBoolean(),
+                Moving = r.ReadBoolean(), Route = RouteFrame.Read(r), TowDrone = r.Range(0, 1024),
+                TowDevice = r.Range(-1), Slots = r.Range(0, 4), Gear = EquipmentState.ReadSlots(r, true)
             };
             if (frame.TowDrone == frame.Number || frame.TowDevice >= 0 && frame.TowDrone != 0)
                 throw new InvalidDataException("Invalid tow target.");
@@ -127,6 +140,21 @@ namespace CoopPlay
             d.TraitPermVeer = PermanentVeer;
             if (!Dead && Stun > 0 && !d.IsStunned) d.Stun(Stun, Stun);
             if (Stun <= 0 && d.IsStunned) d.ClearStun();
+            if (Stun > 0 && d.IsStunned && d.TimeStunned != Stun) Authority.Set(d, "TimeStunned", Stun);
+            if ((bool)armed.GetValue(d) != (Fuse > 0))
+            {
+                armed.SetValue(d, Fuse > 0);
+                if (Fuse > 0) d.StartColorBlink(d.HitColor, 0.2f, Mathf.Max(1, (int)(Fuse / 0.4f)));
+                else ((ColorBlinkManager)blink.GetValue(d))?.Stop();
+            }
+            timer.SetValue(d, Fuse);
+            if (((float)snare.GetValue(d) > 0) != (Snare > 0))
+            {
+                if (Snare > 0) d.ApplySlimeSnare();
+                else d.RemoveSpeedModifier("slime");
+            }
+            snare.SetValue(d, Snare);
+            d.SlimeDamageTimer = SlimeDamage;
             d.isPumpingFuel = Pumping;
             d.isGatheringLoot = Gathering;
             d.NumberOfUpgradeSlots = Slots;
@@ -159,6 +187,7 @@ namespace CoopPlay
                     d.AddDroneUpgrade(entry.Slot, item);
                 }
                 entry.Apply(item);
+                entry.ApplyTimers(item);
             }
         }
 

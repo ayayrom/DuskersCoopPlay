@@ -47,6 +47,15 @@ public sealed partial class Probe
             case 7:
                 if (!Terminal.Available || Controls.Focus != InputLayer.Mission) return;
                 ListenForResults();
+                Session.Notification += value =>
+                {
+                    if (value.Kind == EventKind.Damage && value.Amount == 13)
+                    {
+                        if (!Host) Check(CombatSync.Find(Sync.Enemies, value.Target) == (ICombatTarget)
+                            Array.Find(Deployables.All, d => d.Kind == DropItemType.Sensor).Native, "Wrong damage target");
+                        hits++;
+                    }
+                };
                 if (Host)
                 {
                     var types = new[] { DroneUpgradeType.Sensor, DroneUpgradeType.Trap, DroneUpgradeType.Probe,
@@ -104,7 +113,7 @@ public sealed partial class Probe
                 Next();
                 break;
             case 10:
-                if (sensor.Health != 87 || probe.Connected || !Host && pickup != null ||
+                if (hits != 1 || sensor.Health != 87 || probe.Connected || !Host && pickup != null ||
                     Vector3.Distance(hardware.transform.position, one.Position + Vector3.right * 0.95f) > 0.05f ||
                     !Together("changed")) return;
                 if (index == 1) Issue("trap 1 pickup");

@@ -70,6 +70,14 @@ public sealed partial class Probe
 
     readonly List<string> abilities = new List<string>();
     int tested;
+    static int explosions;
+    float pausedFuse;
+
+    [HarmonyPatch(typeof(Drone), "SelfDestruct")]
+    static class Detonation
+    {
+        static void Prefix() => explosions++;
+    }
     RoomHandle gridRoom;
     string repairTarget;
     void UpgradeOrders()
@@ -181,9 +189,42 @@ public sealed partial class Probe
                 {
                     var destinations = ShipSystems.Destinations;
                     Check(destinations.Length > 1, "Missing transport receiver");
-                    abilities.Add("transport 1 " + destinations[1].Label);
+                    isolated = destinations[1];
+                    abilities.Add("transport 1 " + isolated.Label);
+                    step = 13;
+                    return;
                 }
                 Next();
+                break;
+            case 13:
+                if (!Together("destination", isolated.Label)) return;
+                if (Host)
+                {
+                    var receiver = isolated.ItemsOfType<TransporterReceiver>()[0];
+                    var signal = SystemsFrame.Signal(receiver);
+                    signal.CurrentStrength = TransporterShipUpgrade.ReceiverStrengthEnum.None;
+                    signal.delayUntilEventChange = 42;
+                    receiver.IsResponding = false;
+                }
+                step = 11;
+                break;
+            case 11:
+            case 12:
+                var testReceiver = isolated.ItemsOfType<TransporterReceiver>()[0];
+                var testSignal = SystemsFrame.Signal(testReceiver);
+                bool weak = step == 12;
+                if (!AllObserved("signal-" + step, !testReceiver.IsOffline && testReceiver.IsResponding == weak &&
+                    testSignal.CurrentStrength == (weak ? TransporterShipUpgrade.ReceiverStrengthEnum.Weak :
+                        TransporterShipUpgrade.ReceiverStrengthEnum.None) &&
+                    testSignal.delayUntilEventChange >= 30 && testSignal.delayUntilEventChange <= 42 &&
+                    Array.Exists(ShipSystems.Destinations, r => r.Native == isolated.Native) == weak)) return;
+                if (Host)
+                {
+                    testReceiver.IsResponding = true;
+                    testSignal.CurrentStrength = weak ? TransporterShipUpgrade.ReceiverStrengthEnum.Strong :
+                        TransporterShipUpgrade.ReceiverStrengthEnum.Weak;
+                }
+                step = weak ? 9 : 12;
                 break;
             case 9:
                 int expected = scenario == "abilities" && index == 1 ? (int)Order.Flag : 0;
@@ -215,14 +256,26 @@ public sealed partial class Probe
                         mechanic.Upgrade(DroneUpgradeType.Generator).BrokenState == BrokenStateEnum.ErrorsDetected)) return;
                     if (tested >= 2 && !AllObserved("armed-" + tested, turret.isArmed() == (tested == 2))) return;
                 }
-                if (scenario == "abilities" && Host)
+                if (scenario == "abilities")
                 {
                     string action = abilities[tested];
-                    if (action == "pickup 3 all") Check(Deployables.All.Length == 0, "Failed to retrieve trap");
+                    if (Host && action == "pickup 3 all") Check(Deployables.All.Length == 0, "Failed to retrieve trap");
+                    if (action.StartsWith("teleport"))
+                    {
+                        var device = World.FindDrone(2).Upgrade(DroneUpgradeType.Teleporter);
+                        float left = (float)AccessTools.Field(typeof(TeleporterUpgrade), "timeTilNextJump").GetValue(device);
+                        if (!AllObserved("teleport-cooldown", left > 0 && left <= 2 &&
+                            !(bool)AccessTools.Field(typeof(TeleporterUpgrade), "canJump").GetValue(device))) return;
+                    }
                     if (action.StartsWith("destruct"))
                     {
                         bool armed = (bool)AccessTools.Field(typeof(Drone), "isInSelfDestructMode").GetValue(World.FindDrone(3).Native);
-                        Check(armed == (tested == abilities.Count - 2), "Destruct did not toggle");
+                        bool expectedArmed = tested == abilities.Count - 2;
+                        float fuse = DroneFrame.DestructTime(World.FindDrone(3).Native);
+                        bool warning = Array.Exists(HazardFrame.Active, h => h.Kind == Danger.SelfDestruct &&
+                            h.Location == "Drone 3" && Math.Abs(h.Remaining(MissionControl.Seconds) - fuse) < 0.5f);
+                        if (!AllObserved("fuse-" + tested, armed == expectedArmed && warning == expectedArmed &&
+                            (expectedArmed ? fuse > 50 && fuse <= 60 : fuse == 0))) return;
                     }
                 }
                 if (scenario == "security")
@@ -242,6 +295,44 @@ public sealed partial class Probe
                 if (scenario == "solder") Check(inner.IsWelded, "No weld");
                 if (scenario == "decontaminate") Check(!isolated.IsContaminated, "No cleanup");
                 Log("Accepted " + tested + " shared orders and saw " + denied + " private rejections");
+                if (scenario == "abilities")
+                {
+                    if (index == 1) Issue("destruct 2 t3 confirm");
+                    step = 14;
+                    return;
+                }
+                Finish("PASS");
+                break;
+            case 14:
+                var armedDrone = World.FindDrone(2).Native;
+                if (DroneFrame.DestructTime(armedDrone) <= 0) return;
+                if (Host && !MissionControl.IsPaused) Ok(MissionControl.Pause());
+                if (!MissionControl.IsPaused) return;
+                pausedFuse = DroneFrame.DestructTime(armedDrone);
+                if (!Together("paused-fuse", pausedFuse.ToString("R"))) return;
+                if (index == 1)
+                {
+                    Disconnect(Session);
+                    AccessTools.Field(typeof(Drone), "isInSelfDestructMode").SetValue(armedDrone, false);
+                    AccessTools.Field(typeof(Drone), "_selfDestructTimer").SetValue(armedDrone, 0f);
+                }
+                Next();
+                break;
+            case 15:
+                if (!Session.AllReady || (Host || index == 1) && Session.Reconnects == 0) return;
+                if (!AllObserved("restored-fuse", MissionControl.IsPaused &&
+                    DroneFrame.DestructTime(World.FindDrone(2).Native) == pausedFuse)) return;
+                if (Host) Ok(MissionControl.Resume());
+                Next();
+                break;
+            case 16:
+                var lost = World.FindDrone(2).Native;
+                if (!lost.IsDead || DroneFrame.DestructTime(lost) != 0 ||
+                    Array.Exists(HazardFrame.Active, h => h.Kind == Danger.SelfDestruct)) return;
+                Check(explosions == (Host ? 1 : 0), "Duplicate or missing detonation");
+                if (!Together("blast-result", lost.CurrentHitPoints + "/" + lost.CanBeFullyRepaired + "/" +
+                    World.FindDrone(1).Health + "/" + World.FindDrone(3).Health)) return;
+                Log("Host-only detonation and matching casualty");
                 Finish("PASS");
                 break;
         }

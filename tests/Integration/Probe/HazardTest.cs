@@ -49,11 +49,34 @@ public sealed partial class Probe
                 break;
             case 8:
                 if (!Together("hazard-ready")) return;
+                foreach (var type in typeof(BaseGameEvent).Assembly.GetTypes())
+                    if (!type.IsAbstract && type.IsSubclassOf(typeof(BaseGameEvent)))
+                        Check(Array.IndexOf(EventSchedule.Types, type) >= 0, "Unmapped native event " + type.Name);
+                ListenForResults();
                 Terminal.Execute("coop net");
                 MissionMessages.Local("Probe private " + index, ConsoleMessageType.Info);
                 if (Host)
                 {
                     Ok(MissionControl.Pause());
+                    var failure = Array.Find(Hazards.NativeEvents, h => h is DoorFailEvent);
+                    Ok(Hazards.Trigger(failure));
+                    Ok(Hazards.Trigger(Array.Find(Hazards.NativeEvents, h => h is CloseCommandEvent)));
+                    Ok(Hazards.Tune(failure, 0.25f, 222, 333));
+                    var empty = Array.FindAll(World.Rooms, r => !r.IsBoardingVessel && r.Occupants.Length == 0 &&
+                        !r.IsContaminated && !r.Native.IsInPreNaturalRadiationState);
+                    Check(empty.Length >= 2, "Need two empty rooms");
+                    Ok(empty[0].Discover());
+                    var radiation = Array.Find(Hazards.NativeEvents, h => h is RoomDestroyEvent);
+                    Check(radiation != null, "Missing native radiation event");
+                    AccessTools.Field(typeof(RoomDestroyEvent), "redRooms").SetValue(radiation, new List<Room> { empty[0].Native });
+                    AccessTools.Field(typeof(RoomDestroyEvent), "yellowRooms").SetValue(radiation, null);
+                    Ok(Hazards.Trigger(radiation));
+                    Check(empty[0].Native.IsInPreNaturalRadiationState, "Missing radiation warning");
+                    Ok(empty[1].Radiate("Probe flood", 0.5f));
+                    AccessTools.Field(typeof(Room), "destructionTimer").SetValue(empty[1].Native, 10f);
+                    var drone = World.FindDrone(2).Native;
+                    drone.ApplySlimeSnare();
+                    drone.Stun(5, 5);
                     SystemMessageManager.ShowSystemMessage(marker, ConsoleMessageType.Warning, SystemMessageImageType.SensorNotify);
                     ConsoleWindow3.SendConsoleResponse(detail, ConsoleMessageType.Info);
                     var ship = GlobalSettings.GameState.ThePlayer.MyShip;
@@ -75,6 +98,17 @@ public sealed partial class Probe
                 break;
             case 9:
                 if (active.Location == null || !MissionControl.IsPaused) return;
+                Check(Array.Exists(Hazards.NativeEvents, h => h is DoorFailEvent && h.CheckFrequency == 222 &&
+                    h.Probability == 0.25f && h.Cooldown == 333), "Missing event tuning");
+                Check(Array.Exists(HazardFrame.Active, h => h.Kind == Danger.Radiation && h.Until > 0) &&
+                    Array.Exists(HazardFrame.Active, h => h.Kind == Danger.Flooding &&
+                        Mathf.Abs(h.Remaining(MissionControl.Seconds) - 100) < 0.1f), "Radiation deadlines");
+                Check(HazardFrame.CloseDisabled && Array.Exists(HazardFrame.Active, h => h.Kind == Danger.CloseDisabled),
+                    "Close failure absent");
+                Check(Array.Exists(World.Doors, d => DoorFrame.Failing(d.Native, out var delay) && delay > 0),
+                    "Pending door failure absent");
+                Check(World.FindDrone(2).Native.IsStunned && World.FindDrone(2).Native.TimeStunned > 4.9f,
+                    "Drone stun absent");
                 Check(output.FindAll(x => x == "Warning/" + marker).Count == 1 &&
                     output.FindAll(x => x == "Info/" + detail).Count == 1 &&
                     !output.Exists(x => x.Contains("simulated")), "Duplicate or missing console message");
@@ -89,12 +123,21 @@ public sealed partial class Probe
                 break;
             case 10:
                 if (!Together("warnings", string.Join("|", output.ToArray()) + "/" + active.Location + "/" + expiry)) return;
-                if (index == 1) Disconnect(Session);
+                if (index == 1)
+                {
+                    GlobalSettings.CrippledCommandList.Remove("close");
+                    Disconnect(Session);
+                }
                 Next();
                 break;
             case 11:
                 if (!Session.AllReady || (Host || index == 1) && Session.Reconnects == 0) return;
                 Check(MissionControl.IsPaused && active.Until == expiry, "Reconnect changed timer");
+                if (!HazardFrame.CloseDisabled) return;
+                Check(Array.Exists(World.Rooms, r => r.Native.IsFillingWithRadiation &&
+                    (float)AccessTools.Field(typeof(Room), "destructionTimer").GetValue(r.Native) == 10f), "Lost flood timer");
+                inner = Array.Find(World.Doors, d => DoorFrame.Failing(d.Native, out _));
+                Check(inner != null, "Lost pending door disconnect on reconnect");
                 if (!Together("resumed", string.Join("|", output.ToArray()))) return;
                 if (Host)
                 {
@@ -132,7 +175,15 @@ public sealed partial class Probe
                 Check(output.Exists(x => x.Contains("hit by asteroid") || x.Contains("failed to collide")),
                     "Missing asteroid resolution");
                 if (!Together("resolution", string.Join("|", output.ToArray()))) return;
-                Log("Ordered native output, pause, reconnect and asteroid resolution matched");
+                if (!inner.IsDisconnected || DoorFrame.Failing(inner.Native, out _)) return;
+                if (!Together("failed-door", inner.Label)) return;
+                if (index == 1) Issue("close all");
+                Next();
+                break;
+            case 14:
+                Check(results.Count == 0 && denied <= (index == 1 ? 1 : 0), "Corrupted close accepted or leaked");
+                if (index == 1 && denied == 0 || !Together("corrupt-close")) return;
+                Log("Warnings, pause, reconnect, asteroid, seal, door failure and corrupted close matched");
                 Finish("PASS");
                 break;
         }

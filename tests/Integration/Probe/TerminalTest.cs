@@ -124,7 +124,15 @@ public sealed partial class Probe
                 break;
             case 12:
                 if (results.Count < 2) return;
-                if (Host ? one.MovementState != "Idle" : Motion.IsNavigating(1)) sawRoute = true;
+                var route = Motion.Route(one.Native);
+                if (route?.State == "NavigatingPath" && route.Points?.Length > 0 &&
+                    route.Room == Array.IndexOf(DungeonManager.Instance.rooms, entry.Native))
+                {
+                    Check(one.MovementState == route.State, "Guest navigation state");
+                    var end = NavigationHelper.GetMainRoomWaypoint(entry.Native).transform.position;
+                    Check(Vector2.Distance(route.Points[route.Points.Length - 1], end) < 0.01f, "Wrong final waypoint");
+                    sawRoute = true;
+                }
                 if (one.Room?.Native != entry.Native || one.Native.isMoving || !Together("arrived")) return;
                 Check(sawRoute, "No automatic route");
                 Check(entry.Inlet != null, "No generator inlet");

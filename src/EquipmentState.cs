@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Reflection;
 using HarmonyLib;
 
 namespace CoopPlay
@@ -153,14 +154,120 @@ namespace CoopPlay
             }
         }
 
-        public static void WriteSlots(BinaryWriter w, IDrone drone)
+        static readonly FieldInfo remaining = AccessTools.Field(typeof(BaseDroneUpgrade), "_abilityActivationTimeLeft");
+        static readonly FieldInfo teleportReady = AccessTools.Field(typeof(TeleporterUpgrade), "canJump");
+        static readonly FieldInfo teleportDelay = AccessTools.Field(typeof(TeleporterUpgrade), "timeTilNextJump");
+        static readonly FieldInfo shieldDelay = AccessTools.Field(typeof(ShieldUpgrade), "rechargeDelayTimer");
+        static readonly FieldInfo stealthDelay = AccessTools.Field(typeof(StealthUpgrade), "rechargeDelayTimer");
+        static readonly FieldInfo stealthWaiting = AccessTools.Field(typeof(StealthUpgrade), "delayRechargeState");
+        static readonly FieldInfo sonicWaiting = AccessTools.Field(typeof(SonicUpgrade), "_delayRechargeState");
+        static readonly FieldInfo fuelDelay = AccessTools.Field(typeof(GathererUpgrade), "timerTilNextFuel");
+        static readonly FieldInfo fuelCount = AccessTools.Field(typeof(GathererUpgrade), "currentFuelObtained");
+        static readonly FieldInfo fuelKind = AccessTools.Field(typeof(GathererUpgrade), "currentFuelType");
+        static readonly FieldInfo bruteShot = AccessTools.Field(typeof(BruteTurretUpgrade), "lastAttackTime");
+        static readonly FieldInfo swarmShot = AccessTools.Field(typeof(SwarmTurretUpgrade), "lastAttackTime");
+        float activation, delay;
+        bool ready, charging;
+        int acquired, fuel;
+
+        // These clocks are meaningful only on a deployed drone. Keep them out
+        // of campaign snapshots and never restart the upgrade's Update loop.
+        static void WriteTimers(BinaryWriter w, BaseDroneUpgrade item)
+        {
+            w.Write((float)remaining.GetValue(item));
+            switch (item.Definition.Type)
+            {
+                case DroneUpgradeType.BruteTurret:
+                case DroneUpgradeType.SwarmTurret:
+                    var shot = item.Definition.Type == DroneUpgradeType.BruteTurret ? bruteShot : swarmShot;
+                    w.Write(UnityEngine.Time.time - (float)shot.GetValue(item));
+                    break;
+                case DroneUpgradeType.Teleporter:
+                    w.Write((bool)teleportReady.GetValue(item));
+                    w.Write((float)teleportDelay.GetValue(item));
+                    break;
+                case DroneUpgradeType.Gatherer:
+                    w.Write((float)fuelDelay.GetValue(item));
+                    w.Write((int)fuelCount.GetValue(item));
+                    w.Write((int)fuelKind.GetValue(item));
+                    break;
+                case DroneUpgradeType.Shield: w.Write((float)shieldDelay.GetValue(item)); break;
+                case DroneUpgradeType.StealthField:
+                case DroneUpgradeType.Sonic:
+                    bool stealth = item.Definition.Type == DroneUpgradeType.StealthField;
+                    if (stealth) w.Write((float)stealthDelay.GetValue(item));
+                    w.Write((bool)(stealth ? stealthWaiting : sonicWaiting).GetValue(item));
+                    w.Write(((IPoweredObject)item).IsCharging);
+                    break;
+            }
+        }
+
+        void ReadTimers(BinaryReader r)
+        {
+            activation = r.Real();
+            switch (DroneType)
+            {
+                case DroneUpgradeType.BruteTurret:
+                case DroneUpgradeType.SwarmTurret: delay = r.Real(-10000000, 10000000); break;
+                case DroneUpgradeType.Teleporter: ready = r.ReadBoolean(); delay = r.Real(); break;
+                case DroneUpgradeType.Gatherer:
+                    delay = r.Real();
+                    acquired = r.Range(0);
+                    fuel = r.Range(-1, 1);
+                    break;
+                case DroneUpgradeType.Shield: delay = r.Real(); break;
+                case DroneUpgradeType.StealthField:
+                case DroneUpgradeType.Sonic:
+                    if (DroneType == DroneUpgradeType.StealthField) delay = r.Real();
+                    ready = r.ReadBoolean();
+                    charging = r.ReadBoolean();
+                    break;
+            }
+        }
+
+        public void ApplyTimers(BaseDroneUpgrade item)
+        {
+            remaining.SetValue(item, activation);
+            switch (DroneType)
+            {
+                case DroneUpgradeType.BruteTurret:
+                case DroneUpgradeType.SwarmTurret:
+                    var shot = DroneType == DroneUpgradeType.BruteTurret ? bruteShot : swarmShot;
+                    shot.SetValue(item, UnityEngine.Time.time - delay);
+                    break;
+                case DroneUpgradeType.Teleporter:
+                    teleportReady.SetValue(item, ready);
+                    teleportDelay.SetValue(item, delay);
+                    break;
+                case DroneUpgradeType.Gatherer:
+                    fuelDelay.SetValue(item, delay);
+                    fuelCount.SetValue(item, acquired);
+                    fuelKind.SetValue(item, fuel);
+                    break;
+                case DroneUpgradeType.Shield: shieldDelay.SetValue(item, delay); break;
+                case DroneUpgradeType.StealthField:
+                case DroneUpgradeType.Sonic:
+                    bool stealth = DroneType == DroneUpgradeType.StealthField;
+                    if (stealth) stealthDelay.SetValue(item, delay);
+                    (stealth ? stealthWaiting : sonicWaiting).SetValue(item, ready);
+                    if (((IPoweredObject)item).IsCharging != charging) Authority.Set(item, "IsCharging", charging);
+                    break;
+            }
+        }
+
+        public static void WriteSlots(BinaryWriter w, IDrone drone, bool deployed = false)
         {
             w.Size(drone.Upgrades.FindAll(item => item != null).Count, 4);
             for (int i = 0; i < drone.Upgrades.Count; i++)
-                if (drone.Upgrades[i] != null) Write(w, drone.Upgrades[i], i);
+            {
+                var item = drone.Upgrades[i];
+                if (item == null) continue;
+                Write(w, item, i);
+                if (deployed) WriteTimers(w, item);
+            }
         }
 
-        public static EquipmentState[] ReadSlots(BinaryReader r)
+        public static EquipmentState[] ReadSlots(BinaryReader r, bool deployed = false)
         {
             var items = new EquipmentState[r.Size(4)];
             int mask = 0;
@@ -168,6 +275,7 @@ namespace CoopPlay
             {
                 var item = Read(r, 3, false);
                 if (item.Slot < 0 || (mask & 1 << item.Slot) != 0) throw new InvalidDataException("Invalid upgrade slot.");
+                if (deployed) item.ReadTimers(r);
                 mask |= 1 << item.Slot;
                 items[i] = item;
             }

@@ -381,23 +381,26 @@ for (int i = 0; i < 300 && !join.Joined; i++)
 Check(join.Joined && !join.Locked && join.Count == 2, "Open lobby failed");
 Console.WriteLine("Open lobby passed.");
 
-using var legacy = new TcpListener(IPAddress.Loopback, 0);
-legacy.Start();
-using var current = new Session(false, ip, ((IPEndPoint)legacy.LocalEndpoint).Port, "Guest", "", 0);
-current.Tick(0, () => default, null, null);
-using var connection = legacy.AcceptTcpClient();
-using var legacyWriter = new BinaryWriter(connection.GetStream());
-legacyWriter.Write(37);
-legacyWriter.Write((byte)Packet.Challenge);
-legacyWriter.Write(9);
-legacyWriter.Write(new byte[32]);
-legacyWriter.Flush();
-bool mismatch = false;
-for (int i = 1; !mismatch && i < 200; i++)
+foreach (int version in new[] { 9, 15 })
 {
-    try { current.Tick(i / 100f, () => default, null, null); }
-    catch (IOException error) when (error.Message.Contains("Different CoopPlay versions")) { mismatch = true; }
-    Thread.Sleep(1);
+    using var legacy = new TcpListener(IPAddress.Loopback, 0);
+    legacy.Start();
+    using var current = new Session(false, ip, ((IPEndPoint)legacy.LocalEndpoint).Port, "Guest", "", 0);
+    current.Tick(0, () => default, null, null);
+    using var connection = legacy.AcceptTcpClient();
+    using var legacyWriter = new BinaryWriter(connection.GetStream());
+    legacyWriter.Write(37);
+    legacyWriter.Write((byte)Packet.Challenge);
+    legacyWriter.Write(version);
+    legacyWriter.Write(new byte[32]);
+    legacyWriter.Flush();
+    bool mismatch = false;
+    for (int i = 1; !mismatch && i < 200; i++)
+    {
+        try { current.Tick(i / 100f, () => default, null, null); }
+        catch (IOException error) when (error.Message.Contains("Different CoopPlay versions")) { mismatch = true; }
+        Thread.Sleep(1);
+    }
+    Check(mismatch && !current.Joined, "Old protocol was accepted or failed silently");
+    Console.WriteLine($"Explicit protocol {version} mismatch passed.");
 }
-Check(mismatch && !current.Joined, "Old protocol was accepted or failed silently");
-Console.WriteLine("Explicit 0.5.2 protocol mismatch passed.");

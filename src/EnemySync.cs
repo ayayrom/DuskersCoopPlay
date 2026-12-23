@@ -10,6 +10,26 @@ namespace CoopPlay
     internal sealed class EnemySync
     {
         readonly Dictionary<int, BaseEnemy> replicas = new Dictionary<int, BaseEnemy>();
+        readonly Dictionary<BaseEnemy, string> observed = new Dictionary<BaseEnemy, string>();
+        readonly Dictionary<SwarmManager, string> swarmStates = new Dictionary<SwarmManager, string>();
+
+        // Reading the replicated decision must never enter the native AI state.
+        [HarmonyLib.HarmonyPatch(typeof(BaseEnemyBrain), "get_CurrentState")]
+        internal static class ObservedState
+        {
+            static void Postfix(BaseEnemyBrain __instance, ref string __result)
+            {
+                if (!Authority.Replica) return;
+                var sync = GameSync.Active.Enemies;
+                if (__instance is SwarmBrain group)
+                {
+                    if (group.TheSwarmManager != null && sync.swarmStates.TryGetValue(group.TheSwarmManager, out var decision))
+                        __result = decision;
+                }
+                else if (__instance.ThisEnemy != null && sync.observed.TryGetValue(__instance.ThisEnemy, out var state))
+                    __result = state;
+            }
+        }
         readonly HashSet<BaseEnemy> used = new HashSet<BaseEnemy>();
         readonly HashSet<int> ids = new HashSet<int>();
         readonly List<int> removed = new List<int>();
@@ -18,6 +38,8 @@ namespace CoopPlay
         public void Clear()
         {
             replicas.Clear();
+            observed.Clear();
+            swarmStates.Clear();
             used.Clear();
             ids.Clear();
             removed.Clear();
@@ -124,6 +146,14 @@ namespace CoopPlay
             removed.Clear();
             foreach (var pair in replicas) if (!ids.Contains(pair.Key)) removed.Add(pair.Key);
             foreach (int id in removed) replicas.Remove(id);
+            observed.Clear();
+            swarmStates.Clear();
+            foreach (var state in states)
+            {
+                observed[Find(state.Id)] = state.State;
+                state.ApplyTarget(this);
+                if (state.Group == state.Id) swarmStates[swarms[state.Id]] = state.GroupState;
+            }
         }
     }
 }

@@ -51,6 +51,9 @@ namespace CoopPlay
             if (gate < 0 || code[swapped + 1].opcode != OpCodes.Brfalse || code[ship + 1].opcode != OpCodes.Brtrue ||
                 code.FindAll(i => i.Calls(button)).Count != 6)
                 throw new MissingMethodException("Unrecognized Duskers steering loop.");
+            var armed = AccessTools.Field(typeof(Drone), "isInSelfDestructMode");
+            if (code.FindAll(i => i.LoadsField(armed)).Count != 1)
+                throw new MissingMethodException("Unrecognized self-destruct loop.");
             Label vanilla = generator.DefineLabel();
             for (int i = 0; i < code.Count; i++)
             {
@@ -71,6 +74,15 @@ namespace CoopPlay
                     yield return CodeInstruction.Call(typeof(NativePiloting), nameof(Button));
                 }
                 else yield return instruction;
+                // Replicas display the host's fuse. Only the host may count down,
+                // emit warnings or detonate, even when packets stop arriving.
+                if (instruction.LoadsField(armed))
+                {
+                    yield return new CodeInstruction(OpCodes.Call, AccessTools.PropertyGetter(typeof(Authority), "Replica"));
+                    yield return new CodeInstruction(OpCodes.Ldc_I4_0);
+                    yield return new CodeInstruction(OpCodes.Ceq);
+                    yield return new CodeInstruction(OpCodes.And);
+                }
             }
         }
     }

@@ -141,6 +141,22 @@ namespace CoopPlay
                     (game.Hosting ? "  rejected inputs " + game.RejectedInputs : "  mismatches " + Divergences));
                 return;
             }
+            if (text == "coop routes")
+            {
+                var rooms = DungeonManager.Instance.rooms;
+                int active = 0;
+                foreach (var drone in World.Drones)
+                {
+                    var route = motion.Route(drone.Native);
+                    if (route == null) continue;
+                    string target = route.Room >= 0 && route.Room < rooms.Length ? " to " + rooms[route.Room].LabelSimple : "";
+                    Print("Drone " + drone.Number + "  " + route.State + target +
+                        "  " + (route.Points?.Length ?? 0) + " waypoints remaining");
+                    active++;
+                }
+                command.Cancel(active + " active routes.");
+                return;
+            }
             if (text == "coop hazards")
             {
                 foreach (var hazard in HazardFrame.Active) Print(hazard.Describe(MissionControl.Seconds));
@@ -163,7 +179,7 @@ namespace CoopPlay
             }
             Print("nav, stop, open, close, dock, generator, gather, tow, loot, swap and equipped upgrades.");
             Print("swap [drone] [slot] [target] [slot]    loot [drone] [upgrade] [target]");
-            command.Cancel("coop pilots    coop net    coop sync    coop hazards");
+            command.Cancel("coop pilots    coop net    coop sync    coop hazards    coop routes");
         }
     }
 }

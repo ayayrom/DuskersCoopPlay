@@ -19,12 +19,13 @@ The lobby probe enumerates all 38 groups in the native command library, includin
 | teleport, pry | Shared room or adjacent door | Abilities teleport and Security pry |
 | tow | Shared target drone, wreck name or equipment ID, off to release | Terminal drone tow and Security loose equipment tow |
 | swap, loot | Shared numbered slots or named salvage item. Native freeform swap panel stays host-only | Terminal transfers |
-| destruct | Shared drone and optional t1 through t60. Confirm before use | Abilities armed and cancelled |
+| destruct | Shared drone and optional t1 through t60. Confirm before use | Abilities compared arming, cancellation and a separate host detonation with matching casualties |
 | remote, power | Shared inlet room and optional on/off. Omit the room to list inlets | Abilities listing and on/off |
 | reroute | Shared inlet room plus status, destination rooms or signed changes | Abilities status, disconnect and reconnect with matching grids |
-| transport | Shared one drone and destination receiver or home | Transport to a responding receiver |
+| transport | Shared one drone and destination receiver or home | Transport checked a lost signal, weak signal, destination availability and a successful jump |
 | cannon, overload, solder (also soder) | Shared confirmed room or door | Systems cannon hit and denied home shot, Overload and Solder |
 | decontaminate | Shared contaminated room | Decontaminate waited for matching cleanup |
+| coop routes, coop hazards | Local reports from shared state | Terminal compared the destination and final waypoint. Hazards compared warnings and a corrupted close after reconnect |
 | exit, commandeer | Host extraction and takeover | Campaign tests |
 | run, restart_same | Host native execution | Registry |
 | speedboost | Passive drone upgrade, speed travels with drone state. Native command stays host-only | Registry |
