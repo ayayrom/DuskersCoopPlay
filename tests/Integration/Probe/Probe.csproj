@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net35</TargetFramework>
+  </PropertyGroup>
+  <Import Project="../../../../DuskersAPI/build/Duskers.Mod.props" />
+  <ItemGroup>
+    <ProjectReference Include="../../../CoopPlay.csproj" Private="true" />
+  </ItemGroup>
+</Project>

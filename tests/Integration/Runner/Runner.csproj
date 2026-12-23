@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+  <Import Project="../../../../DuskersAPI/build/Duskers.Game.props" />
+  <PropertyGroup>
+    <DisableImplicitFrameworkReferences>false</DisableImplicitFrameworkReferences>
+    <FrameworkPathOverride></FrameworkPathOverride>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../../../DuskersAPI/tests/Integration/Runner/GameLaunch.cs" />
+    <Reference Include="Mono.Cecil" HintPath="$(_GameRoot)BepInEx/core/Mono.Cecil.dll" />
+    <AssemblyMetadata Include="Game" Value="$(_GameRoot)" />
+    <AssemblyMetadata Include="Work" Value="$(MSBuildProjectDirectory)/../../../obj/games" />
+  </ItemGroup>
+  <Target Name="BuildProbe" BeforeTargets="Build">
+    <MSBuild Projects="../Probe/Probe.csproj" Targets="Restore;Build"
+             Properties="Configuration=$(Configuration);GameDir=$(_GameRoot)" />
+    <Copy SourceFiles="../Probe/bin/$(Configuration)/net35/Probe.dll;../../../bin/$(Configuration)/net35/CoopPlay.dll;../../../../DuskersAPI/bin/$(Configuration)/net35/DuskersAPI.dll"
+          DestinationFolder="$(TargetDir)validation" />
+  </Target>
+</Project>

@@ -6,8 +6,8 @@ Deliver a fully synchronized Duskers campaign using the original game interface,
 
 ## Phase 1 — Online lobby
 
-- [ ] Native Online Play main menu option.
-- [ ] Native Host Lobby and Join Lobby screens.
+- [x] Native Online Play main menu option.
+- [x] Native Host Lobby and Join Lobby screens.
 - [x] Direct IP connections.
 - [x] Optional password protection.
 - [x] Synchronized player roster.
@@ -18,11 +18,11 @@ Deliver a fully synchronized Duskers campaign using the original game interface,
 ## Phase 2 — Shared campaign
 
 - [x] Distribute the host's universe seed.
-- [ ] Automatically start the campaign for everyone.
+- [x] Automatically start the campaign for everyone.
 - [ ] Wait for all players to finish loading.
 - [ ] Synchronize universes, systems and ships.
 - [ ] Synchronize starting resources, drones and equipment.
-- [ ] Maintain separate multiplayer saves.
+- [x] Maintain separate multiplayer saves.
 
 ## Phase 3 — Host-only navigation
 
@@ -192,3 +192,9 @@ There are no acceptance prompts, forced takeovers or inactivity timers. The curr
 **Current baseline:** Version 0.2.1 passes automated lobby and network transport tests. Existing gameplay synchronization remains partially implemented and requires in-game verification.
 
 **Definition of completion:** Multiple players can progress through an entire shared campaign, cooperate through drone piloting, experience identical gameplay outcomes and continue between ships without permanent desynchronization.
+
+## Verification log
+
+Checked items beyond the 0.2.1 baseline require multiplayer evidence. Each game test uses isolated Duskers 1.205 processes on one Windows PC unless otherwise stated. These runs do not establish cross-computer results.
+
+- `dotnet run -c Release --project tests/Integration/Runner -- --four` opened the native menus in four games, entered the address, port, player names and masked password, verified the roster and host-only start, and reached the same initial system and ship for all four players. Each player used a separate CoopPlay profile and preserved the original test save.

@@ -1,0 +1,146 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using BepInEx;
+using DuskersAPI;
+using HarmonyLib;
+using UnityEngine;
+using UnityEngine.UI;
+
+[BepInPlugin("test.coopplay.probe", "CoopPlay verification", "1.0.0")]
+[BepInDependency("ayayrom.duskers.coopplay")]
+public sealed partial class Probe : BaseUnityPlugin
+{
+    readonly int index = int.Parse(Environment.GetEnvironmentVariable("COOP_PLAYER"));
+    readonly int count = int.Parse(Environment.GetEnvironmentVariable("COOP_COUNT"));
+    readonly string sync = Environment.GetEnvironmentVariable("COOP_SYNC");
+    readonly string scenario = Environment.GetEnvironmentVariable("COOP_SCENARIO");
+    readonly string port = Environment.GetEnvironmentVariable("COOP_PORT");
+    int step, frames;
+    float started;
+    CoopPlay.Plugin plugin;
+    bool Host => index == 0;
+    static void Check(bool pass, string reason) { if (!pass) throw new Exception(reason); }
+    static void Log(string message) => File.AppendAllText(Path.Combine(Paths.GameRootPath, "probe.log"), message + Environment.NewLine);
+    string Marker(string key, int who) => Path.Combine(sync, key + "-" + who);
+    bool Seen(string key, int who = 0) => File.Exists(Marker(key, who));
+    void Mark(string key, string value = "")
+    {
+        string file = Marker(key, index);
+        if (File.Exists(file)) return;
+        File.WriteAllText(file + ".tmp", value);
+        File.Move(file + ".tmp", file);
+    }
+    bool Together(string key, string value = "")
+    {
+        Mark(key, value);
+        for (int i = 0; i < count; i++)
+        {
+            if (!Seen(key, i)) return false;
+            Check(File.ReadAllText(Marker(key, i)) == value, "Players disagree on " + key + " for player " + i);
+        }
+        return true;
+    }
+
+    void Next() { step++; frames = 0; started = Time.realtimeSinceStartup; }
+    void Finish(string result) { Log(result); step = -1; Application.Quit(); }
+    List<MenuPanelUI.UITextWithValue> Rows => (List<MenuPanelUI.UITextWithValue>)
+        AccessTools.Field(typeof(MenuPanelUI), "menuItems").GetValue(MenuPanelUI.Instance);
+
+    void Select(KeyCode key)
+    {
+        foreach (var row in Rows)
+        {
+            var item = row.Text?.underlyingMenuItem;
+            if (item == null || item.ShortcutKey != key || item.Disabled) continue;
+            item.SelectAction(item);
+            return;
+        }
+        throw new Exception("Missing native menu option " + key);
+    }
+
+    void Edit(KeyCode key, string value)
+    {
+        Select(key);
+        Check(Dialogs.Visible, "Input dialog missing");
+        var field = DialogUI.Instance.inputBox.inputField;
+        Check((field.inputType == InputField.InputType.Password) == (key == KeyCode.W), "Password input mode");
+        field.text = "";
+        foreach (char c in value)
+        {
+            Check(field.onValidateInput(field.text, field.text.Length, c) == c, "Invalid input " + key);
+            field.text += c;
+        }
+        if (key == KeyCode.W) Check(!field.textComponent.text.Contains(value), "Password visible");
+        AccessTools.Method(typeof(DialogUI), "CloseDialogWithResult")
+            .Invoke(DialogUI.Instance, new object[] { ModalWindowResult.OK });
+    }
+
+    void Update()
+    {
+        if (step < 0) return;
+        try
+        {
+            frames++;
+            if (step == 0 && frames == 5 && MainMenu.Instance == null) Screens.SkipBoot();
+            if (Time.realtimeSinceStartup - started > 45)
+                throw new TimeoutException("Step " + step + " " + Controls.Focus + " " + Maps.View);
+            if (frames < 10) return;
+            if (step <= 3) Lobby();
+            else if (Together("finish")) Finish("PASS");
+        }
+        catch (Exception error) { Finish("FAIL " + error); }
+    }
+
+    void Lobby()
+    {
+        switch (step)
+        {
+            case 0:
+                if (Controls.Focus != InputLayer.MainMenu || frames < 100) return;
+                plugin = FindObjectOfType<CoopPlay.Plugin>();
+                Check(plugin != null, "Plugin missing");
+                Select(KeyCode.F9);
+                Check(GameMenus.Current.ActiveText == "Online Play", "Setup missing");
+                Edit(KeyCode.N, "Player " + index);
+                Edit(KeyCode.A, "127.0.0.1");
+                Edit(KeyCode.P, port);
+                Edit(KeyCode.W, "test-1234");
+                Next();
+                break;
+            case 1:
+                if (!Host && !Seen("listening")) return;
+                Select(Host ? KeyCode.F5 : KeyCode.F6);
+                Check(GameMenus.Current.ActiveText == (Host ? "Host Lobby" : "Join Lobby"), "Wrong lobby");
+                if (Host) Mark("listening");
+                Next();
+                break;
+            case 2:
+                string text = "";
+                foreach (var row in Rows) text += " | " + row.Text?.underlyingMenuItem?.Label;
+                if (!text.Contains(count + "/4")) return;
+                Check(text.Contains("Password protected") && text.Contains("HOST") && text.Contains("YOU"), "Lobby status");
+                Check(text.Contains("[S]tart Game") == Host, "Start permissions");
+                for (int i = 0; i < count; i++) Check(text.Contains("Player " + i), "Missing player");
+                Mark("roster");
+                if (Host)
+                {
+                    if (!Together("roster")) return;
+                    Select(KeyCode.S);
+                }
+                Log("Native lobby" + text);
+                Next();
+                break;
+            case 3:
+                if (Maps.SelectedShip == null || frames < 100) return;
+                Check(AccessTools.Field(typeof(CoopPlay.Plugin), "session").GetValue(plugin) != null, "Connection closed");
+                Check(GameFileHelper.GetBaseGameFileLocation().StartsWith(
+                    Path.Combine(ModdedRun.ProfileDirectory, "CoopPlay") + Path.DirectorySeparatorChar), "Profile escaped");
+                string ship = Campaign.UniverseSeed + "/" + Maps.CurrentSystem.InternalId + "/" + Maps.SelectedShip.InternalId;
+                if (!Together("map", ship)) return;
+                Log("Native map " + ship + " " + Maps.SelectedShip.Name);
+                Next();
+                break;
+        }
+    }
+}

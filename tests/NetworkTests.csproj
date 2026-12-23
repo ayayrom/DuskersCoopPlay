@@ -5,6 +5,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Remove="Integration/**/*.cs" />
     <Compile Include="../src/Session.cs;../src/Protocol.cs" />
   </ItemGroup>
 </Project>
