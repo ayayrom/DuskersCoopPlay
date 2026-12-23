@@ -11,6 +11,8 @@ namespace CoopPlay
     {
         static string directory;
         static int seed;
+        static readonly System.Reflection.FieldInfo placement = AccessTools.Field(typeof(DungeonGenerator), "sysRand");
+        static System.Random originalPlacement;
         public static bool Active => directory != null;
 
         public static void Install(ModContext mod)
@@ -23,6 +25,11 @@ namespace CoopPlay
                 if (!Active) return;
                 rules.LayoutSeed = seed ^ rules.Ship.InternalId;
                 rules.SalvageSeed = ~rules.LayoutSeed.Value;
+                // Normal campaigns use a separate, clock-seeded stream to choose
+                // terminal rooms, power grids and the tiles occupied by devices.
+                var generator = DungeonGenerator.GetInstance();
+                if (originalPlacement == null) originalPlacement = (System.Random)placement.GetValue(generator);
+                placement.SetValue(generator, new System.Random(rules.LayoutSeed.Value));
             });
         }
 
@@ -109,6 +116,11 @@ namespace CoopPlay
         {
             if (!Active) return;
             directory = null;
+            if (originalPlacement != null)
+            {
+                placement.SetValue(DungeonGenerator.GetInstance(), originalPlacement);
+                originalPlacement = null;
+            }
             GameSaveFile.ReInitSetting();
             UniverseSaveFile.ReInitSetting();
         }

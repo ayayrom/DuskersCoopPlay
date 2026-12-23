@@ -26,6 +26,7 @@ namespace CoopPlay
                 mod.Patch(typeof(RemoteSteering));
                 NavigationGuard.Install(mod);
                 Departure.Install(mod);
+                Authority.Install(mod);
             });
             GameMenus.Opening.Subscribe(mod, menu =>
             {

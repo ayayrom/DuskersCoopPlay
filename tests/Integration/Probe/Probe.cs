@@ -28,7 +28,14 @@ public sealed partial class Probe : BaseUnityPlugin
         hooks.PatchAll(typeof(Steering));
         hooks.PatchAll(typeof(ReadLog));
         hooks.PatchAll(typeof(SlowLoad));
+        hooks.PatchAll(typeof(Errors));
         if (scenario == "queue") hooks.PatchAll(typeof(DelayedInput));
+        if (scenario == "world") ConfigureDevices();
+    }
+    [HarmonyPatch(typeof(CoopPlay.Plugin), "ReportError")]
+    static class Errors
+    {
+        static void Prefix(Exception error) => Log("Connection error " + error);
     }
     static void Check(bool pass, string reason) { if (!pass) throw new Exception(reason); }
     static void Log(string message) => File.AppendAllText(Path.Combine(Paths.GameRootPath, "probe.log"), message + Environment.NewLine);
@@ -107,6 +114,7 @@ public sealed partial class Probe : BaseUnityPlugin
             else if (scenario == "campaign") CampaignTest();
             else if (scenario == "mission" || step <= 6 && scenario != "lobby") PilotMission();
             else if (scenario == "motion") MotionTest();
+            else if (scenario == "world") WorldTest();
             else if (scenario == "queue") QueueTest();
             else if (Together("finish")) Finish("PASS");
         }

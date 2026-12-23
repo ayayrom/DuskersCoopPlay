@@ -1,0 +1,93 @@
+using System;
+using System.IO;
+using DuskersAPI;
+using HarmonyLib;
+using UnityEngine;
+
+namespace CoopPlay
+{
+    internal struct DoorFrame
+    {
+        public Vector3 Position;
+        public bool Airlock;
+        string label;
+        bool open, power, welded, dead, disconnected, map, known, explored, hazard, docking;
+        bool partiallyOpen, partiallyClosed;
+        float health;
+        Vector3 a, b;
+        static readonly System.Reflection.FieldInfo partialOpen = AccessTools.Field(typeof(Door), "isPartiallyOpen");
+        static readonly System.Reflection.FieldInfo partialClosed = AccessTools.Field(typeof(Door), "isPartiallyClosed");
+        static readonly System.Reflection.FieldInfo hp = AccessTools.Field(typeof(Door), "currentHitPoints");
+        static readonly System.Reflection.FieldInfo destroyed = AccessTools.Field(typeof(Door), "isDead");
+        static readonly System.Reflection.FieldInfo corridorExplored = AccessTools.Field(typeof(Corridor), "_isExplored");
+        static readonly System.Reflection.MethodInfo close = AccessTools.Method(typeof(Door), "CloseDoor");
+
+        public static void Write(BinaryWriter w, DoorHandle door)
+        {
+            var d = door.Native;
+            var c = door.Corridor;
+            w.Write(door.Position.x);
+            w.Write(door.Position.y);
+            w.Text(d.LabelSimple);
+            w.Write(door.IsAirlock);
+            w.Write(door.State == DoorState.Open);
+            w.Write(door.IsPowered);
+            w.Write(door.IsWelded);
+            w.Write(d.IsDead);
+            w.Write(door.IsDisconnected);
+            w.Write(c.onSchematic);
+            w.Write(c.hasBeenDiscovered);
+            w.Write(c.isExplored);
+            w.Write(c.isSurroundedByRadiation);
+            var ship = BoardingShip.Instance;
+            w.Write(door.IsAirlock && ship != null &&
+                (ship.IsRedockingShip ? ship.destinationAirlock == c : ship.CurrentAirlock == c));
+            w.Write(door.Health);
+            w.Write((bool)partialOpen.GetValue(d));
+            w.Write((bool)partialClosed.GetValue(d));
+            w.Write(d.sliderA.localPosition.x);
+            w.Write(d.sliderA.localPosition.y);
+            w.Write(d.sliderB.localPosition.x);
+            w.Write(d.sliderB.localPosition.y);
+        }
+
+        public static DoorFrame Read(BinaryReader r) => new DoorFrame {
+            Position = new Vector3(r.Real(), r.Real(), 0), label = r.GameName(24), Airlock = r.ReadBoolean(),
+            open = r.ReadBoolean(), power = r.ReadBoolean(), welded = r.ReadBoolean(), dead = r.ReadBoolean(),
+            disconnected = r.ReadBoolean(), map = r.ReadBoolean(), known = r.ReadBoolean(), explored = r.ReadBoolean(),
+            hazard = r.ReadBoolean(), docking = r.ReadBoolean(), health = r.Real(),
+            partiallyOpen = r.ReadBoolean(), partiallyClosed = r.ReadBoolean(),
+            a = new Vector3(r.Real(), r.Real(), 0), b = new Vector3(r.Real(), r.Real(), 0)
+        };
+
+        public void Apply(DoorHandle door)
+        {
+            var d = door.Native;
+            var c = d.corridor;
+            if (!string.IsNullOrEmpty(label) && label != d.LabelSimple)
+            {
+                d.Label = d.LabelSimple = label;
+                if (c.labelTextObject != null) c.labelTextObject.text = label;
+            }
+            if (map != c.onSchematic) c.onSchematic = map;
+            if (known != c.hasBeenDiscovered) Authority.Set(c, "hasBeenDiscovered", known);
+            if (explored != c.isExplored) corridorExplored.SetValue(c, explored);
+            c.isSurroundedByRadiation = hazard;
+            if (power != d.powered) d.power(power);
+            c.isWelded = welded;
+            bool changed = d.IsDead != dead || d.IsDisconnected != disconnected || d.CurrentHitPoints != health;
+            if (dead != d.IsDead) destroyed.SetValue(d, dead);
+            if (disconnected != d.IsDisconnected) Authority.Set(d, "IsDisconnected", disconnected);
+            if (health != d.CurrentHitPoints) hp.SetValue(d, health);
+            if (open && d.state != DoorState.Open) d.open(false, false);
+            if (!open && d.state != DoorState.Closed) close.Invoke(d, null);
+            if (changed) d.ForceSetDoorColorsRegardlessOfView();
+            if (partiallyOpen != (bool)partialOpen.GetValue(d)) partialOpen.SetValue(d, partiallyOpen);
+            if (partiallyClosed != (bool)partialClosed.GetValue(d)) partialClosed.SetValue(d, partiallyClosed);
+            d.sliderA.localPosition = new Vector3(a.x, a.y, d.sliderA.localPosition.z);
+            d.sliderB.localPosition = new Vector3(b.x, b.y, d.sliderB.localPosition.z);
+            if (Airlock && docking && !door.IsDocked && BoardingShip.Instance != null && !BoardingShip.Instance.IsRedockingShip)
+                BoardingShip.Instance.Dock(c);
+        }
+    }
+}

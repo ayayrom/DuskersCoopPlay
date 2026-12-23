@@ -39,6 +39,11 @@ namespace CoopPlay
             {
                 if (NavigationGuard.HostAction) return;
                 string name = request.Name;
+                if (Guest && World.IsLoaded && !Authority.LocalAction(name))
+                {
+                    request.Cancel("Use the shared terminal.");
+                    return;
+                }
                 if (name.StartsWith("map.", StringComparison.Ordinal) || name.StartsWith("travel.", StringComparison.Ordinal) ||
                     name.StartsWith("boarding.", StringComparison.Ordinal) || name.StartsWith("takeover.", StringComparison.Ordinal) ||
                     name.StartsWith("cargo.", StringComparison.Ordinal) || name.StartsWith("ship.", StringComparison.Ordinal) ||
@@ -337,16 +342,21 @@ namespace CoopPlay
                 if (rooms.Length != frame.Rooms.Length || doors.Length != frame.Doors.Length)
                     throw new IOException("Ship layouts differ. Check game and mod versions.");
                 for (int i = 0; i < rooms.Length; i++)
-                    if (!SamePoint(rooms[i].Center, frame.Rooms[i].Center))
+                    if (rooms[i].IsBoardingVessel != frame.Rooms[i].Boarding ||
+                        !frame.Rooms[i].Boarding && !SamePoint(rooms[i].Center, frame.Rooms[i].Center))
                         throw new IOException("Room coordinates differ from host.");
                 for (int i = 0; i < doors.Length; i++)
-                    if (!SamePoint(doors[i].Position, frame.Doors[i].Position))
+                    if (doors[i].IsAirlock != frame.Doors[i].Airlock || !SamePoint(doors[i].Position, frame.Doors[i].Position))
                         throw new IOException("Door coordinates differ from host.");
                 appliedMission = mission.Id;
                 Motion.Clear();
                 controls.Clear();
                 World.FindDrone(slot + 1)?.Select();
             }
+            foreach (var device in frame.Devices) device.Apply(true);
+            for (int i = 0; i < rooms.Length; i++) frame.Rooms[i].Apply(rooms[i]);
+            for (int i = 0; i < doors.Length; i++) frame.Doors[i].Apply(doors[i]);
+            foreach (var device in frame.Devices) device.Apply(false);
             game.Ready();
             if (!mission.HasStarted)
             {
@@ -358,24 +368,8 @@ namespace CoopPlay
             frame.Salvage.Apply();
             if (frame.Paused && !MissionControl.IsPaused) pausedHere = MissionControl.Pause().Succeeded;
             if (!frame.Paused && pausedHere && MissionControl.Resume().Succeeded) pausedHere = false;
-            if (Mathf.Abs(MissionControl.Seconds - frame.Seconds) > 0.3f) MissionControl.SetTimer(frame.Seconds);
-            for (int i = 0; i < rooms.Length; i++)
-            {
-                var room = rooms[i];
-                var remote = frame.Rooms[i];
-                if (remote.Known && !room.IsDiscovered) room.Discover();
-                if (remote.Explored && !room.IsExplored) room.SetExplored(true);
-                if (remote.Powered != room.IsPowered) room.SetPower(remote.Powered);
-            }
-            for (int i = 0; i < doors.Length; i++)
-            {
-                var door = doors[i];
-                var remote = frame.Doors[i];
-                if (!SamePoint(door.Position, remote.Position)) continue;
-                if (remote.Powered != door.IsPowered) door.SetPower(remote.Powered);
-                if (remote.Open && door.State == DoorState.Closed) door.Open();
-                if (!remote.Open && door.State == DoorState.Open) door.Close();
-            }
+            if (frame.Speed > 0 && frame.Speed != MissionControl.Speed) MissionControl.SetSpeed(frame.Speed);
+            if (frame.Paused || Mathf.Abs(MissionControl.Seconds - frame.Seconds) > 0.15f) MissionControl.SetTimer(frame.Seconds);
             var enemies = Enemies.All;
             for (int i = 0; i < enemies.Length && i < frame.Enemies.Length; i++)
             {

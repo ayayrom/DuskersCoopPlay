@@ -14,7 +14,7 @@ namespace CoopPlay
         {
             public int Id, Age;
             public string Name;
-            public bool Visited, Quarantined;
+            public bool Visited, Quarantined, Designed;
             public HullIntegrity Hull;
             public Vector3 Coordinates;
             public ShipInfestationType[] Threats;
@@ -36,6 +36,7 @@ namespace CoopPlay
                 w.Text(ship.Name);
                 w.Write(ship.HaveVisited);
                 w.Write(ship.IsQuarantined);
+                w.Write(ship.IsDesignedShip);
                 w.Write(ship.Age);
                 w.Write((int)ship.HullIntegrity);
                 w.Write(ship.Coordinates.x);
@@ -58,7 +59,7 @@ namespace CoopPlay
                 var ship = new Location
                 {
                     Id = r.ReadInt32(), Name = r.GameName(), Visited = r.ReadBoolean(), Quarantined = r.ReadBoolean(),
-                    Age = r.ReadInt32(), Hull = (HullIntegrity)r.ReadInt32(),
+                    Designed = r.ReadBoolean(), Age = r.ReadInt32(), Hull = (HullIntegrity)r.ReadInt32(),
                     Coordinates = new Vector3(r.Real(), r.Real(), 0)
                 };
                 int threats = r.ReadByte();
@@ -98,6 +99,7 @@ namespace CoopPlay
                     AccessTools.PropertySetter(typeof(DungeonInfo), "Age").Invoke(ship, new object[] { location.Age });
                 ship.HullIntegrity = location.Hull;
                 ship.IsQuarantined = location.Quarantined;
+                ship.IsDesignedShip = location.Designed;
                 ship.Coordinates = new Vector3(location.Coordinates.x, location.Coordinates.y, ship.Coordinates.z);
                 int n = 0;
                 bool same = (ship.InfestationType?.Count ?? 0) == location.Threats.Length;

@@ -102,17 +102,17 @@ There are no acceptance prompts, forced takeovers or inactivity timers. The curr
 ## Phase 6 — Complete world synchronization
 
 - [x] Drone positions, rotation and velocity.
-- [ ] Drone health, damage and destruction.
-- [ ] Upgrades and cooldowns.
-- [ ] Doors and airlocks.
-- [ ] Room discovery and visibility.
-- [ ] Generators and power distribution.
+- [x] Drone health, damage and destruction.
+- [x] Upgrades and cooldowns.
+- [x] Doors and airlocks.
+- [x] Room discovery and visibility.
+- [x] Generators and power distribution.
 - [ ] Enemy movement, spawning, attacks and deaths.
-- [ ] Turrets and security systems.
-- [ ] Radiation, vacuum and environmental hazards.
-- [ ] Scrap, fuel and salvage.
-- [ ] Inventory and equipment transfers.
-- [ ] Mission clock and pause state.
+- [x] Turrets and security systems.
+- [x] Radiation, vacuum and environmental hazards.
+- [x] Scrap, fuel and salvage.
+- [x] Inventory and equipment transfers.
+- [x] Mission clock and pause state.
 - [ ] Story events and objectives.
 
 ## Phase 7 — Shared terminal
@@ -211,3 +211,5 @@ Checked items beyond the 0.2.1 baseline require multiplayer evidence. Each game 
 - `--campaign` and `--campaign --four` boarded and extracted from three successive derelicts, compared the real statistics window, change list, stranded drone IDs, inventory, damage and balances, and returned to the same map after each. Each run collected a placed scrap pile and added jump fuel through the host gatherer. The second mission deliberately stranded a disabled drone. In the four-player run all three other clients waited for the slow summary reader.
 
 - `--motion --four` detected a native impact from a remote pilot, measured a peak speed of 2.4 in all games, verified observer interpolation and local prediction, and corrected an injected position and angle error on the guests in 115–124 ms on loopback. `--queue` removed both a schematic viewer and a disconnected waiter, reconnected without reinstating the queue entry, rejected movement under the old revision for 35 ticks, then accepted fresh input. `--mission --four` and `--campaign --four` passed with the new movement code.
+
+- `--world` and `--world --four` boarded a generated ship with 15 rooms, 27 doors, four terminals, four defenses and a pump. The games matched generator connections, door and airlock state, discovery, scanning, sensor failures, security controls, a damaged and repaired gun, pressure loss, sealing, radiation cleanup, drone damage, revival and destruction, and a pause at 123 seconds. The four-player run also verified fuel extraction, scrap, a spawned salvage drone, scanner identity and cooldown after transfer, and redocking at A3. The probe sets generation rules and the host drives these actions. Terminal input and live combat are separate tests.

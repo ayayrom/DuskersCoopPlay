@@ -17,10 +17,11 @@ namespace CoopPlay
         public Departure Results;
         public SalvageFrame Salvage;
         public bool Started, Paused;
-        public float Seconds;
+        public float Seconds, Speed;
         public DroneFrame[] Drones;
-        public RoomState[] Rooms;
-        public DoorStateInfo[] Doors;
+        public RoomFrame[] Rooms;
+        public DoorFrame[] Doors;
+        public DeviceFrame[] Devices;
         public EnemyState[] Enemies;
 
         // During an animated jump the game charges fuel immediately but keeps the
@@ -32,16 +33,6 @@ namespace CoopPlay
         internal static int DockedAt(LocalPlayer player) => player.CurrentDockedDungeon?.Parent == Destination(player)
             ? player.CurrentDockedDungeon.InternalId : 0;
 
-        internal struct RoomState
-        {
-            public Vector3 Center;
-            public bool Known, Explored, Powered;
-        }
-        internal struct DoorStateInfo
-        {
-            public Vector3 Position;
-            public bool Open, Powered;
-        }
         internal struct EnemyState
         {
             public Vector3 Position;
@@ -103,23 +94,14 @@ namespace CoopPlay
             w.Write(mission.HasStarted);
             w.Write(MissionControl.IsPaused);
             w.Write(MissionControl.Seconds);
+            w.Write(MissionControl.Speed);
             var rooms = World.Rooms;
             w.Size(rooms.Length, 256);
-            foreach (var room in rooms)
-            {
-                Point(w, room.Center);
-                w.Write(room.IsDiscovered);
-                w.Write(room.IsExplored);
-                w.Write(room.IsPowered);
-            }
+            foreach (var room in rooms) RoomFrame.Write(w, room);
             var doors = World.Doors;
             w.Size(doors.Length, 512);
-            foreach (var door in doors)
-            {
-                Point(w, door.Position);
-                w.Write(door.State == DoorState.Open);
-                w.Write(door.IsPowered);
-            }
+            foreach (var door in doors) DoorFrame.Write(w, door);
+            DeviceFrame.WriteAll(w);
             var enemies = DuskersAPI.Enemies.All;
             w.Size(enemies.Length, 1024);
             foreach (var enemy in enemies)
@@ -164,14 +146,13 @@ namespace CoopPlay
             state.Started = r.ReadBoolean();
             state.Paused = r.ReadBoolean();
             state.Seconds = r.Real(0, 10000000);
-            state.Rooms = new RoomState[r.Size(256)];
-            for (int i = 0; i < state.Rooms.Length; i++)
-                state.Rooms[i] = new RoomState {
-                    Center = Point(r), Known = r.ReadBoolean(), Explored = r.ReadBoolean(), Powered = r.ReadBoolean()
-                };
-            state.Doors = new DoorStateInfo[r.Size(512)];
-            for (int i = 0; i < state.Doors.Length; i++)
-                state.Doors[i] = new DoorStateInfo { Position = Point(r), Open = r.ReadBoolean(), Powered = r.ReadBoolean() };
+            state.Speed = r.Real(0, 100);
+            state.Rooms = new RoomFrame[r.Size(256)];
+            for (int i = 0; i < state.Rooms.Length; i++) state.Rooms[i] = RoomFrame.Read(r);
+            state.Doors = new DoorFrame[r.Size(512)];
+            for (int i = 0; i < state.Doors.Length; i++) state.Doors[i] = DoorFrame.Read(r);
+            state.Devices = new DeviceFrame[r.Size(4096)];
+            for (int i = 0; i < state.Devices.Length; i++) state.Devices[i] = DeviceFrame.Read(r);
             state.Enemies = new EnemyState[r.Size(1024)];
             for (int i = 0; i < state.Enemies.Length; i++)
                 state.Enemies[i] = new EnemyState { Kind = (EnemyKind)r.ReadByte(), Position = Point(r), Dead = r.ReadBoolean() };

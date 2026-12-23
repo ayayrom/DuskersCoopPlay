@@ -1,0 +1,199 @@
+using System;
+using CoopPlay;
+using DuskersAPI;
+using UnityEngine;
+
+public sealed partial class Probe
+{
+    RoomHandle isolated;
+    PowerInletHandle inlet;
+    DeviceHandle terminal, gun;
+    FuelAccess pump;
+    DoorHandle inner, outer;
+    int salvageCount, scanner;
+
+    void ConfigureDevices()
+    {
+        ShipGeneration.Configuring.Subscribe(Mods.Register(this), rules =>
+        {
+            rules.Size(30, 22);
+            rules.LayoutSeed = 761241;
+            rules.SalvageSeed = 389;
+            rules.Devices(extraAirlocks: 2, powerGrids: 2, fuelAccesses: 1, terminalRatio: 0.35f, defenseChance: 1);
+            Log("Configured device placement");
+        });
+    }
+
+    void WorldTest()
+    {
+        Check(Session != null, "Disconnected in world test");
+        const TerminalFeatures all = TerminalFeatures.Survey | TerminalFeatures.Defense | TerminalFeatures.ShipScan;
+        var drone = World.FindDrone(3);
+        switch (step)
+        {
+            case 7:
+                var rooms = World.Rooms;
+                salvageCount = World.SalvageDrones.Length;
+                Log("Terminals " + Devices.Terminals.Length + " defenses " + Devices.Defenses.Length +
+                    " pumps " + Array.FindAll(rooms, r => r.ItemsOfType<FuelAccess>().Length > 0).Length);
+                terminal = Devices.Terminals[0];
+                gun = Devices.Defenses[0];
+                pump = Array.Find(rooms, r => r.ItemsOfType<FuelAccess>().Length > 0).ItemsOfType<FuelAccess>()[0];
+                inlet = Array.Find(rooms, r => !r.IsBoardingVessel && r.Inlet != null).Inlet;
+                inner = Array.Find(World.Doors, d => !d.IsAirlock && !d.Native.IsDead && !d.IsDisconnected && !d.IsWelded);
+                outer = World.DockedAirlock;
+                isolated = Array.Find(rooms, r => !r.IsBoardingVessel && r.Occupants.Length == 0 &&
+                    r.Native != terminal.Room.Native && r.Native != gun.Room.Native && r.Native != pump.roomLocation &&
+                    Array.TrueForAll(r.Doors, d => d.State == DoorState.Closed));
+                Check(isolated != null && inner != null && outer != null, "Missing mission fixture");
+                if (!Host)
+                {
+                    Check(!inlet.SetPower(true).Succeeded && !inner.Open().Succeeded && !MissionControl.Pause().Succeeded &&
+                        !drone.Damage(1).Succeeded && !isolated.Radiate("unauthorized").Succeeded, "Guest mutated world");
+                }
+                Next();
+                break;
+            case 8:
+                if (!Together("devices", isolated.Label + "/" + inner.Label + "/" + outer.Label)) return;
+                if (Host)
+                {
+                    Ok(inlet.SetPower(true));
+                    Ok(terminal.Room.SetPower(true));
+                    Ok(gun.Room.SetPower(true));
+                    Ok(terminal.Configure(all));
+                    Ok(terminal.Connect());
+                    Ok(terminal.Survey());
+                    Ok(terminal.ControlDefense(gun, true));
+                    Ok(isolated.Discover());
+                    Ok(isolated.SetExplored(true));
+                    Ok(isolated.Scan(false));
+                    Ok(isolated.SetSensorOutage(true, true));
+                    Ok(inner.SetPower(true));
+                    Ok(inner.Open());
+                    Ok(outer.SetPower(true));
+                    Ok(outer.Open());
+                    pump.countPropulsionFuel = 4;
+                    pump.countJumpFuel = 2;
+                    pump.hasBeenAccessedAtLeastOnce = true;
+                    Ok(drone.Damage(7));
+                    Ok(MissionControl.SetSpeed(0.75f));
+                    Ok(MissionControl.SetTimer(123));
+                    Ok(MissionControl.Pause());
+                }
+                Next();
+                break;
+            case 9:
+                if (!MissionControl.IsPaused || MissionControl.Seconds < 123 || MissionControl.Speed != 0.75f) return;
+                Check(inlet.IsPowered && Array.TrueForAll(inlet.Connections, r => r.IsPowered &&
+                    Array.Exists(r.Sources, s => s.Native == inlet.Native)), "Power distribution");
+                Check(terminal.Powered && terminal.Connected && terminal.Features == all && gun.Armed, "Security");
+                Check(isolated.IsDiscovered && isolated.IsExplored && isolated.IsScanned && isolated.Native.scannerBroken &&
+                    isolated.Native.motionBroken && isolated.IsOnSchematic, "Room information");
+                Check(inner.State == DoorState.Open && outer.State == DoorState.Open, "Door or airlock closed");
+                Check(pump.hasBeenAccessedAtLeastOnce && pump.countJumpFuel == 2 && pump.countPropulsionFuel == 4, "Fuel");
+                Check(drone.Health < drone.MaxHealth, "Drone damage");
+                if (!Together("paused", drone.Health + "/" + MissionControl.Seconds + "/" + isolated.IsVisible)) return;
+                Log("Paused at " + MissionControl.Seconds + ", connected terminal, armed defense and powered doors");
+                if (Host)
+                {
+                    Ok(MissionControl.Resume());
+                    Ok(MissionControl.SetSpeed(1));
+                    Ok(terminal.ControlDefense(gun, false));
+                    Ok(terminal.Connect(false));
+                    Ok(gun.Damage(9999));
+                    Ok(drone.Disable());
+                }
+                Next();
+                break;
+            case 10:
+                if (MissionControl.IsPaused || MissionControl.Seconds < 124 || !gun.Destroyed || !drone.Native.IsDead) return;
+                Check(!gun.Armed && !terminal.Connected && drone.Native.IsDisabledButAlive, "Disconnect or disable");
+                if (!Together("disabled")) return;
+                if (Host)
+                {
+                    Ok(inner.Close());
+                    Ok(outer.Close());
+                    Ok(gun.Repair());
+                    Ok(drone.Revive(23));
+                    Ok(inlet.SetPower(false));
+                }
+                Next();
+                break;
+            case 11:
+                if (gun.Destroyed || drone.Health != 23 || inlet.IsPowered || inner.State != DoorState.Closed ||
+                    outer.State != DoorState.Closed || !Together("restored", gun.Health.ToString())) return;
+                if (Host) Ok(isolated.Impact("impact", 0, 0, 0));
+                Next();
+                break;
+            case 12:
+                if (!isolated.IsPunctured || !isolated.IsVacuum || !Together("vacuum")) return;
+                if (Host)
+                {
+                    Ok(isolated.SealBreach(true));
+                    Ok(isolated.Radiate("radiation", 0.5f));
+                }
+                Next();
+                break;
+            case 13:
+                if (isolated.IsVacuum || isolated.IsPunctured || !isolated.IsContaminated || isolated.RadiationFactor != 0.5f ||
+                    !Together("radiation")) return;
+                if (Host)
+                {
+                    Ok(isolated.Decontaminate());
+                    if (drone.IsSelected) Ok(World.FindDrone(1).Select());
+                    Ok(drone.Remove());
+                }
+                Next();
+                break;
+            case 14:
+                if (drone != null || isolated.IsContaminated || !Together("clear")) return;
+                Log("Vacuum sealed, radiation cleared, gun repaired, drone disabled, revived and destroyed");
+                if (Host)
+                {
+                    var gather = World.FindDrone(1);
+                    var before = gather.Position;
+                    gather.Native.MoveToPosition(pump.transform.position);
+                    gather.Native.CurrentRoom = pump.roomLocation;
+                    Ok(gather.Extract(pump, 2, 1));
+                    gather.Native.MoveToPosition(before);
+                    gather.Native.CurrentRoom = World.BoardingRoom.Native;
+                    Ok(Loot.Place(gather.Room, gather.Position, out var drop));
+                    Ok(gather.Gather(drop));
+                    Ok(World.SpawnSalvage(isolated, true, out _));
+                    var scan = DroneUpgradeFactory.CreateUpgradeInstance(DroneUpgradeType.Scanner);
+                    Check(gather.Native.AddDroneUpgrade(2, scan), "Add scanner");
+                    scan.CooldownTimer = 20;
+                    scan.UsedThisMission = true;
+                }
+                Next();
+                break;
+            case 15:
+                var firstDrone = World.FindDrone(1);
+                var gear = firstDrone.Upgrade(DroneUpgradeType.Scanner);
+                if (World.SalvageDrones.Length != salvageCount + 1 || firstDrone.Scrap == 0 || gear == null ||
+                    firstDrone.PropulsionFuel != 2 || firstDrone.JumpFuel != 1 || pump.countJumpFuel != 1) return;
+                Check(gear.UsedThisMission && gear.CooldownTimer > 15 && pump.countPropulsionFuel == 2, "Gear or fuel");
+                scanner = gear.Id;
+                if (!Together("salvage", scanner + "/" + firstDrone.Scrap)) return;
+                if (Host)
+                {
+                    var move = firstDrone.Native.PullUpgrade(2);
+                    Check(World.FindDrone(2).Native.AddDroneUpgrade(2, move), "Transfer scanner");
+                    move.CooldownTimer = 4;
+                    var dock = Array.Find(World.Doors, d => d.IsAirlock && !d.IsDocked);
+                    BoardingShip.Instance.Dock(dock.Corridor);
+                }
+                Next();
+                break;
+            case 16:
+                var moved = World.FindDrone(2).Upgrade(DroneUpgradeType.Scanner);
+                if (moved == null || moved.Id != scanner || moved.CooldownTimer > 4 ||
+                    World.FindDrone(1).Upgrade(DroneUpgradeType.Scanner) != null || BoardingShip.Instance.IsRedockingShip ||
+                    World.DockedAirlock == null || outer.IsDocked) return;
+                if (!Together("dock", World.DockedAirlock.Label + "/" + World.BoardingRoom.Center)) return;
+                Log("Fuel, scrap and salvage matched, scanner " + scanner + " moved, redocked at " + World.DockedAirlock.Label);
+                Finish("PASS");
+                break;
+        }
+    }
+}
