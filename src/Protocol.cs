@@ -9,7 +9,7 @@ namespace CoopPlay
 
     internal static class Protocol
     {
-        public const int Version = 14;
+        public const int Version = 15;
         public const int MaxWorld = 1024 * 1024;
         static readonly Encoding Utf8 = new UTF8Encoding(false, true);
 

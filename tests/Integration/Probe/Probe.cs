@@ -56,9 +56,10 @@ public sealed partial class Probe : BaseUnityPlugin
         hooks.PatchAll(typeof(ReadLog));
         hooks.PatchAll(typeof(SlowLoad));
         hooks.PatchAll(typeof(Errors));
-        if (scenario == "migration" || scenario == "restart" || scenario == "loss")
+        if (scenario == "migration" || scenario == "restart" || scenario == "loss" || scenario == "transfers" || MapLoss)
         {
             SimulatedLobby.current = this;
+            if (scenario == "save-loss" && Host) hooks.PatchAll(typeof(SaveLoss));
             hooks.PatchAll(typeof(SimulatedLobby));
         }
         if (scenario == "queue") hooks.PatchAll(typeof(DelayedInput));
@@ -67,7 +68,7 @@ public sealed partial class Probe : BaseUnityPlugin
             hooks.PatchAll(typeof(StallApplication));
             hooks.PatchAll(typeof(DelayReconnect));
         }
-        if (scenario == "world" || scenario == "hazards" || scenario == "systems") ConfigureDevices();
+        if (scenario == "world" || scenario == "hazards" || scenario == "systems" || UpgradeScenario) ConfigureDevices();
         if (scenario == "hazards") hooks.PatchAll(typeof(Printed));
         if (scenario == "combat") hooks.PatchAll(typeof(InitialEncounter));
     }
@@ -153,7 +154,8 @@ public sealed partial class Probe : BaseUnityPlugin
 
     void Edit(KeyCode key, string value)
     {
-        if (key == KeyCode.F4 && step >= 3) plugin.OpenChat();
+        if (key == KeyCode.F6 && step == 3) plugin.ManageCrew();
+        else if (key == KeyCode.F4 && step >= 3) plugin.OpenChat();
         else Select(key);
         Check(Dialogs.Visible, "Input dialog missing");
         var field = DialogUI.Instance.inputBox.inputField;
@@ -178,7 +180,7 @@ public sealed partial class Probe : BaseUnityPlugin
             if (step == 0 && frames == 5 && MainMenu.Instance == null) Screens.SkipBoot();
             bool soaking = scenario == "soak" && step == 8;
             bool cameras = scenario == "cameras" && step == 7 || scenario == "solo-cameras" && step == 18;
-            if (Time.realtimeSinceStartup - started > (soaking ? 3700 : cameras ? 260 : 45))
+            if (Time.realtimeSinceStartup - started > (soaking ? soakMinutes * 60 + 100 : cameras ? 260 : 45))
                 throw new TimeoutException("Step " + step + " " + Maps.View);
             // Measure convergence from the very next frame, even on a slow display.
             if (frames < 10 && !(scenario == "motion" && step == 11)) return;
@@ -189,6 +191,8 @@ public sealed partial class Probe : BaseUnityPlugin
             if (cameras) CameraTest(scenario == "cameras");
             else if (scenario == "offline" || scenario == "solo-cameras" || scenario == "ending" && step >= 14) Offline();
             else if (step <= 3) Lobby();
+            else if (MapLoss) InterruptMap();
+            else if (scenario == "transfers") Transfers();
             else if (scenario == "travel") Navigation();
             else if (scenario == "galaxy") GalaxyTest();
             else if (scenario == "return-gate" || scenario == "expedition" && !gateVerified) ResumeAtGate();
@@ -202,6 +206,7 @@ public sealed partial class Probe : BaseUnityPlugin
             else if (scenario == "world") WorldTest();
             else if (scenario == "hazards") HazardTest();
             else if (scenario == "systems") SystemsTest();
+            else if (UpgradeScenario) UpgradeOrders();
             else if (scenario == "chat")
             {
                 if (index == 1 && !Seen("mission-chat", index))
@@ -330,6 +335,9 @@ public sealed partial class Probe : BaseUnityPlugin
                 Next();
                 break;
             case 3:
+                // A resumed galaxy can open at the star-system level. Opt into
+                // following before comparing the host's selected derelict.
+                if (Resume && !Host && Session != null) Session.FollowHost = true;
                 if (Maps.SelectedShip == null || frames < 100 || Session == null || !Session.AllReady) return;
                 Check(AccessTools.Field(typeof(CoopPlay.Plugin), "session").GetValue(plugin) != null, "Connection closed");
                 Check(GameFileHelper.GetBaseGameFileLocation().StartsWith(
@@ -339,6 +347,16 @@ public sealed partial class Probe : BaseUnityPlugin
                 if (Session.Count != count || !Together("map", ship)) return;
                 if (scenario == "chat")
                 {
+                    if (Host && !Seen("managed"))
+                    {
+                        if (!Session.StableMap) return;
+                        Edit(KeyCode.F6, "O");
+                        Check(!Session.Open, "Failed to close admission");
+                        Mark("managed");
+                    }
+                    if (!AllObserved("closed", !Session.Open)) return;
+                    if (Host && !Session.Open) Edit(KeyCode.F6, "O");
+                    if (!Session.Open) return;
                     if (Host && !Seen("map-chat")) { Edit(KeyCode.F4, "prepare"); Mark("map-chat"); }
                     if (Session.Chat.Length < 2) return;
                 }

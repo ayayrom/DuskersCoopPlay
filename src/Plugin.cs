@@ -6,7 +6,7 @@ using UnityEngine;
 
 namespace CoopPlay
 {
-    [BepInPlugin("ayayrom.duskers.coopplay", "CoopPlay", "1.0.0")]
+    [BepInPlugin("ayayrom.duskers.coopplay", "CoopPlay", "1.1.0")]
     [BepInDependency(DuskersAPI.Plugin.PluginId, "1.0.0")]
     public sealed partial class Plugin : BaseUnityPlugin
     {
@@ -181,9 +181,10 @@ namespace CoopPlay
         {
             Logger.LogWarning("CoopPlay: " + error);
             if (GameMenus.Current is LobbyMenu lobby) MenuPanelUI.Instance.PopMenu(lobby);
-            bool returnGuest = launched && (sync.Guest || session?.Restoring == true || session?.Generation > 1);
+            // A detached EOS host must not continue autosaving a fork of the campaign.
+            bool returnToMenu = launched && (sync.Guest || !lan || session?.Restoring == true || session?.Generation > 1);
             Leave();
-            if (returnGuest)
+            if (returnToMenu)
             {
                 disconnected = error.Message;
                 leftMenu = true;
@@ -250,7 +251,11 @@ namespace CoopPlay
                 if (launched && !World.IsLoaded && !Dialogs.Visible &&
                     (session.Stage == Stage.Map || session.Stage == Stage.Boarding) && Input.GetKeyDown(KeyCode.F4))
                     OpenChat();
-                if (launched && session.Hosting) sync.PrepareHost();
+                if (launched && session.Hosting)
+                {
+                    sync.PrepareHost();
+                    if (Input.GetKeyDown(KeyCode.F6)) ManageCrew();
+                }
                 session.Tick(now, sync.ReadInput, sync.Write, sync.Read);
                 if (reloading) return;
                 if (!launched)

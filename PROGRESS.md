@@ -1,5 +1,45 @@
 # CoopPlay — Multiplayer Progression Checklist
 
+### 1.1.0 Windows candidate (protocol 15)
+
+#### Implemented
+
+- [x] Generate transporter receivers in a stable order from the campaign seed and current ship. Earlier tests found mismatched receiver placement. Protocol 15 keeps older clients with a different layout out.
+- [x] Resolve tow IDs containing spaces. Dispatch pickup and timed self-destruction once without a second drone selector. Audit chart drift before a periodic update can obscure it.
+- [x] Add host-only map controls for admission and occupied or vacant reservations. A disconnected online host returns to the menu to prevent divergent saves.
+
+#### Verified locally on Windows with Duskers 1.205
+
+All games used isolated profiles on one PC. The LAN scenarios used loopback. The migration and restart scenarios substituted ordered local mailboxes and simulated membership for the online service. Times below measure whole scenarios, including startup.
+
+- [x] Network tests passed, including passwords, plugin compatibility, chat history, permissions, disconnects, damaged checkpoints and an explicit protocol 9 rejection. Two isolated clients saved on the 0.5.2 Windows build and resumed on 1.1.0 twice. The final run took 22.6 s to save and 16.3 s to resume. Campaign, location, fleet, equipment, cargo and resources matched. A same-build save and restart also passed.
+- [x] The four-player endurance run stayed in a single mission with rotating pilots for 7,200.17 real seconds. Each game matched 120 shared orders and 120 once-per-minute world checks. All four reported 40.1 updates per second, no resyncs and no reconnects. Peak reported RTT was 647 ms on one guest and 182 ms on the other three processes. Managed memory at the end ranged from 53 to 114 MiB. The runner completed in 7,221.9 s including startup and shutdown.
+- [x] Two players crossed a stargate in 34.0 s, restarted and completed ten consecutive generated ships in 122.6 s. All ten reports matched, including a casualty on the second ship. A separate four-ship game reached native game over, matched final statistics and returned both clients to independent solo missions in 66.8 s.
+- [x] Four players verified competing purchases and the sealed loadout, late joining, admission controls, all four chat locations and a mission without Steam types. Two solo and four online camera probes each completed 160 view changes per player. The slowest movement correction took 130 ms on the 30 FPS observer.
+- [x] Four players saw the same hazard resolution after a pause and reconnect. Maximum deadline drift was 16.7 ms. All six devices deployed. The crew retrieved five and confirmed native rejection for the disposable sensor. Combat covered a brute, patrol bot, slime and swarm. Both views observed one shot and one hit for seven damage.
+- [x] The abilities test accepted 20 guest actions including power-grid changes and rejected 41 invalid order types privately. Security, transporter, solder, overload, decontamination, cannon and terminal scenarios passed. Two temporary definitions let the native Repair and Swarm Turret classes run in the test process. A guest repaired one of two damaged upgrades with one charge and toggled the turret. See [the coverage matrix](COMMANDS.md) for the distinction between these tests and stock definitions.
+- [x] With 65–135 ms added each way, the simulator dropped 57 of 1,205 segments and retransmitted 56. All 13 commands matched across two connections with two resyncs and a maximum observed RTT of 661 ms. A separate stall test preserved a manual pause and recovered across extraction and travel.
+- [x] Four games changed owner four times in 68.0 s during the map, boarding, mission and extraction. The first probe missed the extraction transition by waiting for readiness. It now checks ownership during that transition. A restarted guest reclaimed its slot in 37.5 s. After the host process was killed during combat, three survivors restarted with boarding health and one save owner in 39.7 s. The initial combat setup needed to wait for the new patrol bot to initialize before firing.
+- [x] Killing the host during travel (27.6 s) and just before a native save write (22.0 s) restored the exact prior fleet and balances. This test covers the write boundary. A partial disk write remains untested.
+- [x] All six Windows archives were extracted and compared to staging. The 1.1.0 archive passed the x64 helper's offline forced-relay preflight from two 32-bit Unity processes and a LAN lobby test in 20.6 s. Its plugin matched the binary in the endurance test. Archive SHA-256 is `7FFE15E30A7EBA790B304ABD3FE6E108EF83AC126F70465AAAE53F6E2823EDD7`.
+
+#### Outstanding verification
+
+| Host | Crew | Live status |
+|---|---|---|
+| Steam | Steam guest | Unverified |
+| Steam | Epic guest | Unverified |
+| Epic | Steam guest | Unverified |
+| Epic | Epic guest | Unverified |
+| Steam | Mixed four players | Unverified |
+| Epic | Mixed four players | Unverified |
+
+- [ ] Test separate PCs on LAN and separate internet connections, live forced EOS relay routing, device login, voluntary departure, interruption, owner reassignment and rejoining. Verify Steam invitations with the client open and closed. The offline helper and simulated invitation checks cannot verify these paths.
+- [ ] Review rendered effects, sound and controls across different hardware. Verify remaining native command variations, mod configurations and event permutations. Non-Windows transport remains unverified.
+**Recovery limit**
+
+Mid-mission recovery always uses the last verified boarding loadout. The native enemy simulation cannot be reconstructed safely from the replicated state. A restart discards progress since boarding. LAN uses the original host's saved campaign.
+
 ### 1.0.0 session recovery (protocol 14)
 
 - [x] Windows helper reports authenticated session-specific identities, follows EOS owner changes and leaves the lobby on shutdown. Generation and stream checks retire old input. The current host can occupy any roster slot.

@@ -263,7 +263,10 @@ namespace CoopPlay
                 var args = new List<string>();
                 if (destruct) args.Add("t" + input.Target);
                 else if (action == Option.All) args.Add("all");
-                var command = new ExecutedCommand(new CommandDefinition(name, ""), args, new List<int> { drone.Number },
+                // Drone.ExecuteCommand ignores an already dispatched command
+                // with a second selector unless it targets a different drone.
+                var command = new ExecutedCommand(new CommandDefinition(name, "", "", ConsoleCommandTarget.Drone),
+                    args, new List<int>(),
                     name + " " + string.Join(" ", args.ToArray())) { RequestConfirmed = destruct };
                 drone.Native.ExecuteCommand(command, false);
                 return command.Handled ? ActionResult.Success : invalid;

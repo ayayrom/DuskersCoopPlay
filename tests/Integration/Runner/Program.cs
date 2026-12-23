@@ -8,6 +8,22 @@ using Mono.Cecil.Cil;
 string Setting(string name) => Path.GetFullPath(Assembly.GetExecutingAssembly()
     .GetCustomAttributes<AssemblyMetadataAttribute>().Single(m => m.Key == name).Value!);
 string game = Setting("Game");
+string current = Path.Combine(AppContext.BaseDirectory, "validation");
+string previous = args.Contains("--resume") ? Environment.GetEnvironmentVariable("COOP_TEST_SAVE_BUILD") : null;
+string[] assemblies = { "DuskersAPI.dll", "CoopPlay.dll", "CoopPlayVerification.dll" };
+if (!string.IsNullOrEmpty(previous))
+{
+    foreach (string file in assemblies)
+        if (!File.Exists(Path.Combine(previous, file)))
+        {
+            Console.Error.WriteLine("COOP_TEST_SAVE_BUILD is missing " + file);
+            Environment.ExitCode = 1;
+            return;
+        }
+    var version = AssemblyName.GetAssemblyName(Path.Combine(previous, "CoopPlay.dll")).Version;
+    Console.WriteLine($"Creating save with CoopPlay {version}");
+}
+else previous = null;
 var launch = GameLaunch.Detect(game, false);
 int count = args.Contains("--four") || args.Contains("--queue") ? 4 : 2;
 using var listener = new TcpListener(IPAddress.Loopback, 0);
@@ -17,6 +33,12 @@ listener.Stop();
 var work = Directory.CreateDirectory(Setting("Work"));
 string run = Path.Combine(work.FullName, Guid.NewGuid().ToString("N"));
 Console.WriteLine($"Running {count} isolated players in {run}");
+
+void InstallProbe(string plugins, string build)
+{
+    foreach (string file in assemblies)
+        File.Copy(Path.Combine(build, file), Path.Combine(plugins, file), true);
+}
 
 void Prepare(string scratch)
 {
@@ -47,8 +69,7 @@ void Prepare(string scratch)
     File.WriteAllText(Path.Combine(config, "BepInEx.cfg"),
         "[Preloader.Entrypoint]\nAssembly = UnityEngine.dll\nType = MonoBehaviour\nMethod = .cctor\n");
     string plugins = Directory.CreateDirectory(Path.Combine(copy, "BepInEx", "plugins")).FullName;
-    foreach (string file in new[] { "DuskersAPI.dll", "CoopPlay.dll", "CoopPlayVerification.dll" })
-        File.Copy(Path.Combine(AppContext.BaseDirectory, "validation", file), Path.Combine(plugins, file));
+    InstallProbe(plugins, previous ?? current);
 
     if (args.Contains("--eos-check"))
     {
@@ -110,6 +131,8 @@ void Play(string scenario, int seconds)
             var start = launch.Start(copy, root, args.Contains("--graphics"));
             start.Environment["COOP_EOS_CHECK"] = args.Contains("--eos-check") ? "1" : "0";
             start.Environment["COOP_SCENARIO"] = scenario;
+            start.Environment["COOP_ENDURANCE"] = args.Contains("--endurance") ? "1" : "0";
+            start.Environment["COOP_TEN"] = args.Contains("--ten") ? "1" : "0";
             start.Environment["COOP_FAST"] = args.Contains("--fast") ? "1" : "0";
             start.Environment["COOP_PLAYER"] = processes.Count.ToString();
             start.Environment["COOP_COUNT"] = count.ToString();
@@ -121,22 +144,23 @@ void Play(string scenario, int seconds)
         }
         var clock = Stopwatch.StartNew();
         var lines = new int[count];
+        bool killedHost = scenario == "loss" || scenario == "travel-loss" || scenario == "save-loss";
         bool terminated = false;
         string sync = Path.Combine(run, scenario);
         while (true)
         {
             bool done = true;
-            if (!terminated && (scenario == "restart" || scenario == "loss") &&
+            if (!terminated && (scenario == "restart" || killedHost) &&
                 File.Exists(Path.Combine(sync, "terminate-0")))
             {
-                int victim = scenario == "loss" ? 0 : 1;
+                int victim = killedHost ? 0 : 1;
                 var process = processes[victim];
                 if (process.HasExited) throw new Exception("Player exited before termination test");
                 process.Kill(true);
                 process.WaitForExit();
                 terminated = true;
                 Console.WriteLine("Terminated isolated player " + victim);
-                if (scenario == "loss") File.WriteAllText(Path.Combine(sync, "change-0"), "");
+                if (killedHost) File.WriteAllText(Path.Combine(sync, "change-0"), "");
                 else
                 {
                     var start = process.StartInfo;
@@ -149,7 +173,7 @@ void Play(string scenario, int seconds)
             }
             for (int i = 0; i < count; i++)
             {
-                if (i == 0 && terminated && scenario == "loss") continue;
+                if (i == 0 && terminated && killedHost) continue;
                 var process = processes[i];
                 string copy = Path.Combine(roots[i], "game");
                 bool exited = process.HasExited;
@@ -207,19 +231,28 @@ void Play(string scenario, int seconds)
     }
 }
 
-if (args.Contains("--gate-resume") || args.Contains("--expedition"))
+if (args.Contains("--endurance")) Play("soak", 7500);
+else if (args.Contains("--gate-resume") || args.Contains("--expedition") || args.Contains("--ten"))
 {
     Play("galaxy", 240);
-    if (Environment.ExitCode == 0) Play(args.Contains("--expedition") ? "expedition" : "return-gate", 360);
+    if (Environment.ExitCode == 0) Play(args.Contains("--expedition") || args.Contains("--ten") ? "expedition" : "return-gate", 1050);
 }
 else if (args.Contains("--resume"))
 {
+    // To check an actual upgrade, create the save with an earlier build's
+    // matching plugin, API and probe. Switch only after all players exit.
     Play("save", 150);
-    if (Environment.ExitCode == 0) Play("resume", 150);
+    if (Environment.ExitCode == 0)
+    {
+        if (previous != null)
+            foreach (string root in roots)
+                InstallProbe(Path.Combine(root, "game", "BepInEx", "plugins"), current);
+        Play("resume", 150);
+    }
 }
 else
 {
-    string[] scenarios = { "lobby", "mission", "travel", "fleet", "campaign", "motion", "queue", "world", "hazards", "systems", "chat", "late", "migration", "restart", "loss", "combat",
+    string[] scenarios = { "lobby", "mission", "travel", "fleet", "campaign", "motion", "queue", "world", "hazards", "systems", "chat", "legacy", "abilities", "security", "solder", "decontaminate", "overload", "transport", "late", "migration", "transfers", "restart", "loss", "save-loss", "travel-loss", "combat",
         "equipment", "galaxy", "ending", "offline", "impaired", "recovery", "catchup", "soak", "terminal",
         "cameras", "solo-cameras" };
     var chosen = scenarios.SingleOrDefault(name => args.Contains("--" + name)) ?? "lobby";

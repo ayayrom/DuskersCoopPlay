@@ -123,6 +123,37 @@ public sealed partial class Probe
                 Check(fresh > trapIdentity && trap.Quantity == trapCharges - 1 && denied == 0, "Trap alias or charge");
                 if (!Together("replaced", deviceRoster + "/" + fresh)) return;
                 Log("Shared six drops " + deviceRoster + ", retrieval, replacement " + fresh + " and loose equipment");
+                if (index == 1)
+                {
+                    Issue("sensor 1 pickup");
+                    Issue("trap 1 pickup");
+                    Issue("lure 2 pickup");
+                    Issue("mine 2 pickup");
+                    Issue("stun 2 pickup");
+                }
+                Next();
+                break;
+            case 13:
+                if (results.Count != 12 || devices.Length != 2 || sensor == null || probe == null) return;
+                // SensorUpgrade.Pickup returns zero unconditionally in 1.205.
+                Check(denied == (index == 1 ? 1 : 0), "Sensor denial must stay private");
+                if (!Together("recoverables")) return;
+                if (Host)
+                {
+                    one.Native.MoveToPosition(probe.Native.transform.position);
+                    one.Native.CurrentRoom = probe.Room.Native;
+                }
+                Next();
+                break;
+            case 14:
+                if (Vector3.Distance(one.Position, probe.Native.transform.position) > 0.4f || !Together("near-probe")) return;
+                if (index == 1) Issue("probe 1 pickup");
+                Next();
+                break;
+            case 15:
+                if (devices.Length != 1 || sensor == null || probe != null || results.Count != 13) return;
+                if (!Together("devices-returned", string.Join("|", results.ToArray()))) return;
+                Log("Recovered trap, lure, mine, stun and probe. Sensor remained deployed.");
                 Finish("PASS");
                 break;
         }

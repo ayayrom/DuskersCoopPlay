@@ -11,6 +11,7 @@ namespace CoopPlay
     {
         WorldFrame previous;
         int applied, missedEvents;
+        string reportedMapIssue;
         float nextRequest, nextAudit;
         byte[] savedFleet, savedProgress;
         public int Divergences { get; private set; }
@@ -21,6 +22,7 @@ namespace CoopPlay
             previous = null;
             applied = missedEvents = Divergences = 0;
             savedFleet = savedProgress = null;
+            reportedMapIssue = null;
             nextRequest = nextAudit = 0;
             Reason = null;
         }
@@ -41,18 +43,29 @@ namespace CoopPlay
         public void CaptureMap(LocalPlayer player)
         {
             previous = null;
+            reportedMapIssue = null;
             savedFleet = FleetFrame.Capture(player);
             savedProgress = Progress();
             nextAudit = Time.realtimeSinceStartup + 1;
         }
 
-        public void CheckMap(Session game, LocalPlayer player)
+        public void CheckMap(Session game, LocalPlayer player, bool replacing = false)
         {
             float now = Time.realtimeSinceStartup;
-            if (savedFleet == null || now < nextAudit || !game.AllReady || Travel.IsMoving) return;
+            if (savedFleet == null || !replacing && now < nextAudit || !game.AllReady || Travel.IsMoving) return;
             nextAudit = now + 1;
-            if (!Protocol.Matches(FleetFrame.Capture(player), savedFleet)) Repair(game, "Fleet mismatch");
-            else if (!Protocol.Matches(Progress(), savedProgress)) Repair(game, "Chart or objective mismatch");
+            string issue = !Protocol.Matches(FleetFrame.Capture(player), savedFleet) ? "Fleet mismatch" :
+                !Protocol.Matches(Progress(), savedProgress) ? "Chart or objective mismatch" : null;
+            if (issue == null) return;
+            if (!replacing)
+            {
+                if (Repair(game, issue)) reportedMapIssue = issue;
+                return;
+            }
+            // A periodic checkpoint may repair drift before the next audit
+            // or during the request cooldown. Record it without another fetch.
+            if (reportedMapIssue != issue) Divergences++;
+            Reason = issue;
         }
 
         public bool CheckMission(Session game, WorldFrame frame, GameSync sync, RoomHandle[] rooms, DoorHandle[] doors)
@@ -60,6 +73,7 @@ namespace CoopPlay
             bool full = game.FullUpdates != applied;
             applied = game.FullUpdates;
             savedFleet = savedProgress = null;
+            reportedMapIssue = null;
             var reference = previous;
             previous = frame;
             if (full || reference == null || reference.Dock != frame.Dock || !reference.Started) return true;

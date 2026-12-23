@@ -12,6 +12,7 @@ public sealed partial class Probe
 {
     int resyncs, updates, soakMinute;
     int verifiedMinutes;
+    readonly int soakMinutes = Environment.GetEnvironmentVariable("COOP_ENDURANCE") == "1" ? 120 : 60;
     float savedHealth, highestLatency;
     bool originalScanner;
     float frozenAt;
@@ -229,15 +230,15 @@ public sealed partial class Probe
             int minute = (int)(seconds / 60);
             // Cycle through the three seats and schematic view. Between
             // handoffs rotate briefly, then hold the view at rest.
-            int seat = (Session.Slot + Math.Min(minute, 59)) % 4;
-            if (minute < 60 && minute == soakMinute)
+            int seat = (Session.Slot + Math.Min(minute, soakMinutes - 1)) % 4;
+            if (minute < soakMinutes && minute == soakMinute)
             {
                 if (Host) Issue("close all");
                 Focus(seat);
                 soakMinute++;
             }
             buttons = seat != 0 && seconds % 60 >= 5 && seconds % 60 < 7 ? (minute % 2 == 0 ? 4 : 8) : 0;
-            if (seconds % 60 > 15 && minute < 60)
+            if (seconds % 60 > 15 && minute < soakMinutes)
             {
                 Check(results.Count == soakMinute && denied == 0, "Event count at minute " + minute);
                 if (seat != 0) Check(Session.Pilots.Owner(seat) == Session.Slot, "Pilot lost at minute " + minute);
@@ -255,9 +256,9 @@ public sealed partial class Probe
                     "  world checks " + verifiedMinutes +
                     "  managed MiB " + GC.GetTotalMemory(false) / (1024 * 1024));
             }
-            if (seconds < 3600) return;
-            Check(soakMinute == 60 && results.Count == 60 && denied == 0, "Outstanding commands");
-            Check(verifiedMinutes == 60, "Missing world comparisons");
+            if (seconds < soakMinutes * 60) return;
+            Check(soakMinute == soakMinutes && results.Count == soakMinutes && denied == 0, "Outstanding commands");
+            Check(verifiedMinutes == soakMinutes, "Missing world comparisons");
             double rate = (Session.TickNumber - initialTick) / seconds;
             Check(rate >= 30 && rate <= 60, "Average update rate outside 30–60 Hz");
             Focus(0);
@@ -266,7 +267,7 @@ public sealed partial class Probe
         }
         if (Session.Pilots.Owner(1) >= 0 || Session.Pilots.Owner(2) >= 0 || Session.Pilots.Owner(3) >= 0 ||
             !Together("soak-end", string.Join("|", results.ToArray()))) return;
-        Log("Uninterrupted for " + seconds.ToString("0.00") + " real seconds, 60 shared results and no reconnect");
+        Log("Uninterrupted for " + seconds.ToString("0.00") + " real seconds, " + soakMinutes + " shared results and no reconnect");
         Finish("PASS");
     }
 }

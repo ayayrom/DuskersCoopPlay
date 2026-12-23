@@ -77,9 +77,17 @@ internal static class RecoveryTests
             catch (IOException error) when (error.Message.Contains(reason)) { Exit(game); }
         }
         var host = Connect(1);
+        Until(() => host.Connected);
+        for (int i = 0; i < 70; i++)
+        {
+            host.Tick(time += 1, () => default, null, null);
+            if (!host.Say("Message " + i)) throw new Exception("Valid chat refused");
+        }
         var a = Connect(2);
         var b = Connect(3);
         Until(() => games.All(g => g.Count == 3));
+        if (!games.All(g => g.Chat.Length == 64 && g.Chat[0] == "Operator1 > Message 6" &&
+            g.Chat[63] == "Operator1 > Message 69")) throw new Exception("Unbounded or missing chat history");
         host.Start(77);
         host.Begin(Stage.Map, 4);
         host.SetSnapshot([55]);
@@ -112,13 +120,27 @@ internal static class RecoveryTests
         Until(() => a.Hosting && games.All(g => g.AllReady && g.Generation == 2 && g.HostSlot == a.Slot));
         if (!a.RestartMission || a.Stage != Stage.Boarding || b.Hosting) throw new Exception("Wrong fallback");
         Reject(4, "Removed");
+        if (a.Reservation(0) != "Operator1" || b.Reservation(0) != null)
+            throw new Exception("Reservation permissions");
         host = Connect(1);
         Until(() => games.All(g => g.Count == 3 && g.AllReady));
         if (host.Slot != 0 || host.Hosting) throw new Exception("Returning former host");
         Exit(a);
         hub.Owner = 3;
         Until(() => b.Hosting && games.All(g => g.Generation == 3 && g.AllReady && g.HostSlot == b.Slot));
+        if (!b.Remove(a.Slot) || b.Reservation(a.Slot) != null)
+            throw new Exception("Offline reservation retained");
+        Exit(b);
+        hub.Owner = 1;
+        host.RestoreFrame[0] ^= 1;
+        try
+        {
+            host.Tick(time += .02f, () => default, null, null);
+            throw new Exception("Promoted from a corrupt checkpoint");
+        }
+        catch (InvalidDataException e) when (e.Message.Contains("Damaged campaign")) { }
+        if (host.Hosting) throw new Exception("Corrupt state accepted");
         foreach (var game in games) game.Dispose();
-        Console.WriteLine("Map admission, restart, exclusion, host loss, former host rejoin and second transfer passed.");
+        Console.WriteLine("Map admission, restart, exclusion, host loss, former host rejoin, second transfer and corrupt checkpoint rejection passed.");
     }
 }

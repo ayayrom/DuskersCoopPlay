@@ -174,6 +174,7 @@ namespace CoopPlay
                     text += "\n" + game.Players[i] + (i == game.HostSlot ? " [HOST]" : "") + "   " + labels[(int)game.Views[i]];
             if (!game.Hosting && game.Stage == Stage.Map && game.Views[game.HostSlot] != CrewView.Travel)
                 text += "\n[F] Follow Host   " + (game.FollowHost ? "ON" : "OFF");
+            if (game.Hosting && game.StableMap) text += "\n[F6] Crew   " + (game.Open ? "OPEN" : "CLOSED");
             GUI.Box(new Rect(Screen.width - 294, 6, 288, 48 + game.Count * 17), text);
         }
     }

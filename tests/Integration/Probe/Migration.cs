@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Linq;
 using CoopPlay;
 using DuskersAPI;
 using HarmonyLib;
@@ -16,7 +17,7 @@ public sealed partial class Probe
         public TestRelay(Probe probe) { this.probe = probe; }
         public IntPtr Local => new IntPtr(probe.index + 1);
         public IntPtr Owner { get; private set; }
-        public bool Present(string identity) => identity != "test-1" || probe.scenario != "loss" || !probe.Seen("change");
+        public bool Present(string identity) => identity != "test-1" || !probe.MapLoss && probe.scenario != "loss" || !probe.Seen("change");
         bool restarted;
         public string Member(IntPtr peer) => "test-" + peer;
         public bool Tick()
@@ -27,7 +28,8 @@ public sealed partial class Probe
                 Array.Clear(sent, 0, sent.Length);
                 Array.Clear(received, 0, received.Length);
             }
-            Owner = new IntPtr(probe.Seen("change") ? 2 : 1);
+            Owner = new IntPtr(probe.Seen("extract-owner") ? 1 : probe.Seen("combat-owner") ? 2 :
+                probe.Seen("board-owner") ? 1 : probe.Seen("change") ? 2 : 1);
             return true;
         }
 
@@ -75,6 +77,131 @@ public sealed partial class Probe
         }
     }
 
+    bool MapLoss => scenario == "travel-loss" || scenario == "save-loss";
+
+    [HarmonyPatch(typeof(RetryableFileWriter), "WriteAllText")]
+    static class SaveLoss
+    {
+        internal static bool armed;
+        static void Prefix(string __0)
+        {
+            if (!armed || !__0.StartsWith(GameFileHelper.GetBaseGameFileLocation(), StringComparison.OrdinalIgnoreCase))
+                return;
+            armed = false;
+            Log("At native save write boundary");
+            SimulatedLobby.current.Mark("terminate");
+            System.Threading.Thread.Sleep(5000);
+            throw new Exception("Runner did not interrupt save");
+        }
+    }
+
+    void InterruptMap()
+    {
+        if (Session == null || !Session.AllReady || Maps.SelectedShip == null) return;
+        if (step == 4)
+        {
+            if (Session.RestoreFrame == null || !Together("before-interruption", SaveKey())) return;
+            original = SaveKey();
+            Next();
+            return;
+        }
+        if (Host)
+        {
+            if (Seen("terminate")) return;
+            if (scenario == "save-loss")
+            {
+                SaveLoss.armed = true;
+                GlobalSettings.GameState.ThePlayer.MyShip.Name = "Uncommitted";
+                UniverseSaveFile.Save("COOP_TEST", true);
+                return;
+            }
+            GameSaveFile.Save("MSG_DJ", true);
+            GameSaveFile.Save("HNT_DISABLE", true);
+            var ship = Travel.Routes(false, true).OrderBy(x => x.Days).First().Destination;
+            Ok(Maps.Select(ship));
+            Ok(Travel.Visit(ship));
+            Check(Travel.IsMoving, "No active trip to interrupt");
+            Mark("terminate");
+            return;
+        }
+        if (Session.Generation != 2 || Session.Count != count - 1 || Travel.IsMoving) return;
+        Check(Session.Hosting == (index == 1), "Incorrect map owner");
+        Check(SaveKey() == original, "Changed map state " + SaveKey() + " vs " + original);
+        Mark("map-loss-verified");
+        for (int i = 1; i < count; i++) if (!Seen("map-loss-verified", i)) return;
+        Log("Recovered exact pre-interruption fleet and balances");
+        Finish("PASS");
+    }
+
+    // A generation barrier uses the original process index only as test
+    // coordinator. All campaign actions below run on the current owner.
+    void Transfers()
+    {
+        if (Session == null || Session.Count != count || !Session.AllReady && step != 10 || Session.Restoring) return;
+        int generation = Session.Generation;
+        if (generation > 1)
+            Check(Session.Hosting == (index == (generation - 1) % 2), "Multiple or incorrect hosts");
+        string state = Campaign.UniverseSeed + "/" + Session.Ship;
+        switch (step)
+        {
+            case 4:
+                if (Session.RestoreFrame == null || !Together("stable", state)) return;
+                original = state;
+                if (Host) Mark("change");
+                Next();
+                break;
+            case 5:
+                if (generation != 2 || Session.Stage != Stage.Map || Maps.SelectedShip == null ||
+                    !Together("map-restored", state)) return;
+                Check(state == original, "Map recovery changed dock");
+                if (Session.Hosting) Ok(Boarding.Open());
+                Next();
+                break;
+            case 6:
+                if (!Boarding.Preparing || Session.Stage != Stage.Boarding || !Together("board-first", state)) return;
+                if (Host) Mark("board-owner");
+                Next();
+                break;
+            case 7:
+                if (generation != 3 || !Boarding.Preparing || !Together("board-restored", state)) return;
+                Check(state == original, "Boarding recovery changed dock");
+                if (Session.Hosting) Ok(Boarding.Ready(true));
+                Next();
+                break;
+            case 8:
+                if (!GlobalSettings.MissionStarted || !World.IsLoaded || !Together("flight", state)) return;
+                if (Host) Mark("combat-owner");
+                Next();
+                break;
+            case 9:
+                if (generation != 4 || !GlobalSettings.MissionStarted || !World.IsLoaded ||
+                    !Together("combat-restored", state)) return;
+                Check(state == original, "Mission recovery changed dock");
+                if (Session.Hosting)
+                {
+                    GameSaveFile.Save("MSG_DJ", true);
+                    GameSaveFile.Save("HNT_DISABLE", true);
+                    var result = MissionControl.Extract();
+                    if (!result.Succeeded && !Dialogs.Visible) result = MissionControl.Extract();
+                    Check(DungeonManager.Instance.IsExiting, "Extraction failed " + result.Reason);
+                }
+                Next();
+                break;
+            case 10:
+                if (!AllObserved("extract-first", Session.Stage == Stage.Exiting)) return;
+                if (Host) Mark("extract-owner");
+                Next();
+                break;
+            case 11:
+                if (generation != 5 || !GlobalSettings.MissionStarted || !World.IsLoaded ||
+                    !Together("extract-restored", state)) return;
+                Check(state == original, "Extraction fallback changed dock");
+                Log("Map, boarding, mission and extraction ownership changes completed");
+                Finish("PASS");
+                break;
+        }
+    }
+
     string original;
     void Migration()
     {
@@ -82,8 +209,34 @@ public sealed partial class Probe
         {
             original = Campaign.UniverseSeed + "/" + Session.Ship + "/" + World.Rooms.Length + "/" + World.Doors.Length;
             if (!Together("initial", original)) return;
-            if (Host && scenario == "migration") Mark("change");
+            if (scenario == "loss")
+            {
+                var drone = World.FindDrone(1);
+                if (!Seen("before-hit", index)) initialHealth = drone.Health;
+                if (!Together("before-hit", initialHealth.ToString())) return;
+                if (Host)
+                {
+                    var room = Array.Find(World.Rooms, r => !r.IsBoardingVessel);
+                    Ok(Enemies.Spawn(EnemyKind.PatrolBot, room, out patrol));
+                }
+            }
+            else if (Host && scenario == "migration") Mark("change");
             else if (Host) Mark("terminate");
+            Next();
+            return;
+        }
+        if (scenario == "loss" && step == 8)
+        {
+            if (Host && !Seen("shot"))
+            {
+                if (patrol.Brain == null) return;
+                patrol.Native.AttackTarget(World.FindDrone(1).Native, 7, true);
+                Mark("shot");
+            }
+            var health = World.FindDrone(1).Health;
+            if (health != initialHealth - 7 || !Together("damaged", health.ToString())) return;
+            Log("Patrol hit before host loss, HP " + health);
+            if (Host) Mark("terminate");
             Next();
             return;
         }
@@ -108,6 +261,8 @@ public sealed partial class Probe
         Check(original == restored, "Different regenerated ship " + restored + " vs " + original);
         Check(File.Exists(Path.Combine(GameFileHelper.GetBaseGameFileLocation(), "hosted.txt")) == Session.Hosting,
             "Wrong save owner");
+        if (scenario == "loss")
+            Check(World.FindDrone(1).Health == initialHealth, "Post-boarding damage survived fallback");
         Mark("restored", restored);
         for (int i = scenario == "loss" ? 1 : 0; i < count; i++)
             if (!Seen("restored", i)) return;

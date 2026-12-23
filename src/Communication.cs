@@ -25,15 +25,30 @@ namespace CoopPlay
             return true;
         }
 
+        internal string Reservation(int slot) => Hosting && slot >= 0 && slot < states.Length ? states[slot]?.Name : null;
+
         public bool Remove(int slot)
         {
-            if (!Hosting || slot == HostSlot || slot < 0 || slot >= Players.Length || Players[slot] == null) return false;
+            if (Reservation(slot) == null || slot == HostSlot) return false;
+            var identity = states[slot].Identity;
+            if (identity != null)
+            {
+                if (removed.Count >= 1024) return false;
+                removed.Add(identity);
+            }
             var peer = peers.Find(p => p.Name != null && p.Slot == slot);
-            if (peer == null) return false;
-            var identity = Relay?.Identity(peer.Link);
-            if (identity != null) removed.Add(identity);
-            Drop(peer, clock);
+            if (peer != null)
+            {
+                if (!peer.Busy)
+                {
+                    peer.Write(Packet.Rejected, w => w.Display("Removed from this session."));
+                    try { peer.Flush(); } catch (Exception error) when (SocketFailure(error)) { }
+                }
+                Drop(peer, clock);
+            }
             states[slot] = null;
+            expected &= ~(1 << slot);
+            nextWrite = 0;
             return true;
         }
 

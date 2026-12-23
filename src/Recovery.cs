@@ -108,6 +108,7 @@ namespace CoopPlay
         {
             w.Write(Generation);
             w.Write(expected != 0);
+            w.Write(Relay?.Owner != null);
             if (Relay?.Owner == null) return;
             foreach (var state in states)
             {
@@ -125,6 +126,8 @@ namespace CoopPlay
         {
             if (r.ReadInt32() != Generation) throw new InvalidDataException("Invalid authority generation.");
             expected = r.ReadBoolean() ? 1 : 0;
+            if (r.ReadBoolean() != (Relay?.Owner != null))
+                throw new InvalidDataException("Use matching EOS helpers for private play.");
             if (Relay?.Owner == null) return;
             for (int i = 0; i < states.Length; i++)
             {

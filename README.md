@@ -1,11 +1,13 @@
-# CoopPlay 1.0.0
+# CoopPlay 1.1.0
+
+This Windows candidate is for local testing. Steam and Epic interoperability and live EOS host transfers remain unverified.
 
 Play a shared Duskers campaign with up to four operators. Everyone can manage the fleet, fly drones and use their own map and cameras. The host runs the simulation, controls travel, boarding and extraction, and owns the save.
 
 ## Install
 
 1. Close Duskers. Install BepInEx 5 and DuskersAPI 1.0.0 for Duskers 1.205 on each machine. Use the same builds and gameplay mods. For builds without Steamworks, use the adjacent DuskersAPI checkout with the optional Steam stats check.
-2. Keep one copy of the plugin at `BepInEx/plugins/CoopPlay/CoopPlay.dll`. Protocol 14 requires matching versions.
+2. Keep one copy of the plugin at `BepInEx/plugins/CoopPlay/CoopPlay.dll`. Protocol 15 requires matching versions.
 3. Launch Duskers and check F3 for both plugins. If you use a named plugin selection, enable both and restart.
 
 For the Windows ZIP, install BepInEx 5 x86 first. Extract both folders beside `Duskers.exe`. The ZIP includes the API, profile patcher, EOS game client configuration, helper and a private x64 .NET 10 runtime. Keep the configuration private. See [EOS setup and release checks](native/README.md). Live Steam and Epic interoperability still needs verification. LAN works without the SDK.
@@ -24,7 +26,7 @@ Check the roster. The host starts a new campaign with **S** or resumes the displ
 
 Choose **Chat** or press **F4** in the lobby, on the map or during boarding. In a mission type `say I found a generator in room 5`. Chat keeps the last 64 messages in order for the session. The prompt shows the latest four. Wait at least 0.75 seconds between messages. Use plain text up to 160 characters and 240 UTF-8 bytes.
 
-In the lobby the host can press **O** to close or reopen admission and select another operator to see round-trip time or confirm removal. Removal blocks that EOS identity for this session. LAN has no authenticated identity to block.
+In the lobby the host can press **O** to close or reopen admission and select another operator to see round-trip time or confirm removal. On a stable campaign map the host can press **F6** for the roster. Enter **O** to toggle admission or **REMOVE 2** to release seat 2, including an offline reservation. Removal blocks that EOS identity for this session. LAN has no authenticated identity to block.
 
 ### Mod developers
 
@@ -96,6 +98,12 @@ The first suite uses loopback TCP and a simulated ordered packet relay without l
 Choose one scenario per invocation. The default covers the lobby. Use `--late`, `--chat`, `--migration`, `--restart`, `--loss`, `--travel`, `--galaxy`, `--gate-resume`, `--fleet`, `--resume`, `--mission`, `--motion`, `--queue`, `--world`, `--hazards`, `--systems`, `--combat`, `--equipment`, `--terminal`, `--campaign`, `--ending`, `--offline`, `--recovery`, `--catchup`, `--impaired` or `--soak`. Use `--fleet --four` to exercise four independent panels, competing purchases and forced boarding. Use `--resume` to verify a guest repair, purchase and equipment change after restarting. Add `--no-steam` to hide two optional Steam types inside the runner's disposable game copies. The catch-up test stalls a guest during play and disconnects them during extraction and travel. The impaired link uses a private loopback relay with delayed and dropped datagrams. The stability test runs for a real hour. All of these scenarios run on one machine.
 
 The migration, process restart and host loss scenarios replace the EOS service with local ordered mailboxes and simulated membership. They run the ordinary relay transport and game code. The restart and loss tests terminate one isolated game process during a mission.
+
+Use `--abilities` for successful guest commands and private rejection checks across every shared order. The `--security`, `--transport`, `--solder`, `--overload` and `--decontaminate` scenarios exercise separate native installations. Use `--legacy` for targeted repair and swarm turret checks with test-only upgrade definitions. Use `--transfers` for ownership changes on the map, in boarding, during a mission and in extraction. Use `--travel-loss` and `--save-loss` to interrupt the isolated host during travel and at the native save-write boundary.
+
+For an upgrade test, set `COOP_TEST_SAVE_BUILD` to an earlier runner's `validation` directory and run `--resume`. The runner creates a campaign with the old plugin, API and probe, restarts the games with the current build and compares the saved state. Omit the variable for a same-version restart.
+
+Use `--endurance --four` for a two-hour local check with rotating pilots, a shared order and a world comparison each minute. Use `--ten` for ten consecutive boarding and extraction cycles after a gate crossing and restart.
 
 Use `--expedition` to cross a stargate, close all games, resume from the other side and test three generated derelicts using the game's normal generation settings.
 

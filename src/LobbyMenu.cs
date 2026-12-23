@@ -241,6 +241,31 @@ namespace CoopPlay
             else Screens.Notify(mod, text, 5);
         }
 
+        internal void ManageCrew()
+        {
+            var game = session;
+            if (game == null || !game.Hosting || !game.StableMap || Dialogs.Visible) return;
+            var names = new string[game.Players.Length];
+            string text = game.Open ? "O to close admission" : "O to reopen admission";
+            for (int i = 0; i < names.Length; i++)
+            {
+                names[i] = game.Reservation(i);
+                if (names[i] == null || i == game.HostSlot) continue;
+                text += "\n" + (i + 1) + "   " + names[i] + "   " + (game.Players[i] == null ? "reserved" :
+                    (game.Latency(i) * 1000).ToString("0") + " ms RTT");
+            }
+            Prompt(text + "\nEnter REMOVE and a seat number to release it.", "", 8, KeyCode.F6, value =>
+            {
+                if (session != game || !game.Hosting || !game.StableMap) return;
+                if (string.Equals(value, "O", StringComparison.OrdinalIgnoreCase)) game.SetOpen(!game.Open);
+                else if (value.StartsWith("REMOVE ", StringComparison.OrdinalIgnoreCase) &&
+                    int.TryParse(value.Substring(7), out var number) && number >= 1 && number <= names.Length &&
+                    names[number - 1] == game.Reservation(number - 1) && game.Remove(number - 1))
+                    Screens.Notify(mod, "Seat released.");
+                else Screens.Notify(mod, "No change. Check the roster.");
+            });
+        }
+
         internal void OpenChat()
         {
             var game = session;

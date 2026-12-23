@@ -467,6 +467,8 @@ namespace CoopPlay
                 player.CurrentStarSystem.InternalId == frame.SystemId &&
                 (frame.Dock == 0 || player.CurrentDockedDungeon.InternalId == frame.Dock))
             {
+                if (!moving && !board && appliedRevision == game.FleetRevision)
+                    Checks.CheckMap(game, player, true);
                 pendingFleet.Chart.Apply();
                 if (appliedRevision != game.FleetRevision || !Protocol.Matches(FleetFrame.Capture(player), appliedFleet))
                 {

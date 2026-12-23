@@ -159,7 +159,7 @@ public sealed partial class Probe
                     Next();
                     return;
                 }
-                if (trip == 3)
+                if (trip == (Environment.GetEnvironmentVariable("COOP_TEN") == "1" ? 10 : 3))
                 {
                     if (Together("finish")) Finish("PASS");
                     return;

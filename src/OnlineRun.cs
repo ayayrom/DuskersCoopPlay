@@ -25,6 +25,7 @@ namespace CoopPlay
             mod.Patch(typeof(MainProfile));
             mod.Patch(typeof(StartingShips));
             mod.Patch(typeof(MissionSeed));
+            mod.Patch(typeof(ReceiverPlacement));
             ShipGeneration.Configuring.Subscribe(mod, rules =>
             {
                 if (!Active) return;
@@ -70,6 +71,44 @@ namespace CoopPlay
                     yield return instruction;
                     if (instruction.Calls(ticks))
                         yield return CodeInstruction.Call(typeof(StartingShips), nameof(SharedTicks));
+                }
+            }
+        }
+
+        // The native receiver lottery uses scene instance order and the
+        // current global RNG after loot generation. Both differ between PCs.
+        [HarmonyPatch(typeof(DungeonManager), "PlaceTransporterReceivers")]
+        static class ReceiverPlacement
+        {
+            static System.Random stream;
+            static void Prefix()
+            {
+                stream = Active ? new System.Random(seed ^ GlobalSettings.GameState.ThePlayer.CurrentDockedDungeon.InternalId) : null;
+            }
+
+            static int Range(int low, int high) => stream == null ? UnityEngine.Random.Range(low, high) :
+                high <= low ? low : stream.Next(low, high);
+
+            static UnityEngine.Object[] Ordered(UnityEngine.Object[] objects)
+            {
+                if (stream == null) return objects;
+                var rooms = DungeonManager.Instance.rooms;
+                int Index(UnityEngine.Object item) => Array.IndexOf(rooms,
+                    item is RoomItem device ? device.roomLocation : item as Room);
+                Array.Sort(objects, (a, b) => Index(a).CompareTo(Index(b)));
+                return objects;
+            }
+
+            static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions)
+            {
+                var range = AccessTools.Method(typeof(UnityEngine.Random), "Range", new[] { typeof(int), typeof(int) });
+                var find = AccessTools.Method(typeof(UnityEngine.Object), "FindObjectsOfType", new[] { typeof(Type) });
+                foreach (var instruction in instructions)
+                {
+                    if (instruction.Calls(range))
+                        instruction.operand = AccessTools.Method(typeof(ReceiverPlacement), nameof(Range));
+                    yield return instruction;
+                    if (instruction.Calls(find)) yield return CodeInstruction.Call(typeof(ReceiverPlacement), nameof(Ordered));
                 }
             }
         }

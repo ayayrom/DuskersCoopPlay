@@ -164,6 +164,13 @@ namespace CoopPlay
             for (int i = 1; i < words.Length; i++)
             {
                 string token = words[i];
+                // Native tow IDs can include spaces, for example Remote Power_2.
+                // Resolve the entire name locally before sending an equipment ID.
+                if (order == Order.Tow && target != null)
+                {
+                    target += " " + token;
+                    continue;
+                }
                 if (int.TryParse(token, out int value))
                 {
                     if (value < 1 || value > 1024) return "Invalid drone or slot number.";
