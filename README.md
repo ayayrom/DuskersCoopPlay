@@ -8,7 +8,7 @@ Play a shared Duskers campaign with up to four operators. Everyone can manage th
 2. Keep one copy of the plugin at `BepInEx/plugins/CoopPlay/CoopPlay.dll`. Protocol 9 requires matching versions.
 3. Launch Duskers and check F3 for both plugins. If you use a named plugin selection, enable both and restart.
 
-**Private online play requires a configured EOS product and native libraries.** See [native setup and release checks](native/README.md). Live Steam and Epic interoperability still needs verification. LAN works without the SDK.
+**Private online play requires a configured EOS product.** On Windows install the x64 .NET 10 runtime and place the published `CoopPlayEOS` folder beside `Duskers.exe`. See [EOS setup and release checks](native/README.md). Live Steam and Epic interoperability still needs verification. LAN works without the SDK.
 
 ## Connect
 

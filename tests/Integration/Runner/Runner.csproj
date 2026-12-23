@@ -13,6 +13,7 @@
     <Compile Include="../../../../DuskersAPI/tests/Integration/Runner/GameLaunch.cs" />
     <Reference Include="Mono.Cecil" HintPath="$(_GameRoot)BepInEx/core/Mono.Cecil.dll" />
     <AssemblyMetadata Include="Game" Value="$(_GameRoot)" />
+    <AssemblyMetadata Include="EosHelper" Value="$(MSBuildProjectDirectory)/../../../bin/$(Configuration)/net35/CoopPlayEOS" />
     <AssemblyMetadata Include="Work" Value="$(MSBuildProjectDirectory)/../../../obj/games" />
   </ItemGroup>
   <Target Name="BuildProbe" BeforeTargets="Build">

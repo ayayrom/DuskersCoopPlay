@@ -1,19 +1,24 @@
 # Private play deployment
 
-The Unity plugin targets .NET Framework 3.5. Its C entry points are built separately against Epic's native Online Services SDK. The SDK binaries, developer product and credentials are external dependencies. This source tree alone supports LAN and simulated relay tests.
+## Windows
 
-## Build
+The 32-bit Unity plugin runs on .NET Framework 3.5. It launches a 64-bit helper for each private session. The helper loads Epic's C# bindings and native Windows library. Configuration and packets travel over redirected process pipes. The helper receives no credentials on the command line and opens no local TCP listener. Each player needs the x64 .NET 10 runtime. LAN works without the helper.
 
-Use a desktop EOS SDK with Connect Device ID, lobby ID overrides, JoinLobbyById, and forced P2P relays. Choose a library matching the **game process** architecture. The Windows Duskers fixture used for local tests is x86. A 64-bit-only SDK cannot be loaded into that executable.
-
-For a Windows x86 build with CMake and Visual Studio C tools, run from CoopPlay
+Build with the .NET 10 SDK on x64 Windows. Extract the EOS C# SDK next to the CoopPlay checkout as `EOS-SDK-CSharp-61511980-Release-v1.20.1.3`. For a different location, append `-p:EosSdkRoot="C:/path/to/SDK"` to the publish command, pointing at the directory containing `Source` and `Bin`. Run from CoopPlay with the game libraries available.
 
 ```powershell
-cmake -S native -B obj/eos -A Win32 -DEOS_SDK="C:/path/to/SDK"
-cmake --build obj/eos --config Release
+dotnet build -c Release
+dotnet publish eos -c Release --no-self-contained -o bin/Release/net35/CoopPlayEOS
+dotnet run -c Release --project tests/Integration/Runner -- --eos-check --no-steam --four
 ```
 
-Place `CoopPlayEOS.dll` and its matching `EOSSDK-Win32-Shipping.dll` beside the game executable. Keep the managed plugin in its ordinary BepInEx folder. Other platforms need their own compatible native build and loader path. Do not overwrite an existing storefront SDK with an incompatible version.
+The optional test uses isolated copies of Duskers and placeholder settings. It loads EOS, creates a platform, sets and reads back forced relays, and sends 257 full-size frames and a close message through each process pipe. It skips device creation and login. The players then exercise the ordinary LAN scenario.
+
+Install `bin/Release/net35/CoopPlay.dll` in `BepInEx/plugins/CoopPlay/`. Copy the entire published `CoopPlayEOS` directory beside `Duskers.exe`. Keep the helper outside BepInEx's plugin directory. Leave the storefront's own libraries in place. SDK sources and published binaries stay out of source control.
+
+## Other platforms
+
+The plugin uses the C bridge in this directory on non-Windows systems. Use CMake with `-DEOS_SDK=/path/to/SDK` and a matching native C SDK with `Include`, `Lib` and `Bin`. Build for the game process architecture. Place the bridge and EOS shared library on the game's loader path. This path still needs platform testing.
 
 ## Configure
 
@@ -36,7 +41,7 @@ The plugin checks [forced relays](https://dev.epicgames.com/docs/api-ref/enums/e
 
 ## Release checks still required
 
-1. Build and load the native bridge against the selected SDK on each supported architecture. Verify device creation, repeat login, token renewal, lobby creation, teardown and rejoin.
+1. Run the offline check on Windows and verify the native bridge on other supported architectures. With the deployment configured, test device creation, repeat login, token renewal, lobby creation, teardown and rejoin.
 2. Host on Steam and join on Epic, then reverse roles. Check the roster limit, incorrect passwords, a large resumed campaign, mandatory boarding and automatic reconnect during a mission.
 3. Test Steam invitations with the recipient in the main menu and with the game closed. Verify the code is prefilled and password entry remains local.
 4. Confirm the negotiated connection type is relayed. Disable relay access in a controlled test and check that no peer address is contacted directly and no TCP listener starts. Restore access and verify reconnect or an explicit error.

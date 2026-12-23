@@ -50,6 +50,14 @@ void Prepare(string scratch)
     foreach (string file in new[] { "DuskersAPI.dll", "CoopPlay.dll", "CoopPlayVerification.dll" })
         File.Copy(Path.Combine(AppContext.BaseDirectory, "validation", file), Path.Combine(plugins, file));
 
+    if (args.Contains("--eos-check"))
+    {
+        string helper = Setting("EosHelper");
+        string destination = Directory.CreateDirectory(Path.Combine(copy, "CoopPlayEOS")).FullName;
+        foreach (var file in Directory.GetFiles(helper))
+            File.Copy(file, Path.Combine(destination, Path.GetFileName(file)));
+    }
+
     // Exercise startup without the storefront bindings in the isolated copy.
     // This simulates missing types, not an authenticated Epic client.
     if (args.Contains("--no-steam"))
@@ -96,6 +104,7 @@ void Play(string scenario, int seconds)
         {
             string copy = Path.Combine(root, "game");
             var start = launch.Start(copy, root, args.Contains("--graphics"));
+            start.Environment["COOP_EOS_CHECK"] = args.Contains("--eos-check") ? "1" : "0";
             start.Environment["COOP_SCENARIO"] = scenario;
             start.Environment["COOP_FAST"] = args.Contains("--fast") ? "1" : "0";
             start.Environment["COOP_PLAYER"] = processes.Count.ToString();

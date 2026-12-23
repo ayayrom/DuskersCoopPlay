@@ -23,7 +23,7 @@ namespace CoopPlay
 
         void Awake()
         {
-            foreach (string name in new[] { "ProductId", "SandboxId", "DeploymentId", "ClientId", "ClientSecret" })
+            foreach (string name in EosConfig.Keys)
                 Setting(name);
             mod = Mods.Register(this, "ayayrom", "Online co-op");
             Api.Ready.Subscribe(mod, version =>
@@ -70,7 +70,9 @@ namespace CoopPlay
                 else
                 {
                     code = hosting ? JoinCode.Generate() : JoinCode.Parse(code) ?? "";
-                    var relay = new EosNative(hosting, code, Setting);
+                    IRelay relay = Environment.OSVersion.Platform == PlatformID.Win32NT
+                        ? (IRelay)new EosProcess(Paths.GameRootPath, hosting, code, Setting)
+                        : new EosNative(hosting, code, Setting);
                     session = new Session(hosting, new RelayTransport(hosting, relay, now), playerName, password, now);
                 }
                 session.ReceivedSnapshot += sync.ReadSnapshot;

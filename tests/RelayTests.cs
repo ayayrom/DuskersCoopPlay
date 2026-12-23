@@ -45,6 +45,11 @@ internal static class RelayTests
         try { new EosNative(true, code, _ => ""); throw new Exception("Missing EOS configuration accepted."); }
         catch (IOException) { }
 
+        try { new EosProcess("", true, code, _ => ""); throw new Exception("Missing EOS configuration accepted."); }
+        catch (IOException e) { Check(e.Message.Contains("ProductId")); }
+        try { new EosProcess(Path.GetRandomFileName(), true, code, _ => "configured"); throw new Exception("Missing helper accepted."); }
+        catch (IOException e) { Check(e.Message.Contains("CoopPlayEOS")); }
+
         var a = new Endpoint(1);
         var b = new Endpoint(2);
         a.Other = b;

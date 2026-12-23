@@ -189,6 +189,38 @@ public sealed partial class Probe : BaseUnityPlugin
         catch (Exception error) { Finish("FAIL " + error); }
     }
 
+    static void CheckEos()
+    {
+        using (var relay = EosProcess.Preflight(Paths.GameRootPath))
+        {
+            // Cross the pipe buffer and batch boundaries. Reuse the same array
+            // as RelayTransport does and verify that no frame gets overwritten.
+            byte[] bytes = new byte[EosPipe.PacketSize];
+            var peer = new IntPtr(3);
+            int count = EosPipe.Batch * 2 + 1;
+            for (int i = 0; i < count; i++)
+            {
+                BitConverter.GetBytes(i).CopyTo(bytes, 0);
+                bytes[bytes.Length - 1] = (byte)i;
+                Check(relay.Send(peer, bytes, bytes.Length), "EOS queue full");
+            }
+            relay.Close(peer);
+            var timer = System.Diagnostics.Stopwatch.StartNew();
+            for (int i = 0; i <= count;)
+            {
+                Check(!relay.Tick(), "Offline EOS preflight entered a lobby");
+                Check(timer.ElapsedMilliseconds < 15000, "EOS preflight timed out");
+                int size = relay.Receive(out var sender, bytes);
+                if (size == 0) { System.Threading.Thread.Sleep(5); continue; }
+                Check(sender == peer, "EOS peer mismatch");
+                if (i == count) Check(size == -1, "EOS close missing");
+                else Check(size == bytes.Length && BitConverter.ToInt32(bytes, 0) == i &&
+                    bytes[bytes.Length - 1] == (byte)i, "EOS packet mismatch");
+                i++;
+            }
+        }
+    }
+
     void Lobby()
     {
         switch (step)
@@ -200,6 +232,11 @@ public sealed partial class Probe : BaseUnityPlugin
                 if (scenario == "ending") GameSaveFile.Save("COOP_VERIFY_PROFILE", 7351);
                 plugin = FindObjectOfType<CoopPlay.Plugin>();
                 Check(plugin != null, "Plugin missing");
+                if (Environment.GetEnvironmentVariable("COOP_EOS_CHECK") == "1")
+                {
+                    CheckEos();
+                    Log("EOS forced relay preflight passed from " + (IntPtr.Size * 8) + "-bit Unity");
+                }
                 Select(KeyCode.F9);
                 Check(GameMenus.Current.ActiveText == "Online Play", "Setup missing");
                 Check(Rows.Exists(row => row.Text?.underlyingMenuItem?.ShortcutKey == KeyCode.J), "Missing private play");
