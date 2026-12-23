@@ -136,8 +136,8 @@ There are no acceptance prompts, forced takeovers or inactivity timers. The curr
 - [x] Synchronize repairs, upgrades and fleet management.
 - [ ] Return everyone to the same campaign map.
 - [ ] Preserve all campaign changes when traveling to the next ship.
-- [ ] Host-authoritative campaign saves.
-- [ ] Multiplayer campaign resumption.
+- [x] Host-authoritative campaign saves.
+- [x] Multiplayer campaign resumption.
 
 ## Phase 9 — Network precision and reliability
 
@@ -176,7 +176,7 @@ There are no acceptance prompts, forced takeovers or inactivity timers. The curr
 - [ ] Combat and environmental synchronization.
 - [ ] High latency, jitter and packet loss.
 - [ ] Three consecutive synchronized missions.
-- [ ] Save and resume a shared campaign.
+- [x] Save and resume a shared campaign.
 - [ ] Complete an entire multiplayer campaign.
 - [ ] Verify singleplayer remains unaffected.
 
@@ -205,3 +205,5 @@ Checked items beyond the 0.2.1 baseline require multiplayer evidence. Each game 
 - `--travel` and `--travel --four` exercised guest map, travel and boarding attempts, then compared host selection on all three map levels, a local trip, a system jump, ship IDs and names, elapsed days and fuel. A second route checked a host-renamed stargate and two randomly named trade posts.
 
 - `--fleet` and `--fleet --four` compared the entire typed fleet snapshot and balances on arrival and after a host refit. The tests checked guest restrictions, ship hardware, a spare scanner, sensor charges and wear, a reserve slot, renaming, a last-moment repair and the persistent IDs and equipment of both deployed drones. The runner also rejects exceptions in Unity logs.
+
+- `--resume` ran two separate launches of both games. The host refitted the fleet and traveled to a second ship. Only the host could resume the saved campaign. The fresh guest matched the seed, galaxy, system, dock, renamed mothership, days, fuel, scrap, reserve drone, damage, item IDs, charges, use counts and cargo.

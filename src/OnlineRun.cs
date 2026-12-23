@@ -65,11 +65,13 @@ namespace CoopPlay
             }
         }
 
-        public static void Launch(int sharedSeed, bool guest)
+        public static void Launch(int sharedSeed, bool guest, CampaignSlot resume)
         {
             if (Active || GameMenus.Kind != MenuKind.Main) throw new InvalidOperationException("Return to the main menu.");
             seed = sharedSeed;
-            directory = Path.Combine(Path.Combine(ModdedRun.ProfileDirectory, "CoopPlay"), Guid.NewGuid().ToString("N"));
+            if (resume != null && (guest || seed != resume.Seed || !resume.Available()))
+                throw new IOException("The selected co-op campaign is unavailable.");
+            directory = resume?.Folder ?? Path.Combine(CampaignSlot.Root, Guid.NewGuid().ToString("N"));
             try
             {
                 if (GameFileHelper.GetBaseGameFileLocation() != directory)
@@ -77,6 +79,16 @@ namespace CoopPlay
                 GameFileHelper.EnsureGameFileDirectoriesExist();
                 GameSaveFile.ReInitSetting();
                 UniverseSaveFile.ReInitSetting();
+                UnityEngine.Random.seed = seed;
+                if (resume != null)
+                {
+                    if (UniverseSaveFile.Get("UNIVERSE_SEED", -1) != seed ||
+                        string.IsNullOrEmpty(UniverseSaveFile.Get("PLAYER", "SHIP_ID", "")))
+                        throw new IOException("This save does not contain the selected co-op campaign.");
+                    GalaxyMapManager.PreserveData = true;
+                    MainMenu.LaunchGameFinal();
+                    return;
+                }
                 GameSaveFile.Save("O_RIB", true);
                 GameSaveFile.Save("WS_NEVRVWD_TUT", true);
                 GameSaveFile.Save("VIEWED_TUT", true);
@@ -86,9 +98,9 @@ namespace CoopPlay
                     GameSaveFile.Save("MSG_DJ", true);
                     GameSaveFile.Save("WS_FUEL_RECHARGE", true);
                 }
-                UnityEngine.Random.seed = seed;
                 var result = Campaign.StartSeeded(seed);
                 if (!result.Succeeded) throw new InvalidOperationException(result.Reason);
+                if (!guest) CampaignSlot.Record(directory, seed);
             }
             catch { Restore(); throw; }
         }

@@ -147,7 +147,12 @@ void Play(string scenario, int seconds)
     }
 }
 
-Play(args.Contains("--mission") ? "mission" : args.Contains("--travel") ? "travel" :
+if (args.Contains("--resume"))
+{
+    Play("save", 150);
+    Play("resume", 150);
+}
+else Play(args.Contains("--mission") ? "mission" : args.Contains("--travel") ? "travel" :
     args.Contains("--fleet") ? "fleet" : "lobby", 150);
 if (!args.Contains("--keep") && Directory.GetParent(run)!.FullName == work.FullName)
 {

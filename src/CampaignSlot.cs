@@ -1,0 +1,65 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using DuskersAPI;
+
+namespace CoopPlay
+{
+    // The only resumable saves are campaigns this computer actually hosted.
+    internal sealed class CampaignSlot
+    {
+        const string Marker = "hosted.txt";
+        public static string Root => Path.Combine(ModdedRun.ProfileDirectory, "CoopPlay");
+        public string Folder { get; private set; }
+        public int Seed { get; private set; }
+        public DateTime Saved { get; private set; }
+
+        public static void Record(string folder, int seed)
+        {
+            File.WriteAllText(Path.Combine(folder, Marker), seed.ToString(CultureInfo.InvariantCulture));
+        }
+
+        static bool Local(string path) => (File.GetAttributes(path) & FileAttributes.ReparsePoint) == 0;
+
+        static CampaignSlot Open(string directory)
+        {
+            string id = Path.GetFileName(directory);
+            if (id.Length != 32 || !Local(directory)) return null;
+            foreach (char c in id) if (!Uri.IsHexDigit(c)) return null;
+            string marker = Path.Combine(directory, Marker);
+            if (!File.Exists(marker) || !Local(marker) || new FileInfo(marker).Length > 16 ||
+                !int.TryParse(File.ReadAllText(marker), out int seed) || seed <= 0) return null;
+            string path = directory;
+            foreach (string child in new[] { "data", "udata", "DEFAULT", "universedata.txt" })
+            {
+                path = Path.Combine(path, child);
+                if (!Local(path)) return null;
+            }
+            if (new FileInfo(path).Length == 0) return null;
+            return new CampaignSlot { Folder = directory, Seed = seed, Saved = File.GetLastWriteTimeUtc(path) };
+        }
+
+        public static CampaignSlot[] List()
+        {
+            var slots = new List<CampaignSlot>();
+            if (Directory.Exists(Root) && Local(Root))
+            {
+                foreach (var directory in Directory.GetDirectories(Root))
+                {
+                    try
+                    {
+                        var campaign = Open(directory);
+                        if (campaign != null) slots.Add(campaign);
+                    }
+                    catch (IOException) { }
+                    catch (UnauthorizedAccessException) { }
+                }
+            }
+            slots.Sort((a, b) => b.Saved.CompareTo(a.Saved));
+            return slots.ToArray();
+        }
+
+        public bool Available() => Open(Folder)?.Seed == Seed;
+    }
+}

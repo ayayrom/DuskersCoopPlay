@@ -11,6 +11,7 @@ namespace CoopPlay
     {
         ModContext mod;
         Session session;
+        CampaignSlot resume;
         readonly GameSync sync = new GameSync();
         bool launched, leftMenu, background;
         string playerName = "Operator", address = "127.0.0.1", port = "27835", password = "";
@@ -58,10 +59,11 @@ namespace CoopPlay
             catch (Exception error) { ReportError(error); }
         }
 
-        void StartGame()
+        void StartGame(CampaignSlot selected = null)
         {
             if (session == null || !session.Hosting || session.Started) return;
-            session.Start(new System.Random().Next(1, int.MaxValue));
+            resume = selected;
+            session.Start(selected?.Seed ?? new System.Random().Next(1, int.MaxValue));
         }
 
         void Leave()
@@ -69,6 +71,7 @@ namespace CoopPlay
             if (session != null) Application.runInBackground = background;
             session?.Dispose();
             session = null;
+            resume = null;
             password = "";
             sync.Clear();
         }
@@ -115,7 +118,7 @@ namespace CoopPlay
                     MenuPanelUI.Instance.PopMenu(lobby);
                     if (GameMenus.Current is ConnectionMenu setup) MenuPanelUI.Instance.PopMenu(setup);
                     sync.Join(mod, session);
-                    OnlineRun.Launch(session.Seed, sync.Guest);
+                    OnlineRun.Launch(session.Seed, sync.Guest, resume);
                     launched = true;
                     return;
                 }

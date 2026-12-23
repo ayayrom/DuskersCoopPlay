@@ -103,6 +103,7 @@ public sealed partial class Probe : BaseUnityPlugin
             else if (scenario == "mission") PilotMission();
             else if (scenario == "travel") Navigation();
             else if (scenario == "fleet") FleetTest();
+            else if (scenario == "save" || scenario == "resume") Persistence();
             else if (Together("finish")) Finish("PASS");
         }
         catch (Exception error) { Finish("FAIL " + error); }
@@ -138,12 +139,13 @@ public sealed partial class Probe : BaseUnityPlugin
                 if (!text.Contains(count + "/4")) return;
                 Check(text.Contains("Password protected") && text.Contains("HOST") && text.Contains("YOU"), "Lobby status");
                 Check(text.Contains("[S]tart Game") == Host, "Start permissions");
+                Check(text.Contains("[R]esume") == (Host && scenario == "resume"), "Resume permissions");
                 for (int i = 0; i < count; i++) Check(text.Contains("Player " + i), "Missing player");
                 Mark("roster");
                 if (Host)
                 {
                     if (!Together("roster")) return;
-                    Select(KeyCode.S);
+                    Select(scenario == "resume" ? KeyCode.R : KeyCode.S);
                 }
                 Log("Native lobby" + text);
                 Next();

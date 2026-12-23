@@ -111,7 +111,23 @@ namespace CoopPlay
             {
                 var game = Owner.session;
                 if (game.Hosting)
-                    Row("[S]tart Game", KeyCode.S, "Start a new co-op campaign with the current players.", Owner.StartGame);
+                {
+                    Row("[S]tart Game", KeyCode.S, "Start a new co-op campaign with the current players.", () => Owner.StartGame());
+                    var saves = CampaignSlot.List();
+                    if (saves.Length > 0)
+                    {
+                        int n = 0;
+                        Func<string> title = () => "[R]esume   " + saves[n].Saved.ToLocalTime().ToString("yyyy-MM-dd HH:mm");
+                        var row = Row(title(), KeyCode.R, "Continue this hosted campaign with the current players.",
+                            () => Owner.StartGame(saves[n]));
+                        if (saves.Length > 1)
+                            Row("[C]ycle saves", KeyCode.C, "Show the next hosted campaign.", () =>
+                            {
+                                n = (n + 1) % saves.Length;
+                                row.Label = title() + "   " + (n + 1) + "/" + saves.Length;
+                            });
+                    }
+                }
                 Row(Owner.address + ":" + Owner.port, KeyCode.None, "");
                 status = Row("Connecting...", KeyCode.None, "");
                 roster = new DuskersMenuItem[game.Players.Length];
