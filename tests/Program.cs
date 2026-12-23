@@ -22,6 +22,7 @@ static int FreePort()
 }
 
 const string ip = "127.0.0.1";
+PilotTests.Run();
 int port = FreePort();
 float now = 0;
 var controls = new PilotInput();

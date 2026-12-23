@@ -6,6 +6,6 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Remove="Integration/**/*.cs" />
-    <Compile Include="../src/Session.cs;../src/Protocol.cs" />
+    <Compile Include="../src/Session.cs;../src/Protocol.cs;../src/PilotTable.cs;../src/WorldEvent.cs" />
   </ItemGroup>
 </Project>
