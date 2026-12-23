@@ -6,7 +6,7 @@ using UnityEngine;
 
 namespace CoopPlay
 {
-    [BepInPlugin("hatom.duskers.coopplay", "CoopPlay", "0.1.0")]
+    [BepInPlugin("ayayrom.duskers.coopplay", "CoopPlay", "0.1.0")]
     [BepInDependency(DuskersAPI.Plugin.PluginId, "1.0.0")]
     public sealed class Plugin : BaseUnityPlugin
     {
