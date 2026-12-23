@@ -317,7 +317,7 @@ namespace CoopPlay
                 pendingFleet.Fleet.Apply(player);
                 pendingFleet.Journal.Apply();
                 pendingFleet = null;
-                Checks.CaptureFleet(player);
+                Checks.CaptureMap(player);
             }
             if (Boarding.Preparing)
             {

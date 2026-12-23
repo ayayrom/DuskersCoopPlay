@@ -62,7 +62,7 @@ namespace CoopPlay
             return types;
         }
 
-        public static void Write(BinaryWriter w)
+        public static void WriteProgress(BinaryWriter w)
         {
             w.Write(GameSaveFile.Get("MISSIONS", 0));
             w.Write(Campaign.ThreatLevel);
@@ -71,7 +71,12 @@ namespace CoopPlay
             var file = LogManager.LogDataFile;
             foreach (var arc in StorylineManager.Instance.AllStorylines)
                 foreach (string key in Keys(arc)) w.Write((int)(file?.GetValue(arc.StringId, key, 0) ?? 0));
+        }
 
+        public static void Write(BinaryWriter w)
+        {
+            WriteProgress(w);
+            var file = LogManager.LogDataFile;
             var pages = new List<Page>();
             if (file != null)
             {

@@ -7,6 +7,8 @@ using HarmonyLib;
 
 public sealed partial class Probe
 {
+    int priorRepairs;
+
     static string ChartKey()
     {
         using (var stream = new MemoryStream())
@@ -70,8 +72,31 @@ public sealed partial class Probe
                     Mark("journal", pages.Count.ToString());
                     ui.Hide();
                 }
-                if (!Together("journal", File.ReadAllText(Marker("journal", index))) ||
-                    !Together("chart", ChartKey())) return;
+                if (!Together("journal", File.ReadAllText(Marker("journal", index)))) return;
+                if (!Seen("corrupt-chart", index))
+                {
+                    if (!Together("chart", ChartKey())) return;
+                    Mark("corrupt-chart");
+                    if (!Host)
+                    {
+                        priorRepairs = Sync.Checks.Divergences;
+                        Maps.Galaxy.name = "Lost";
+                        Maps.CurrentSystem.Name = "Unknown";
+                        return;
+                    }
+                }
+                if (!Host && !Seen("corrupt-objective", index))
+                {
+                    if (Sync.Checks.Divergences == priorRepairs) return;
+                    Check(Sync.Checks.Reason == "Chart or objective mismatch", "Chart drift went undetected");
+                    Mark("corrupt-objective");
+                    priorRepairs = Sync.Checks.Divergences;
+                    LogManager.LogDataFile.SaveValue(arc.StringId, "stepA", 0);
+                    return;
+                }
+                if (!Host && Sync.Checks.Divergences == priorRepairs || !Together("repaired-chart", ChartKey())) return;
+                if (!Host) Check(Sync.Checks.Reason == "Chart or objective mismatch", "Story drift went undetected");
+                Log("Chart and objective restored separately before departure");
                 if (Host) Ok(Maps.SwitchTo(GalaxyMapState.StarSystems));
                 Next();
                 break;

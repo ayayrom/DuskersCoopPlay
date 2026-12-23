@@ -231,3 +231,5 @@ Checked items beyond the 0.2.1 baseline require multiplayer evidence. Each game 
 - `--ending --four` verified the complete game-over and profile restoration sequence on all four players. Each process entered its own solo mission and extracted successfully.
 
 - `--catchup` and `--catchup --four` kept one guest's connection live while blocking application of host updates. The host paused the mission for 2.00 seconds and respected an existing manual pause when another refresh arrived. That guest then disconnected through extraction and a trip to a new derelict. On reconnect the players matched the fleet, balances, damage and next ship's briefing.
+
+- The updated `--gate-resume` and `--gate-resume --four` tests deliberately changed each guest's galaxy and system names, waited for a repair, then independently cleared an objective. Each guest detected both changes and recovered before the host crossed the gate. All players matched again after a fresh launch.

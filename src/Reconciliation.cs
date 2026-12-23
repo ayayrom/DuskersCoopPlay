@@ -1,4 +1,5 @@
 using System;
+using System.IO;
 using DuskersAPI;
 using UnityEngine;
 
@@ -11,7 +12,7 @@ namespace CoopPlay
         WorldFrame previous;
         int applied, missedEvents;
         float nextRequest, nextAudit;
-        byte[] savedFleet;
+        byte[] savedFleet, savedProgress;
         public int Divergences { get; private set; }
         public string Reason { get; private set; }
 
@@ -19,15 +20,29 @@ namespace CoopPlay
         {
             previous = null;
             applied = missedEvents = Divergences = 0;
-            savedFleet = null;
+            savedFleet = savedProgress = null;
             nextRequest = nextAudit = 0;
             Reason = null;
         }
 
-        public void CaptureFleet(LocalPlayer player)
+        // Audit the chart and objective fields that actually live on a guest.
+        // The host's display-only log pages have no corresponding guest files.
+        static byte[] Progress()
+        {
+            using (var stream = new MemoryStream())
+            using (var writer = new BinaryWriter(stream))
+            {
+                StarChart.Write(writer);
+                CampaignJournal.WriteProgress(writer);
+                return stream.ToArray();
+            }
+        }
+
+        public void CaptureMap(LocalPlayer player)
         {
             previous = null;
             savedFleet = FleetFrame.Capture(player);
+            savedProgress = Progress();
             nextAudit = Time.realtimeSinceStartup + 1;
         }
 
@@ -37,13 +52,14 @@ namespace CoopPlay
             if (savedFleet == null || now < nextAudit || !game.AllReady || Travel.IsMoving) return;
             nextAudit = now + 1;
             if (!Protocol.Matches(FleetFrame.Capture(player), savedFleet)) Repair(game, "Fleet mismatch");
+            else if (!Protocol.Matches(Progress(), savedProgress)) Repair(game, "Chart or objective mismatch");
         }
 
         public bool CheckMission(Session game, WorldFrame frame, GameSync sync, RoomHandle[] rooms, DoorHandle[] doors)
         {
             bool full = game.FullUpdates != applied;
             applied = game.FullUpdates;
-            savedFleet = null;
+            savedFleet = savedProgress = null;
             var reference = previous;
             previous = frame;
             if (full || reference == null || reference.Dock != frame.Dock || !reference.Started) return true;
