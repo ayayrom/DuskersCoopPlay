@@ -131,6 +131,9 @@ void Play(string scenario, int seconds)
             string log = File.ReadAllText(Path.Combine(root, "game", "BepInEx", "LogOutput.log"));
             if (log.Contains("[Error") || log.Contains("[Warning:  CoopPlay") || log.Contains("[Fatal"))
                 throw new Exception("Check BepInEx log in " + root);
+            var error = File.ReadLines(Path.Combine(root, "game", "unity.log"))
+                .FirstOrDefault(line => line.Contains("Exception:"));
+            if (error != null) throw new Exception(error + " in " + root);
         }
         Console.WriteLine($"{scenario} passed in {clock.Elapsed.TotalSeconds:F1}s with isolated profiles.");
     }
@@ -144,7 +147,8 @@ void Play(string scenario, int seconds)
     }
 }
 
-Play(args.Contains("--mission") ? "mission" : args.Contains("--travel") ? "travel" : "lobby", 150);
+Play(args.Contains("--mission") ? "mission" : args.Contains("--travel") ? "travel" :
+    args.Contains("--fleet") ? "fleet" : "lobby", 150);
 if (!args.Contains("--keep") && Directory.GetParent(run)!.FullName == work.FullName)
 {
     // Windows can keep the image mapped briefly after the Unity process exits.

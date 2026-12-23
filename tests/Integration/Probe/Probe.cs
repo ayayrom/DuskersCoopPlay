@@ -102,6 +102,7 @@ public sealed partial class Probe : BaseUnityPlugin
             if (step <= 3) Lobby();
             else if (scenario == "mission") PilotMission();
             else if (scenario == "travel") Navigation();
+            else if (scenario == "fleet") FleetTest();
             else if (Together("finish")) Finish("PASS");
         }
         catch (Exception error) { Finish("FAIL " + error); }

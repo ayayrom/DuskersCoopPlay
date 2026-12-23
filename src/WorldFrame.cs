@@ -14,7 +14,6 @@ namespace CoopPlay
         public ResourcesFrame Resources;
         public GalaxyMapState View;
         public MapManifest Locations;
-        public string[] Names;
         public bool Started, Paused;
         public float Seconds;
         public DroneState[] Drones;
@@ -61,27 +60,7 @@ namespace CoopPlay
             w.Write(p.y);
         }
 
-        static float Number(BinaryReader r, float min = -100000, float max = 100000)
-        {
-            float value = r.ReadSingle();
-            if (!(value >= min && value <= max)) throw new InvalidDataException("Invalid world data.");
-            return value;
-        }
-
-        static Vector3 Point(BinaryReader r) => new Vector3(Number(r), Number(r), 0);
-
-        static void Count(BinaryWriter w, int count, int max)
-        {
-            if (count > max) throw new InvalidOperationException("Mission exceeds network limits.");
-            w.Write((ushort)count);
-        }
-
-        static int Count(BinaryReader r, int max)
-        {
-            int count = r.ReadUInt16();
-            if (count > max) throw new InvalidDataException("Invalid object count.");
-            return count;
-        }
+        static Vector3 Point(BinaryReader r) => new Vector3(r.Real(), r.Real(), 0);
 
         public static void Write(BinaryWriter w)
         {
@@ -111,13 +90,6 @@ namespace CoopPlay
                 w.Write(Maps.SelectedShip?.InternalId ?? 0);
                 w.Write(Maps.SelectedSystem?.InternalId ?? 0);
                 MapManifest.Write(w, Maps.SelectedShip?.Parent ?? Destination(player));
-                var fleet = Fleet.Members;
-                Count(w, fleet.Length, 16);
-                foreach (var d in fleet)
-                {
-                    w.Write((byte)d.DroneNumber);
-                    w.Text(d.DroneName);
-                }
                 return;
             }
             if (stage == Stage.Exiting) return;
@@ -125,7 +97,7 @@ namespace CoopPlay
             w.Write(MissionControl.IsPaused);
             w.Write(MissionControl.Seconds);
             var drones = World.Drones;
-            Count(w, drones.Length, 16);
+            w.Size(drones.Length, 16);
             foreach (var d in drones)
             {
                 w.Write((byte)d.Number);
@@ -136,7 +108,7 @@ namespace CoopPlay
                 w.Write(d.MaxHealth);
             }
             var rooms = World.Rooms;
-            Count(w, rooms.Length, 256);
+            w.Size(rooms.Length, 256);
             foreach (var room in rooms)
             {
                 Point(w, room.Center);
@@ -145,7 +117,7 @@ namespace CoopPlay
                 w.Write(room.IsPowered);
             }
             var doors = World.Doors;
-            Count(w, doors.Length, 512);
+            w.Size(doors.Length, 512);
             foreach (var door in doors)
             {
                 Point(w, door.Position);
@@ -153,7 +125,7 @@ namespace CoopPlay
                 w.Write(door.IsPowered);
             }
             var enemies = DuskersAPI.Enemies.All;
-            Count(w, enemies.Length, 1024);
+            w.Size(enemies.Length, 1024);
             foreach (var enemy in enemies)
             {
                 w.Write((byte)enemy.Kind);
@@ -181,45 +153,29 @@ namespace CoopPlay
                 state.Selected = r.ReadInt32();
                 state.SelectedSystem = r.ReadInt32();
                 state.Locations = MapManifest.Read(r);
-                state.Names = new string[17];
-                int count = Count(r, 16);
-                for (int i = 0; i < count; i++)
-                {
-                    int slot = r.ReadByte();
-                    string name = DroneName(r);
-                    if (slot < state.Names.Length) state.Names[slot] = name;
-                }
                 return state;
             }
             state.Started = r.ReadBoolean();
             state.Paused = r.ReadBoolean();
-            state.Seconds = Number(r, 0, 10000000);
-            state.Drones = new DroneState[Count(r, 16)];
+            state.Seconds = r.Real(0, 10000000);
+            state.Drones = new DroneState[r.Size(16)];
             for (int i = 0; i < state.Drones.Length; i++)
                 state.Drones[i] = new DroneState {
-                    Number = r.ReadByte(), Name = DroneName(r), Position = Point(r),
-                    Angle = Number(r, -360, 360), Health = Number(r), Maximum = Number(r, 0)
+                    Number = r.ReadByte(), Name = r.GameName(40), Position = Point(r),
+                    Angle = r.Real(-360, 360), Health = r.Real(), Maximum = r.Real(0)
                 };
-            state.Rooms = new RoomState[Count(r, 256)];
+            state.Rooms = new RoomState[r.Size(256)];
             for (int i = 0; i < state.Rooms.Length; i++)
                 state.Rooms[i] = new RoomState {
                     Center = Point(r), Known = r.ReadBoolean(), Explored = r.ReadBoolean(), Powered = r.ReadBoolean()
                 };
-            state.Doors = new DoorStateInfo[Count(r, 512)];
+            state.Doors = new DoorStateInfo[r.Size(512)];
             for (int i = 0; i < state.Doors.Length; i++)
                 state.Doors[i] = new DoorStateInfo { Position = Point(r), Open = r.ReadBoolean(), Powered = r.ReadBoolean() };
-            state.Enemies = new EnemyState[Count(r, 1024)];
+            state.Enemies = new EnemyState[r.Size(1024)];
             for (int i = 0; i < state.Enemies.Length; i++)
                 state.Enemies[i] = new EnemyState { Kind = (EnemyKind)r.ReadByte(), Position = Point(r), Dead = r.ReadBoolean() };
             return state;
-        }
-
-        static string DroneName(BinaryReader r)
-        {
-            string name = r.Text();
-            if (name.Length > 40 || name.IndexOfAny(new[] { '|', '=', ':', '<', '>', '\n', '\r', '\0' }) >= 0)
-                throw new InvalidDataException("Invalid drone name.");
-            return name;
         }
     }
 }

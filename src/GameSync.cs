@@ -9,6 +9,10 @@ namespace CoopPlay
     internal sealed class GameSync
     {
         WorldFrame latest;
+        FleetFrame pendingFleet;
+        byte[] published;
+        float nextFleet;
+        int fleetEpoch;
         string appliedMission;
         float nextTransition;
         bool pausedHere;
@@ -31,7 +35,8 @@ namespace CoopPlay
                 string name = request.Name;
                 if (name.StartsWith("map.", StringComparison.Ordinal) || name.StartsWith("travel.", StringComparison.Ordinal) ||
                     name.StartsWith("boarding.", StringComparison.Ordinal) || name.StartsWith("takeover.", StringComparison.Ordinal) ||
-                    name.StartsWith("cargo.", StringComparison.Ordinal) || name == "campaign.reset" ||
+                    name.StartsWith("cargo.", StringComparison.Ordinal) || name.StartsWith("ship.", StringComparison.Ordinal) ||
+                    name == "drone.grant" || name == "fleet.note" || name == "campaign.reset" ||
                     name == "mission.extract" || name == "mission.restart" || name == "mission.start")
                     request.Cancel(Guest ? "The host manages the campaign." : "Waiting for players.");
             });
@@ -54,6 +59,7 @@ namespace CoopPlay
             boarding = Boarding.Checking.Subscribe(mod, request =>
             {
                 if (!following && (Guest || !game.AllReady)) request.Cancel("The host starts boarding.");
+                if (!Guest && game.AllReady) CaptureFleet(GlobalSettings.GameState.ThePlayer, true);
             });
             travel = Travel.Departing.Subscribe(mod, request =>
             {
@@ -79,13 +85,28 @@ namespace CoopPlay
             pausedHere = Guest = following = false;
             appliedMission = null;
             latest = null;
+            pendingFleet = null;
+            published = null;
+            nextFleet = fleetEpoch = 0;
             nextTransition = 0;
             controls.Clear();
         }
 
         public void Write(BinaryWriter writer) => WorldFrame.Write(writer);
         public void Read(BinaryReader reader) => latest = WorldFrame.Read(reader);
+        public void ReadSnapshot(BinaryReader reader) => pendingFleet = FleetFrame.Read(reader);
         public PilotInput ReadInput() => controls.Read();
+
+        void CaptureFleet(LocalPlayer player, bool force)
+        {
+            float now = Time.realtimeSinceStartup;
+            if (!force && game.Epoch == fleetEpoch && now < nextFleet) return;
+            nextFleet = now + 0.15f;
+            var bytes = FleetFrame.Capture(player);
+            if (game.Epoch == fleetEpoch && published != null && Protocol.Matches(published, bytes)) return;
+            game.SetSnapshot(published = bytes);
+            fleetEpoch = game.Epoch;
+        }
 
         void Show(WorldEvent value)
         {
@@ -107,7 +128,11 @@ namespace CoopPlay
                 NavigationGuard.Map = GalaxyMapManager.Instance;
                 game.Begin(Boarding.Preparing ? Stage.Boarding : Stage.Map,
                     WorldFrame.DockedAt(player), WorldFrame.Destination(player).InternalId);
-                if (!Travel.IsMoving) game.Ready();
+                if (!Travel.IsMoving)
+                {
+                    CaptureFleet(player, false);
+                    game.Ready();
+                }
                 return;
             }
             game.Begin(mission.IsExiting ? Stage.Exiting : Stage.Mission, dock.InternalId);
@@ -181,6 +206,12 @@ namespace CoopPlay
                 return;
             }
             bool board = frame.Stage == Stage.Boarding || frame.Stage == Stage.Mission;
+            if (pendingFleet != null && player.CurrentStarSystem.InternalId == frame.SystemId &&
+                (frame.Dock == 0 || player.CurrentDockedDungeon.InternalId == frame.Dock))
+            {
+                pendingFleet.Apply(player);
+                pendingFleet = null;
+            }
             if (Boarding.Preparing)
             {
                 if (frame.Stage == Stage.Mission)
@@ -215,16 +246,6 @@ namespace CoopPlay
             var ships = Maps.Locations;
             // The new system can exist for several frames before its ships are populated.
             bool populated = frame.Locations != null && frame.Locations.Apply();
-            if (populated)
-            {
-                foreach (var drone in Fleet.Members)
-                {
-                    int n = drone.DroneNumber;
-                    if (n > 0 && n < frame.Names.Length && !string.IsNullOrEmpty(frame.Names[n]) &&
-                        drone.DroneName != frame.Names[n]) drone.DroneName = frame.Names[n];
-                }
-            }
-
             bool travel = frame.Dock != 0 && player.CurrentDockedDungeon.InternalId != frame.Dock;
             if (!travel && frame.Stage == Stage.Map && populated && (frame.Dock == 0 || ships.Length > 0))
             {

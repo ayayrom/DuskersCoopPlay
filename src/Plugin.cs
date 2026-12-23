@@ -48,6 +48,7 @@ namespace CoopPlay
                 int number;
                 if (!int.TryParse(port, out number)) throw new ArgumentException("Enter a valid TCP port.");
                 session = new Session(hosting, address, number, playerName, password, Time.realtimeSinceStartup);
+                session.ReceivedSnapshot += sync.ReadSnapshot;
                 background = Application.runInBackground;
                 Application.runInBackground = true;
                 password = "";

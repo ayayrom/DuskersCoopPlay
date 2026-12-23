@@ -21,7 +21,7 @@ Deliver a fully synchronized Duskers campaign using the original game interface,
 - [x] Automatically start the campaign for everyone.
 - [x] Wait for all players to finish loading.
 - [ ] Synchronize universes, systems and ships.
-- [ ] Synchronize starting resources, drones and equipment.
+- [x] Synchronize starting resources, drones and equipment.
 - [x] Maintain separate multiplayer saves.
 
 ## Phase 3 — Host-only navigation
@@ -36,7 +36,7 @@ Deliver a fully synchronized Duskers campaign using the original game interface,
 ## Phase 4 — Shared boarding
 
 - [x] Host-only boarding initiation.
-- [ ] Synchronize boarding preparation and loadouts.
+- [x] Synchronize boarding preparation and loadouts.
 - [x] Load identical ship layouts.
 - [ ] Synchronize initial enemies and environmental conditions.
 - [x] Wait for every player to finish loading.
@@ -133,7 +133,7 @@ There are no acceptance prompts, forced takeovers or inactivity timers. The curr
 - [ ] Simultaneous mission completion.
 - [ ] Identical mission results.
 - [ ] Synchronize recovered resources and casualties.
-- [ ] Synchronize repairs, upgrades and fleet management.
+- [x] Synchronize repairs, upgrades and fleet management.
 - [ ] Return everyone to the same campaign map.
 - [ ] Preserve all campaign changes when traveling to the next ship.
 - [ ] Host-authoritative campaign saves.
@@ -203,3 +203,5 @@ Checked items beyond the 0.2.1 baseline require multiplayer evidence. Each game 
 - Socket tests check the 40 Hz schedule with a synthetic clock, request a full snapshot and exercise stale controls, numbered commands, seat revisions and reconnect authentication. These tests alone do not establish LAN latency or 60-minute stability.
 
 - `--travel` and `--travel --four` exercised guest map, travel and boarding attempts, then compared host selection on all three map levels, a local trip, a system jump, ship IDs and names, elapsed days and fuel. A second route checked a host-renamed stargate and two randomly named trade posts.
+
+- `--fleet` and `--fleet --four` compared the entire typed fleet snapshot and balances on arrival and after a host refit. The tests checked guest restrictions, ship hardware, a spare scanner, sensor charges and wear, a reserve slot, renaming, a last-moment repair and the persistent IDs and equipment of both deployed drones. The runner also rejects exceptions in Unity logs.

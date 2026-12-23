@@ -1,0 +1,150 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using DuskersAPI;
+
+namespace CoopPlay
+{
+    // Native fleet and cargo objects are local. Only these bounded fields pass between games.
+    internal sealed class FleetFrame
+    {
+        struct Mount
+        {
+            public int Id, Slot, Missions;
+            public BrokenStateEnum Condition;
+            public float Wear;
+        }
+
+        int hull, capacity, droneId, shipId;
+        string name, model, variant;
+        float difficulty;
+        CrewMember[] crew;
+        Mount[] mounts;
+        EquipmentState[] installed, cargo;
+
+        public static byte[] Capture(LocalPlayer player)
+        {
+            using (var stream = new MemoryStream())
+            using (var w = new BinaryWriter(stream))
+            {
+                var ship = player.MyShip;
+                w.Write(ship.InternalId);
+                w.Text(ship.Name);
+                w.Text(ship.Definition.Key.name);
+                w.Text(ship.Definition.Value?.name);
+                w.Write(UniverseSaveFile.Get(ship.GroupKey, "DMIN", 0f));
+                w.Write(player.Inventory.MaxInventorySpace);
+                w.Write(UniverseSaveFile.Get("LAST_DU_ID", 1));
+                w.Write(UniverseSaveFile.Get("LAST_SU_ID", 1));
+                w.Size(ship.slotList.Count, 32);
+                foreach (var mount in ship.slotList)
+                {
+                    w.Write(mount.InternalId);
+                    w.Write(mount.SlotNumber);
+                    w.Write((int)mount.BrokenState);
+                    w.Write(mount.NumMissions);
+                    w.Write(mount.BreakProbability);
+                }
+                var devices = ship.InstalledInventory.Items;
+                w.Size(devices.Count, 32);
+                foreach (BaseShipUpgrade item in devices)
+                    EquipmentState.Write(w, item, ship.GetSlotByUpgrade(item)?.SlotNumber ?? -1);
+                var inventory = player.Inventory.Items;
+                w.Size(inventory.Count, 256);
+                for (int i = 0; i < inventory.Count; i++)
+                    EquipmentState.Write(w, (BaseUpgrade)inventory[i], i);
+                w.Size(player.Drones.Count, 7);
+                foreach (var drone in player.Drones) CrewMember.Write(w, drone);
+                return stream.ToArray();
+            }
+        }
+
+        public static FleetFrame Read(BinaryReader r)
+        {
+            var frame = new FleetFrame {
+                hull = r.Range(1), name = r.GameName(), model = r.GameName(), variant = r.GameName(),
+                difficulty = r.Real(), capacity = r.Range(1, 256), droneId = r.Range(1), shipId = r.Range(1),
+                mounts = new Mount[r.Size(32)]
+            };
+            for (int i = 0; i < frame.mounts.Length; i++)
+                frame.mounts[i] = new Mount {
+                    Id = r.Range(1), Slot = r.Range(0, 31), Condition = r.Kind<BrokenStateEnum>(),
+                    Missions = r.Range(0), Wear = r.Real()
+                };
+            frame.installed = new EquipmentState[r.Size(32)];
+            for (int i = 0; i < frame.installed.Length; i++)
+                frame.installed[i] = EquipmentState.Read(r, 31, true);
+            frame.cargo = new EquipmentState[r.Size(256)];
+            for (int i = 0; i < frame.cargo.Length; i++) frame.cargo[i] = EquipmentState.Read(r, 255);
+            frame.crew = new CrewMember[r.Size(7)];
+            for (int i = 0; i < frame.crew.Length; i++)
+            {
+                var d = CrewMember.Read(r);
+                for (int j = 0; j < i; j++)
+                    if (frame.crew[j].Id == d.Id || frame.crew[j].Number == d.Number)
+                        throw new InvalidDataException("Duplicate fleet member.");
+                frame.crew[i] = d;
+            }
+            return frame;
+        }
+
+        public void Apply(LocalPlayer player)
+        {
+            if (!OnlineRun.Active || !NavigationGuard.Applying || World.IsLoaded)
+                throw new InvalidOperationException("Fleet updates require a guest map.");
+            var definition = DungeonConfigurationManager.DungeonHelper.GetDungeonDefinition(
+                DungeonTypeEnum.Derelict, model, variant);
+            if (definition.Key == null) throw new InvalidDataException("Unknown player ship.");
+            UniverseSaveFile.BeginBatch();
+            try
+            {
+                // Remove obsolete associations first, including drones left behind and dismantled items.
+                foreach (var kind in new[] { "DRONE", "INVITMD", "INVITMS", "SLOT" })
+                    foreach (var key in UniverseSaveFile.GetAllGroups(kind))
+                        if (key.StartsWith(kind + "_", StringComparison.Ordinal)) UniverseSaveFile.ClearGroup(key);
+
+                var ship = player.MyShip;
+                if (ship.InternalId != hull)
+                {
+                    UniverseSaveFile.ClearGroup(ship.GroupKey);
+                    player.MyShip = ship = new DungeonInfo(null, 0, hull) {
+                        DungeonType = DungeonTypeEnum.Derelict, WasPlayerOwned = true, HaveVisited = true
+                    };
+                }
+                ship.Name = name;
+                ship.Definition = definition;
+                ship.UpdateCommonDifficultyValues(difficulty);
+                UniverseSaveFile.Save("PLAYER", "SHIP_ID", ship.GroupKey);
+                UniverseSaveFile.Save("PLAYER", "DEFINITION", model);
+                UniverseSaveFile.Save("PLAYER", "CLASS", variant);
+                UniverseSaveFile.Save(ship.GroupKey, "P", "PLAYER");
+                UniverseSaveFile.Save(ship.GroupKey, "VISITED", true);
+                UniverseSaveFile.Save("LAST_DU_ID", droneId);
+                UniverseSaveFile.Save("LAST_SU_ID", shipId);
+                ship.InstalledInventory = new Inventory(10, "PLAYER", false) { IsInstalledInventory = true };
+                ship.slotList = new List<SlotInfo>();
+                foreach (var m in mounts)
+                    ship.slotList.Add(new SlotInfo(ship, m.Slot, m.Id) {
+                        BrokenState = m.Condition, NumMissions = m.Missions, BreakProbability = m.Wear
+                    });
+                foreach (var item in installed)
+                {
+                    var equipment = (BaseShipUpgrade)item.Create();
+                    var slot = ship.slotList.Find(s => s.SlotNumber == item.Slot);
+                    if (slot != null) slot.InstallUpgrade(equipment, ship.InstalledInventory);
+                    else if (equipment.IsPermanentUpgrade) ship.InstalledInventory.AddInventoryItem(equipment);
+                    else throw new InvalidDataException("Missing ship upgrade slot.");
+                    equipment.SaveData("SHIP", slot?.SlotNumber ?? ship.InstalledInventory.InventoryCount - 1);
+                }
+                player.Inventory = new Inventory(capacity, "PLAYER", false);
+                foreach (var item in cargo) player.Inventory.AddInventoryItem(item.Create());
+                player.Drones.Clear();
+                foreach (var member in crew) player.Drones.Add(member.Restore());
+            }
+            finally { UniverseSaveFile.EndBatch(); }
+            if (Boarding.Preparing) BoardingConfigUi.Instance?.SetLatestData(true);
+            SystemOverlayUI.Instance?.RefreshDroneInfo();
+            SystemOverlayUI.Instance?.RefreshPlayerShipInfo();
+        }
+    }
+}

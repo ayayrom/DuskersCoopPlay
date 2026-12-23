@@ -15,6 +15,33 @@ namespace CoopPlay
         public const int MaxWorld = 1024 * 1024;
         static readonly Encoding Utf8 = new UTF8Encoding(false, true);
 
+        public static int Range(this BinaryReader reader, int min, int max = int.MaxValue)
+        {
+            int value = reader.ReadInt32();
+            if (value < min || value > max) throw new InvalidDataException("Invalid integer value.");
+            return value;
+        }
+
+        public static void Size(this BinaryWriter writer, int count, int max)
+        {
+            if (count < 0 || count > max) throw new InvalidOperationException("World exceeds network limits.");
+            writer.Write(checked((ushort)count));
+        }
+
+        public static int Size(this BinaryReader reader, int max)
+        {
+            int count = reader.ReadUInt16();
+            if (count > max) throw new InvalidDataException("Invalid object count.");
+            return count;
+        }
+
+        public static T Kind<T>(this BinaryReader reader) where T : struct
+        {
+            int n = reader.ReadInt32();
+            if (!Enum.IsDefined(typeof(T), n)) throw new InvalidDataException("Invalid " + typeof(T).Name + ".");
+            return (T)(object)n;
+        }
+
         public static float Real(this BinaryReader reader, float min = -100000, float max = 100000)
         {
             float value = reader.ReadSingle();
