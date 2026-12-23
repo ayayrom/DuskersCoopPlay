@@ -14,6 +14,7 @@ namespace CoopPlay
         CampaignSlot resume;
         readonly GameSync sync = new GameSync();
         bool launched, leftMenu, background;
+        string disconnected;
         string playerName = "Operator", address = "127.0.0.1", port = "27835", password = "";
 
         void Awake()
@@ -26,6 +27,8 @@ namespace CoopPlay
                 mod.Patch(typeof(RemoteSteering));
                 NavigationGuard.Install(mod);
                 Departure.Install(mod);
+                MissionLog.Install(mod);
+                CampaignJournal.Install(mod);
                 Authority.Install(mod);
                 CombatSync.Install(mod);
                 mod.Patch(typeof(OrderExecution.Reply));
@@ -98,7 +101,21 @@ namespace CoopPlay
         {
             Logger.LogWarning("CoopPlay: " + error);
             if (GameMenus.Current is LobbyMenu lobby) MenuPanelUI.Instance.PopMenu(lobby);
+            bool returnGuest = launched && sync.Guest;
             Leave();
+            if (returnGuest)
+            {
+                disconnected = error.Message;
+                leftMenu = true;
+                if (World.IsLoaded && GameplayManager.Instance != null) GameplayManager.Instance.GotoMainMenu();
+                else
+                {
+                    GameplayManager.ResetGameState();
+                    GlobalSettings.IsGamePaused = false;
+                    UnityEngine.SceneManagement.SceneManager.LoadScene("MenuScene");
+                }
+                return;
+            }
             if (!Dialogs.Warn("Online Play", error.Message).Succeeded)
                 Screens.Notify(mod, error.Message);
         }
@@ -114,6 +131,12 @@ namespace CoopPlay
         {
             try
             {
+                if (disconnected != null && GameMenus.Kind == MenuKind.Main)
+                {
+                    string message = disconnected;
+                    disconnected = null;
+                    if (!Dialogs.Warn("Disconnected", message).Succeeded) Screens.Notify(mod, message);
+                }
                 if (launched && !leftMenu && GameMenus.Kind != MenuKind.Main) leftMenu = true;
                 if (leftMenu && GameMenus.Kind == MenuKind.Main) { ReturnToMenu(); return; }
                 if (session == null) return;

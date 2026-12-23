@@ -52,7 +52,8 @@ public sealed partial class Probe
                 if (!World.IsLoaded || !GlobalSettings.MissionStarted || !Session.AllReady || frames < 100 ||
                     MissionControl.IsPaused || Controls.Focus != InputLayer.Mission) return;
                 if (!Host) Check(!MissionControl.Extract().Succeeded, "Guest extraction");
-                if (!SyncTrip("mission", World.Rooms.Length + "/" + World.Doors.Length)) return;
+                Check(!string.IsNullOrEmpty(MissionLog.Briefing), "Ship log missing");
+                if (!SyncTrip("mission", World.Rooms.Length + "/" + World.Doors.Length + "/" + MissionLog.Briefing)) return;
                 if (Host)
                 {
                     var drone = World.FindDrone(1);
@@ -104,6 +105,11 @@ public sealed partial class Probe
                 Next();
                 break;
             case 10:
+                if (scenario == "ending" && trip == 3)
+                {
+                    Next();
+                    return;
+                }
                 if (trip == 3)
                 {
                     if (Together("finish")) Finish("PASS");

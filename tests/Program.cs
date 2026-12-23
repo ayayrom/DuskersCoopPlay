@@ -45,6 +45,8 @@ for (int i = 0; i < events.Length; i++) events[i] = new List<WorldEvent>();
 int snapshots = 0;
 var seen = new HashSet<int>();
 var guests = new List<Session>();
+int stall = -1;
+bool manualPause = false;
 using var host = new Session(true, ip, port, "Host", "private", now);
 Session Join(string name, string password = "private")
 {
@@ -63,6 +65,7 @@ void Pump(Func<bool> until)
     for (int i = 0; i < 600; i++)
     {
         now += 0.01f;
+        host.UpdatePause(now, host.AllReady && !manualPause);
         host.Tick(now, () => controls[0], w => w.Write(7788), null);
         foreach (var guest in guests)
             guest.Tick(now, () => {
@@ -71,6 +74,7 @@ void Pump(Func<bool> until)
                 return next;
             }, null, r => {
                 Check(r.ReadInt32() == 7788, "Bad world frame");
+                if (guest.Slot != stall) guest.AppliedWorld();
                 seen.Add(guest.Slot);
             });
         if (until()) return;
@@ -131,14 +135,19 @@ guests[2].Ready();
 Pump(() => guests.All(g => g.AllReady));
 first.RequestResync();
 Pump(() => snapshots == 4);
-Check(host.Resyncs == 1, "Duplicate snapshot");
+Check(host.Resyncs == 1 && first.FullUpdates == 1, "Missing or duplicate snapshot");
+Pump(() => host.Synchronizing && guests.All(g => g.Synchronizing));
+float heldAt = now;
+Pump(() => !host.Synchronizing && guests.All(g => !g.Synchronizing));
+Check(now - heldAt is >= 0.19f and < 0.5f && host.SyncPauses == 1, "Missed short repair pause");
 
-for (int eventId = 1; eventId <= 140; eventId++)
+const int burst = 1024;
+for (int eventId = 1; eventId <= burst; eventId++)
     host.Broadcast(new WorldEvent(eventId % 2 == 0 ? EventKind.Damage : EventKind.Projectile)
     {
         Source = eventId, Target = -1, Amount = eventId + 0.5f, Variant = 1
     });
-Pump(() => guests.All(g => events[g.Slot].Count(e => e.Source != 0) == 140));
+Pump(() => guests.All(g => events[g.Slot].Count(e => e.Source != 0) == burst));
 foreach (var guest in guests)
 {
     var received = events[guest.Slot].Where(e => e.Source != 0).ToArray();
@@ -191,6 +200,7 @@ peers[0].Write(Packet.Input, w =>
         OrderDrone = 2, OrderRevision = host.Pilots.Revision(2)
     }.Write(w);
     w.Write(owner.TickNumber);
+    w.Write(owner.TickNumber);
     w.Write(0);
     w.Write(true);
     w.Write(false);
@@ -220,11 +230,39 @@ float start = now;
 Pump(() => now >= start + 3);
 Check(host.TickNumber - ticks is >= 115 and <= 125, "World cadence outside 40 Hz tolerance");
 Check(guests.All(g => host.TickNumber - g.TickNumber < 5), "World stream stalled");
-Check(guests.All(g => events[g.Slot].Count(e => e.Source != 0) == 140), "Replayed combat event");
+Check(guests.All(g => events[g.Slot].Count(e => e.Source != 0) == burst), "Replayed combat event");
+Check(host.EventOverflows == 0 && guests.All(g => g.ReceiveRate > 0 && g.SendRate > 0 &&
+    g.UpdatesPerSecond >= 30 && g.EventOverflows == 0), "Invalid network measurements");
+float clearAt = now;
+Pump(() => now > clearAt + 5.2f);
+int priorPauses = host.SyncPauses;
+stall = 3;
+int oldOwner = host.Pilots.Owner(2);
+Pump(() => host.Synchronizing && guests.All(g => g.Synchronizing));
+heldAt = now;
+Check(host.Buttons(2, now) == 0, "Accepted movement during recovery");
+Pump(() => {
+    first.RequestResync();
+    return !host.Synchronizing;
+});
+Check(now - heldAt is >= 1.9f and < 2.1f, "Stalled player extended the recovery deadline");
+Pump(() => now > heldAt + 3);
+Check(host.SyncPauses == priorPauses + 1 && host.Pilots.Owner(2) == oldOwner,
+    "Repeated pauses or lost ownership during a stall");
+stall = -1;
+Pump(() => now > heldAt + 7.2f);
+manualPause = true;
+int refreshes = first.FullUpdates;
+first.RequestResync();
+Pump(() => first.FullUpdates > refreshes);
+Pump(() => now > heldAt + 7.6f);
+manualPause = false;
+Pump(() => now > heldAt + 7.9f);
+Check(host.SyncPauses == priorPauses + 1, "Recovery stole a manual pause");
 host.Begin(Stage.Map, 43);
 Pump(() => guests.All(g => g.Stage == Stage.Map && !g.AllReady && g.Pilots.Owner(2) == -1));
 foreach (var guest in guests) guest.Dispose();
-Console.WriteLine("Password, capacity, roster, host start, barriers, 40 Hz worlds, pilot queues, numbered orders, resync and reconnect passed.");
+Console.WriteLine("Password, capacity, roster, host start, barriers, 40 Hz worlds, pilot queues, numbered orders, bounded recovery pauses, resync and reconnect passed.");
 
 port = FreePort();
 using var open = new Session(true, ip, port, "Host", "", 0);

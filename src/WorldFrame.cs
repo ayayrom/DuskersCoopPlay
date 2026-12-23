@@ -14,7 +14,10 @@ namespace CoopPlay
         public GalaxyMapState View;
         public MapManifest Locations;
         public Departure Results;
+        public MissionLog Log;
         public SalvageFrame Salvage;
+        public LooseEquipment Hardware;
+        public DropSync.State[] Drops;
         public bool Started, Paused;
         public float Seconds, Speed;
         public DroneFrame[] Drones;
@@ -32,7 +35,7 @@ namespace CoopPlay
         internal static int DockedAt(LocalPlayer player) => player.CurrentDockedDungeon?.Parent == Destination(player)
             ? player.CurrentDockedDungeon.InternalId : 0;
 
-        public static void Write(BinaryWriter w)
+        public static void Write(BinaryWriter w, DropSync drops, bool waiting)
         {
             var player = GlobalSettings.GameStateIsLoaded ? GlobalSettings.GameState.ThePlayer : null;
             var ship = player?.CurrentDockedDungeon;
@@ -70,12 +73,15 @@ namespace CoopPlay
             foreach (var d in manager.dronesList) if (d != null) DroneFrame.Write(w, d, false);
             foreach (var d in manager.LootableDronesList) if (d != null) DroneFrame.Write(w, d, true);
             SalvageFrame.Write(w);
+            LooseEquipment.Write(w);
+            drops.Write(w, mission.Id);
             if (stage == Stage.Exiting)
             {
                 Departure.Write(w);
                 return;
             }
             w.Write(mission.HasStarted);
+            MissionLog.Write(w, waiting || !mission.HasStarted);
             w.Write(MissionControl.IsPaused);
             w.Write(MissionControl.Seconds);
             w.Write(MissionControl.Speed);
@@ -103,6 +109,8 @@ namespace CoopPlay
                 state.Drones = new DroneFrame[r.Size(128)];
                 for (int i = 0; i < state.Drones.Length; i++) state.Drones[i] = DroneFrame.Read(r);
                 state.Salvage = SalvageFrame.Read(r);
+                state.Hardware = LooseEquipment.Read(r);
+                state.Drops = DropSync.Read(r);
             }
             if (state.Stage == Stage.Exiting)
             {
@@ -121,6 +129,7 @@ namespace CoopPlay
                 return state;
             }
             state.Started = r.ReadBoolean();
+            state.Log = MissionLog.Read(r);
             state.Paused = r.ReadBoolean();
             state.Seconds = r.Real(0, 10000000);
             state.Speed = r.Real(0, 100);

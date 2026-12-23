@@ -75,6 +75,7 @@ foreach (string root in roots) Prepare(root);
 void Play(string scenario, int seconds)
 {
     var processes = new List<Process>();
+    using var link = scenario == "impaired" ? new ImpairedLink(port) : null;
     try
     {
         foreach (string root in roots)
@@ -84,7 +85,7 @@ void Play(string scenario, int seconds)
             start.Environment["COOP_SCENARIO"] = scenario;
             start.Environment["COOP_PLAYER"] = processes.Count.ToString();
             start.Environment["COOP_COUNT"] = count.ToString();
-            start.Environment["COOP_PORT"] = port.ToString();
+            start.Environment["COOP_PORT"] = (processes.Count > 0 && link != null ? link.Port : port).ToString();
             start.Environment["COOP_SYNC"] = Path.Combine(run, scenario);
             Directory.CreateDirectory(start.Environment["COOP_SYNC"]!);
             File.WriteAllText(Path.Combine(copy, "probe.log"), "");
@@ -113,7 +114,8 @@ void Play(string scenario, int seconds)
                 }
                 foreach (string line in log.Skip(lines[i])) Console.WriteLine($"P{i} {line}");
                 lines[i] = log.Length;
-                if (log.Any(x => x.StartsWith("FAIL")) || Directory.EnumerateDirectories(copy, "20??-??-??_*").Any() ||
+                if (log.Any(x => x.StartsWith("FAIL") || x.StartsWith("Connection error")) ||
+                    Directory.EnumerateDirectories(copy, "20??-??-??_*").Any() ||
                     exited && (process.ExitCode != 0 || log.LastOrDefault() != "PASS"))
                     throw new Exception("Check player " + i + " in " + run);
                 if (!exited) done = false;
@@ -135,6 +137,7 @@ void Play(string scenario, int seconds)
                 .FirstOrDefault(line => line.Contains("Exception:"));
             if (error != null) throw new Exception(error + " in " + root);
         }
+        link?.Check();
         Console.WriteLine($"{scenario} passed in {clock.Elapsed.TotalSeconds:F1}s with isolated profiles.");
     }
     finally
@@ -147,15 +150,22 @@ void Play(string scenario, int seconds)
     }
 }
 
-if (args.Contains("--resume"))
+if (args.Contains("--gate-resume"))
+{
+    Play("galaxy", 240);
+    Play("return-gate", 240);
+}
+else if (args.Contains("--resume"))
 {
     Play("save", 150);
     Play("resume", 150);
 }
 else
 {
-    string[] scenarios = { "lobby", "mission", "travel", "fleet", "campaign", "motion", "queue", "world", "combat", "terminal" };
-    Play(scenarios.SingleOrDefault(name => args.Contains("--" + name)) ?? "lobby", 240);
+    string[] scenarios = { "lobby", "mission", "travel", "fleet", "campaign", "motion", "queue", "world", "combat",
+        "equipment", "galaxy", "ending", "offline", "impaired", "recovery", "soak", "terminal" };
+    var chosen = scenarios.SingleOrDefault(name => args.Contains("--" + name)) ?? "lobby";
+    Play(chosen, chosen == "soak" ? 3900 : chosen == "ending" ? 480 : 240);
 }
 if (!args.Contains("--keep") && Directory.GetParent(run)!.FullName == work.FullName)
 {

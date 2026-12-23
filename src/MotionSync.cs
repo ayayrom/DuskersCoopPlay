@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using DuskersAPI;
+using HarmonyLib;
 using UnityEngine;
 
 namespace CoopPlay
@@ -18,6 +19,8 @@ namespace CoopPlay
         }
 
         readonly Dictionary<Drone, Sample> samples = new Dictionary<Drone, Sample>();
+        static readonly System.Reflection.MethodInfo instantiate =
+            AccessTools.Method(typeof(DroneManager), "InstantiateFleetDrone");
         int serial;
         public int Corrections { get; private set; }
         public int Predictions { get; private set; }
@@ -40,7 +43,30 @@ namespace CoopPlay
             if (!state.Salvage)
             {
                 var drone = World.FindDroneById(state.Id);
-                if (drone == null) return null;
+                if (drone == null)
+                {
+                    // Reuse a present slot if only its persistent ID was lost.
+                    var current = World.FindDrone(state.Number)?.Native;
+                    if (current == null)
+                    {
+                        current = (Drone)instantiate.Invoke(manager, new object[] { state.Number });
+                        var saved = GlobalSettings.GameState.ThePlayer.Drones.Find(d => d.InternalID == state.Id);
+                        if (saved != null)
+                        {
+                            current.DroneVisualIndex = saved.DroneVisualIndex;
+                            current.AppliedModifications = saved.AppliedModifications;
+                            current.DVPName = saved.DVPName;
+                            current.DVPSeed = saved.DVPSeed;
+                            current.CSID = saved.CSID;
+                            current.OriginalSpeed = saved.OriginalSpeed;
+                            current.engineType = saved.engineType;
+                        }
+                        current.DroneName = state.Name;
+                        current.SetSelectedDroneVisual();
+                    }
+                    current.InternalID = state.Id;
+                    return current;
+                }
                 if (drone.Number != state.Number && !drone.SwapNumber(state.Number).Succeeded)
                     throw new InvalidDataException("Inconsistent drone roster.");
                 return drone.Native;

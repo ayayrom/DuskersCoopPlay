@@ -11,7 +11,7 @@ namespace CoopPlay
 
     internal static class Protocol
     {
-        public const int Version = 7;
+        public const int Version = 8;
         public const int MaxWorld = 1024 * 1024;
         static readonly Encoding Utf8 = new UTF8Encoding(false, true);
 
@@ -159,7 +159,7 @@ namespace CoopPlay
         public float Deadline;
         public byte[] Challenge;
         public string Name;
-        public bool Rejected, Welcomed;
+        public bool Rejected, Welcomed, Full;
         public int Slot;
         public int SentEvent, Snapshot;
         public long BytesSent, BytesReceived;
@@ -312,5 +312,5 @@ namespace CoopPlay
         Sensor, Lure, Trap, Stun, Mine, Probe, Survey, ShipScan, Defense
     }
     internal enum Option : byte { Default, On, Off, All, List, Pickup, Detonate, Safety, Confirm }
-    internal enum Stage : byte { Loading, Map, Boarding, Mission, Exiting }
+    internal enum Stage : byte { Loading, Map, Boarding, Mission, Exiting, Ended }
 }

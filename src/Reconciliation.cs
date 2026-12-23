@@ -1,0 +1,133 @@
+using System;
+using DuskersAPI;
+using UnityEngine;
+
+namespace CoopPlay
+{
+    // Compare against what we actually installed last tick. Comparing against
+    // the incoming frame would treat every real hit and spawn as local drift.
+    internal sealed class Reconciliation
+    {
+        WorldFrame previous;
+        int applied, missedEvents;
+        float nextRequest, nextAudit;
+        byte[] savedFleet;
+        public int Divergences { get; private set; }
+        public string Reason { get; private set; }
+
+        public void Clear()
+        {
+            previous = null;
+            applied = missedEvents = Divergences = 0;
+            savedFleet = null;
+            nextRequest = nextAudit = 0;
+            Reason = null;
+        }
+
+        public void CaptureFleet(LocalPlayer player)
+        {
+            previous = null;
+            savedFleet = FleetFrame.Capture(player);
+            nextAudit = Time.realtimeSinceStartup + 1;
+        }
+
+        public void CheckMap(Session game, LocalPlayer player)
+        {
+            float now = Time.realtimeSinceStartup;
+            if (savedFleet == null || now < nextAudit || !game.AllReady || Travel.IsMoving) return;
+            nextAudit = now + 1;
+            if (!Protocol.Matches(FleetFrame.Capture(player), savedFleet)) Repair(game, "Fleet mismatch");
+        }
+
+        public bool CheckMission(Session game, WorldFrame frame, GameSync sync, RoomHandle[] rooms, DoorHandle[] doors)
+        {
+            bool full = game.FullUpdates != applied;
+            applied = game.FullUpdates;
+            savedFleet = null;
+            var reference = previous;
+            previous = frame;
+            if (full || reference == null || reference.Dock != frame.Dock || !reference.Started) return true;
+            if (game.Reconnecting || !game.AllReady || !GlobalSettings.MissionStarted) return false;
+            foreach (var drone in reference.Drones)
+                if (!drone.Matches(OrderSyntax.Find(drone.Number))) return Repair(game, "Drone " + drone.Number);
+            foreach (var enemy in reference.Enemies)
+                if (sync.Enemies.Find(enemy.Id) == null) return Repair(game, "Enemy " + enemy.Id);
+            if (Deployables.All.Length < reference.Drops.Length) return Repair(game, "Deployed equipment");
+            for (int i = 0; i < rooms.Length; i++)
+                if (!reference.Rooms[i].Matches(rooms[i])) return Repair(game, "Room " + rooms[i].Label);
+            for (int i = 0; i < doors.Length; i++)
+                if (!reference.Doors[i].Matches(doors[i])) return Repair(game, "Door " + doors[i].Label);
+            return false;
+        }
+
+        public bool Repair(Session game, string reason)
+        {
+            float now = Time.realtimeSinceStartup;
+            if (now < nextRequest) return false;
+            Reason = reason;
+            Divergences++;
+            nextRequest = now + 2;
+            game.RequestResync();
+            return true;
+        }
+
+        public void ReportOverflow(Session game, ModContext mod)
+        {
+            if (missedEvents == game.EventOverflows) return;
+            missedEvents = game.EventOverflows;
+            const string line = "A connection fell behind. Refreshing from host state.";
+            if (ConsoleWindow3.Instance != null) ConsoleWindow3.SendConsoleResponse(line, ConsoleMessageType.Warning);
+            else Screens.Notify(mod, line, 4);
+        }
+
+        static void Print(string line) => ConsoleWindow3.SendConsoleResponse(line, ConsoleMessageType.Healthy);
+
+        public void Command(CommandExecution command, Session game, MotionSync motion)
+        {
+            string text = command.Text.Trim().ToLowerInvariant();
+            if (text == "coop sync")
+            {
+                game.RequestResync();
+                command.Cancel(game.Hosting ? "Refreshing all operators." : "Requested full host state.");
+                return;
+            }
+            if (text == "coop net")
+            {
+                Print(game.Stage + "  tick " + game.TickNumber + "  " + game.UpdatesPerSecond.ToString("0.0") +
+                    " Hz  ready " + game.ReadyCount + "/" + game.Count);
+                Print("KiB/s  in " + (game.ReceiveRate / 1024).ToString("0.0") +
+                    "  out " + (game.SendRate / 1024).ToString("0.0") + "  reconnects " + game.Reconnects +
+                    "  sync pauses " + game.SyncPauses);
+                if (game.Hosting)
+                {
+                    for (int i = 1; i < game.Players.Length; i++)
+                        if (game.Players[i] != null) Print(game.Players[i] + "  " +
+                            (game.Latency(i) * 1000).ToString("0") + " ms RTT");
+                }
+                else Print((game.RoundTrip * 1000).ToString("0") + " ms RTT  corrections " +
+                    motion.Corrections + "  full updates " + game.FullUpdates);
+                if (Reason != null) Print("Last mismatch  " + Reason);
+                command.Cancel("Resyncs " + game.Resyncs + "  event overflows " + game.EventOverflows +
+                    (game.Hosting ? "  rejected inputs " + game.RejectedInputs : "  mismatches " + Divergences));
+                return;
+            }
+            if (text == "coop pilots")
+            {
+                for (int d = 1; d <= PilotTable.Drones; d++)
+                {
+                    var drone = World.FindDrone(d);
+                    if (drone == null || drone.Native.IsDead) continue;
+                    int slot = game.Pilots.Owner(d);
+                    int position = game.Pilots.Position(d, game.Slot);
+                    Print("Drone " + d + "  " + (slot < 0 ? "Available" : game.Players[slot]) +
+                        (position > 0 ? "  Queue position " + position : ""));
+                }
+                command.Cancel("Enter schematic view to release control.");
+                return;
+            }
+            Print("nav, stop, open, close, dock, generator, gather, tow, loot, swap and equipped upgrades.");
+            Print("swap [drone] [slot] [target] [slot]    loot [drone] [upgrade] [target]");
+            command.Cancel("coop pilots    coop net    coop sync");
+        }
+    }
+}

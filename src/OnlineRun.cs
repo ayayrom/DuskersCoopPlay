@@ -13,11 +13,16 @@ namespace CoopPlay
         static int seed;
         static readonly System.Reflection.FieldInfo placement = AccessTools.Field(typeof(DungeonGenerator), "sysRand");
         static System.Random originalPlacement;
+        static List<DroneUpgradeType> known, exploring;
+        static List<string> viewed;
+        static int bestDays, universeDays;
+        static bool preserve;
         public static bool Active => directory != null;
 
         public static void Install(ModContext mod)
         {
             mod.Patch(typeof(Profile));
+            mod.Patch(typeof(MainProfile));
             mod.Patch(typeof(StartingShips));
             mod.Patch(typeof(MissionSeed));
             ShipGeneration.Configuring.Subscribe(mod, rules =>
@@ -41,6 +46,14 @@ namespace CoopPlay
             {
                 if (Active) __result = directory;
             }
+        }
+
+        // Initialize reads stats and story history before menu items are built.
+        [HarmonyPatch(typeof(MainMenu), "Initialize")]
+        static class MainProfile
+        {
+            [HarmonyPriority(Priority.First)]
+            static void Prefix() => Restore();
         }
 
         // The nursery uses the wall clock even when the universe itself is seeded.
@@ -78,20 +91,37 @@ namespace CoopPlay
             seed = sharedSeed;
             if (resume != null && (guest || seed != resume.Seed || !resume.Available()))
                 throw new IOException("The selected co-op campaign is unavailable.");
+            known = GlobalSettings.DiscoveredUpgrades;
+            exploring = GlobalSettings.DiscoveredUpgrades_Exploring;
+            viewed = GlobalSettings.LogFilesAlreadyViewed;
+            bestDays = GlobalSettings.BestDaysSurvived;
+            universeDays = GlobalSettings.UniverseDaysSurvived;
+            preserve = GalaxyMapManager.PreserveData;
             directory = resume?.Folder ?? Path.Combine(CampaignSlot.Root, Guid.NewGuid().ToString("N"));
             try
             {
                 if (GameFileHelper.GetBaseGameFileLocation() != directory)
                     throw new IOException("Online profile unavailable.");
                 GameFileHelper.EnsureGameFileDirectoriesExist();
+                LogManager.DeInitManager();
                 GameSaveFile.ReInitSetting();
+                GameSaveFile.Save("UNIVERSE_ID", "DEFAULT");
                 UniverseSaveFile.ReInitSetting();
+                GalaxySaveFile.ReInitSetting();
+                GlobalSettings.ResetDiscoveredUpgrades();
+                GlobalSettings.LogFilesAlreadyViewed = new List<string>(GameSaveFile.GetStoryFilesReadList());
+                GlobalSettings.BestDaysSurvived = GameSaveFile.GetBestDaysSurvived();
+                GlobalSettings.UniverseDaysSurvived = UniverseSaveFile.Get("GSTATE", "UNIVERSE_DAYS", 0);
                 UnityEngine.Random.seed = seed;
                 if (resume != null)
                 {
                     if (UniverseSaveFile.Get("UNIVERSE_SEED", -1) != seed ||
                         string.IsNullOrEmpty(UniverseSaveFile.Get("PLAYER", "SHIP_ID", "")))
                         throw new IOException("This save does not contain the selected co-op campaign.");
+                    var discoveries = GameSaveFile.GetDiscoveredUpgradesList();
+                    var explored = GameSaveFile.GetDiscoveredUpgradesExploringList();
+                    if (discoveries.Count > 0) GlobalSettings.DiscoveredUpgrades = discoveries;
+                    if (explored.Count > 0) GlobalSettings.DiscoveredUpgrades_Exploring = explored;
                     GalaxyMapManager.PreserveData = true;
                     MainMenu.LaunchGameFinal();
                     return;
@@ -112,10 +142,28 @@ namespace CoopPlay
             catch { Restore(); throw; }
         }
 
+        public static void Finish()
+        {
+            if (Active && NativePiloting.Game?.Hosting == true) CampaignSlot.Finish(directory);
+        }
+
         public static void Restore()
         {
             if (!Active) return;
+            // A defeat or a disconnect can go straight from a ship to the
+            // menu. Discard the previous chart just as a normal map exit does.
+            GalaxyMapManager.hasBoardedDungeon = false;
+            GalaxyProcessor.universeMapManager?.Clear();
+            GalaxyProcessor.universeMapManager = null;
+            StarField.ClearOnMapChange();
             directory = null;
+            LogManager.DeInitManager();
+            GlobalSettings.DiscoveredUpgrades = known;
+            GlobalSettings.DiscoveredUpgrades_Exploring = exploring;
+            GlobalSettings.LogFilesAlreadyViewed = viewed;
+            GlobalSettings.BestDaysSurvived = bestDays;
+            GlobalSettings.UniverseDaysSurvived = universeDays;
+            GalaxyMapManager.PreserveData = preserve;
             if (originalPlacement != null)
             {
                 placement.SetValue(DungeonGenerator.GetInstance(), originalPlacement);
@@ -123,6 +171,7 @@ namespace CoopPlay
             }
             GameSaveFile.ReInitSetting();
             UniverseSaveFile.ReInitSetting();
+            GalaxySaveFile.ReInitSetting();
         }
     }
 }

@@ -6,7 +6,7 @@ using System.Net.Sockets;
 
 namespace CoopPlay
 {
-    internal sealed class Session : IDisposable
+    internal sealed partial class Session : IDisposable
     {
         // The slot and event stream outlive a TCP connection. Reconnecting never
         // restores a pilot assignment, and old input numbers cannot be replayed.
@@ -14,7 +14,9 @@ namespace CoopPlay
         {
             public string Name;
             public byte[] Key;
-            public int Sequence, LastEvent;
+            public int Sequence, LastEvent, Discarded, Applied;
+            public float LastProgress;
+            public bool Stalled;
             public readonly Queue<Delivery> Pending = new Queue<Delivery>();
             public PilotInput Input;
             public float Received;
@@ -42,8 +44,11 @@ namespace CoopPlay
         Socket listener;
         byte[] key, snapshot;
         float nextWrite, retryUntil, retryAt;
-        int sequence, lastEvent, readyMask, snapshotVersion, currentSystem;
+        int sequence, lastEvent, readyMask, snapshotVersion, currentSystem, currentGalaxy;
         bool ready, requested;
+        long priorSent, priorReceived, closedSent, closedReceived;
+        float sampledAt;
+        int frames;
         public readonly bool Hosting;
         public readonly string[] Players = new string[PilotTable.Slots];
         public readonly PilotTable Pilots;
@@ -70,6 +75,12 @@ namespace CoopPlay
         public int Resyncs { get; private set; }
         public int Reconnects { get; private set; }
         public int RejectedInputs { get; private set; }
+        public int FullUpdates { get; private set; }
+        public int EventOverflows { get; private set; }
+        public float ReceiveRate { get; private set; }
+        public float SendRate { get; private set; }
+        public float UpdatesPerSecond { get; private set; }
+        public float Latency(int slot) => Hosting ? states[slot]?.Latency ?? 0 : RoundTrip;
         public float RoundTrip { get; private set; }
         public PilotInput LocalInput { get; private set; }
         public bool Reconnecting => retryUntil != 0;
@@ -89,6 +100,7 @@ namespace CoopPlay
         public Session(bool host, string address, int port, string player, string password, float now)
         {
             Hosting = host;
+            sampledAt = now;
             this.player = Protocol.Name(player);
             this.password = password;
             IPAddress ip;
@@ -121,10 +133,11 @@ namespace CoopPlay
             nextWrite = 0;
         }
 
-        public void Begin(Stage stage, int ship, int system = 0)
+        public void Begin(Stage stage, int ship, int system = 0, int galaxy = 0)
         {
             if (!Hosting || !Started) throw new InvalidOperationException("Only the host can change scenes.");
-            if (stage == Stage && ship == Ship && system == currentSystem) return;
+            if (stage == Stage && ship == Ship && system == currentSystem && galaxy == currentGalaxy) return;
+            currentGalaxy = galaxy;
             currentSystem = system;
             Stage = stage;
             Ship = ship;
@@ -136,7 +149,14 @@ namespace CoopPlay
             Pilots.Reset();
             LocalInput = new PilotInput();
             orders.Clear();
-            foreach (var state in states) if (state != null) state.Input = new PilotInput();
+            ResetPause();
+            foreach (var state in states)
+                if (state != null)
+                {
+                    state.Input = new PilotInput();
+                    state.Applied = 0;
+                    state.Stalled = false;
+                }
         }
 
         public void Ready()
@@ -157,10 +177,21 @@ namespace CoopPlay
 
         public void RequestResync()
         {
-            if (Hosting || requested) return;
-            requested = true;
+            if (requested) return;
+            if (Hosting)
+            {
+                foreach (var p in peers) if (p.Name != null) ResetStream(p);
+            }
+            else requested = true;
             Resyncs++;
             nextWrite = 0;
+        }
+
+        void ResetStream(Peer p)
+        {
+            p.Snapshot = 0;
+            p.Full = true;
+            if (Stage == Stage.Mission) pauseRequested = true;
         }
 
         public void Notify(int slot, WorldEvent value)
@@ -168,7 +199,16 @@ namespace CoopPlay
             if (!Hosting || Players[slot] == null) return;
             if (slot == 0) { Notification?.Invoke(value); return; }
             var state = states[slot];
-            if (state.Pending.Count >= 256) return;
+            // Never silently drop events from a slow reader. Bound memory even
+            // for a connection that sends input but never acknowledges a frame.
+            // On exhaustion, rebase to an explicit complete authoritative state.
+            if (state.Pending.Count >= 8192)
+            {
+                state.Discarded = state.LastEvent;
+                state.Pending.Clear();
+                EventOverflows++;
+                foreach (var p in peers) if (p.Slot == slot) ResetStream(p);
+            }
             state.Pending.Enqueue(new Delivery { Id = ++state.LastEvent, Epoch = Epoch, Value = value });
         }
 
@@ -211,7 +251,11 @@ namespace CoopPlay
                 return;
             }
             if (!returning) states[slot] = new PlayerState { Name = name, Key = Protocol.Nonce() };
-            else Reconnects++;
+            else
+            {
+                Reconnects++;
+                ResetStream(p);
+            }
             p.Slot = slot;
             Players[slot] = p.Name = name;
             p.Write(Packet.Welcome, w => { w.Write((byte)slot); w.Write(states[slot].Key); });
@@ -223,7 +267,7 @@ namespace CoopPlay
             if (type == Packet.Login && p.Name == null && !p.Busy) { Login(p, r); return; }
             if (type != Packet.Input || p.Name == null) throw new InvalidDataException("Expected player input.");
             var input = PilotInput.Read(r);
-            int tick = r.ReadInt32(), ack = r.ReadInt32();
+            int tick = r.ReadInt32(), applied = r.Range(0, tick), ack = r.ReadInt32();
             bool loaded = r.ReadBoolean(), resync = r.ReadBoolean();
             var state = states[p.Slot];
             if (ack < 0 || ack > state.LastEvent || tick < 0 || tick > TickNumber)
@@ -233,8 +277,14 @@ namespace CoopPlay
             if (tick > 0 && TickNumber - tick < sentAt.Length)
                 state.Latency = RoundTrip = Math.Max(0, now - sentAt[tick % sentAt.Length]);
             while (state.Pending.Count != 0 && state.Pending.Peek().Id <= ack) state.Pending.Dequeue();
-            if (resync) { p.Snapshot = 0; Resyncs++; }
+            if (resync) { ResetStream(p); Resyncs++; }
             if (!Started || input.Epoch != Epoch) return;
+            if (applied > state.Applied)
+            {
+                state.Applied = applied;
+                state.LastProgress = now;
+                state.Stalled = false;
+            }
             if (loaded) readyMask |= 1 << p.Slot;
             Submit(p.Slot, input, now);
         }
@@ -286,17 +336,28 @@ namespace CoopPlay
             }
             int seed = r.ReadInt32(), tick = r.ReadInt32(), epoch = r.ReadInt32();
             Stage stage = (Stage)r.ReadByte();
-            if (seed <= 0 || Started && seed != Seed || tick <= TickNumber || epoch < Epoch || stage > Stage.Exiting)
+            if (seed <= 0 || Started && seed != Seed || tick <= TickNumber || epoch < Epoch || stage > Stage.Ended)
                 throw new InvalidDataException("Invalid world sequence.");
             if (Reconnecting) { Reconnects++; retryUntil = 0; }
-            if (epoch != Epoch) ready = false;
+            if (epoch != Epoch) { ready = false; ResetPause(); }
             Epoch = epoch;
             Seed = seed;
             TickNumber = tick;
             Stage = stage;
             Ship = r.ReadInt32();
             readyMask = r.ReadByte();
+            int checkpoint = r.Range(0, tick);
+            if (checkpoint != 0 && pauseTick != checkpoint) SyncPauses++;
+            pauseTick = checkpoint;
             RoundTrip = r.Real(0, 3600);
+            if (r.ReadBoolean()) FullUpdates++;
+            int discarded = r.Range(0);
+            if (discarded > lastEvent)
+            {
+                lastEvent = discarded;
+                EventOverflows++;
+            }
+            frames++;
             Pilots.Read(r);
             int events = r.ReadByte();
             for (int i = 0; i < events; i++)
@@ -334,7 +395,11 @@ namespace CoopPlay
             w.Write((byte)Stage);
             w.Write(Ship);
             w.Write((byte)readyMask);
+            w.Write(pauseTick);
             w.Write(states[p.Slot].Latency);
+            w.Write(p.Full);
+            p.Full = false;
+            w.Write(states[p.Slot].Discarded);
             Pilots.Write(w);
             var pending = states[p.Slot].Pending;
             int count = 0;
@@ -391,7 +456,7 @@ namespace CoopPlay
 
         public int Buttons(int drone, float now)
         {
-            if (!Hosting || !AllReady || drone < 1 || drone > PilotTable.Drones) return 0;
+            if (!Hosting || !AllReady || Synchronizing || drone < 1 || drone > PilotTable.Drones) return 0;
             int owner = Pilots.Owner(drone);
             if (owner < 0) return 0;
             var state = states[owner];
@@ -403,6 +468,7 @@ namespace CoopPlay
 
         public void ApplyOrders(Action<int, PilotInput> apply)
         {
+            if (Synchronizing) return;
             while (orders.Count > 0)
             {
                 var next = orders.Dequeue();
@@ -426,6 +492,8 @@ namespace CoopPlay
         void Drop(Peer p, float now)
         {
             peers.Remove(p);
+            closedSent += p.BytesSent;
+            closedReceived += p.BytesReceived;
             p.Dispose();
             if (Hosting)
             {
@@ -448,6 +516,23 @@ namespace CoopPlay
 
         public void Tick(float now, Func<PilotInput> controls, Action<BinaryWriter> publish, Action<BinaryReader> receive)
         {
+            if (now - sampledAt >= 1)
+            {
+                long sent = closedSent, received = closedReceived;
+                foreach (var peer in peers)
+                {
+                    sent += peer.BytesSent;
+                    received += peer.BytesReceived;
+                }
+                float elapsed = now - sampledAt;
+                SendRate = (sent - priorSent) / elapsed;
+                ReceiveRate = (received - priorReceived) / elapsed;
+                UpdatesPerSecond = frames / elapsed;
+                frames = 0;
+                sampledAt = now;
+                priorSent = sent;
+                priorReceived = received;
+            }
             if (Reconnecting)
             {
                 if (now >= retryUntil) throw new IOException("Unable to reconnect to the host.");
@@ -485,6 +570,7 @@ namespace CoopPlay
             if (Hosting && Started)
             {
                 TickNumber++;
+                frames++;
                 sentAt[TickNumber % sentAt.Length] = now;
                 using (var stream = new MemoryStream())
                 using (var w = new BinaryWriter(stream))
@@ -510,6 +596,7 @@ namespace CoopPlay
                     {
                         input.Write(w);
                         w.Write(TickNumber);
+                        w.Write(appliedTick);
                         w.Write(lastEvent);
                         w.Write(ready);
                         w.Write(requested);

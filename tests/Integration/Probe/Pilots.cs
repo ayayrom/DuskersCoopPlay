@@ -53,6 +53,12 @@ public sealed partial class Probe
         static float until;
         static bool Prefix(LogUI __instance, ref bool __result)
         {
+            if (__instance.Tag == 3 && GlobalSettings.GameIsOver && MissionLog.Report != null)
+            {
+                finalReport = MissionLog.Report;
+                finalDays = Campaign.DaysAlive;
+                nativeDefeat = Campaign.Outcome == CampaignOutcome.Defeat && MissionControl.Last?.Outcome == MissionOutcome.Defeated;
+            }
             if (__instance.Tag == 2 && NativePiloting.Game?.Slot == 1)
             {
                 if (delayed != __instance)
@@ -122,6 +128,9 @@ public sealed partial class Probe
                 if (!World.IsLoaded || !GlobalSettings.MissionStarted || !Session.AllReady || frames < 120 ||
                     MissionControl.IsPaused || Controls.Focus != InputLayer.Mission) return;
                 Check(!Session.Reconnecting, "Disconnected while loading mission");
+                Check(loadingSeen, "Native loading progress not displayed");
+                Check(!string.IsNullOrEmpty(MissionLog.Briefing), "Ship briefing missing");
+                if (!Together("briefing", MissionLog.Briefing)) return;
                 if (!Host) Check(!MissionControl.Extract().Succeeded, "Guest extracted");
                 Focus(0);
                 Log("Mission started " + World.Rooms.Length + " rooms " + World.Doors.Length + " doors");

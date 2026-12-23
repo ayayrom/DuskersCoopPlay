@@ -22,6 +22,7 @@ namespace CoopPlay
             mod.Patch(typeof(Vent));
             mod.Patch(typeof(EnemyRemoval));
             mod.Patch(typeof(UpgradeSimulation));
+            mod.Patch(typeof(DropSync.Simulation));
             Combat.BeforeDamage.Subscribe(mod, hit =>
             {
                 if (Replica) hit.Cancel("Waiting for the host's damage result.");

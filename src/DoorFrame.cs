@@ -60,6 +60,9 @@ namespace CoopPlay
             a = new Vector3(r.Real(), r.Real(), 0), b = new Vector3(r.Real(), r.Real(), 0)
         };
 
+        public bool Matches(DoorHandle door) => door.Native.IsDead == dead && door.IsWelded == welded &&
+            door.IsDisconnected == disconnected && Mathf.Abs(door.Health - health) < 0.1f;
+
         public void Apply(DoorHandle door)
         {
             var d = door.Native;

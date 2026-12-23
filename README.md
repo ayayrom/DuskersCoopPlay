@@ -1,49 +1,65 @@
-# CoopPlay 0.2.1
+# CoopPlay 0.3.0
 
-Choose **Online Play** from the Duskers main menu to host or join a new campaign with up to four players. Setup and the lobby use the same Duskers menu as Options. Each computer runs Duskers and renders its own galaxy map, boarding screen, schematic, drone cameras and terminal.
-
-This is an experimental direct-connect build. Use the same Duskers version and mods on every computer. Use a trusted LAN or private VPN. Lobby passwords are optional and checked with a fresh challenge for each connection. Gameplay traffic is unencrypted. There is no public server browser, relay or port forwarding service.
+Play a shared Duskers campaign with up to four operators. Each player uses their own copy of the game, with its original menus, schematic, drone cameras and terminal. The host manages the campaign, runs the simulation and owns the resumable save.
 
 ## Install
 
-1. Close Duskers. Install BepInEx 5 and [DuskersAPI 1.0.0](https://github.com/ayayrom/DuskersAPI) for Duskers 1.205 on each machine.
-2. Merge the zip's `BepInEx` folder into the game folder, replacing the old CoopPlay DLL if present. Keep one copy at `BepInEx/plugins/CoopPlay/CoopPlay.dll`.
-3. Launch Duskers. Check F3 for both plugins. If a named plugin selection is active, enable both and restart.
+1. Close Duskers. Install BepInEx 5 and [DuskersAPI](https://github.com/ayayrom/DuskersAPI) 1.0.0 for Duskers 1.205 on each machine. Use the same builds and gameplay mods.
+2. Merge the release archive's `BepInEx` folder into the game directory. Keep one copy at `BepInEx/plugins/CoopPlay/CoopPlay.dll`.
+3. Launch Duskers and check F3 for both plugins. If you use a named plugin selection, enable both and restart.
 
-## Play
+This is an experimental direct-connect build. Use a trusted LAN or private VPN. The password is optional and checked with a fresh challenge. Traffic, including the reconnect token, is unencrypted. The mod does not open firewall ports or provide a public server list. Protocol 8 requires matching versions.
 
-1. Choose **Online Play**. Use the arrow keys and Enter or the shortcuts shown in the menu. Select **Name** (N), **Address** (A), **Port** (P) or **Password** (W) to edit a field. Enter saves and Escape cancels. Select a set password again to clear it.
-2. The host enters their LAN or VPN IPv4 address and chooses **Host Lobby** (F5). Guests enter that same address, port and optional password, then choose **Join Lobby** (F6).
-3. The host checks the roster and chooses **Start Game** (S). New connections close when the game starts. **Back** (B or Escape) leaves the lobby and returns to setup.
+## Connect
 
-The default port is 27835. The default address 127.0.0.1 is for local testing only. For play across computers, the host must bind the address the guests can reach. The old clipboard invitation and separate drone console have been removed.
+1. Choose **Online Play** on the main menu. Use the displayed shortcuts or the arrow keys and Enter. Edit **Name** (N), **Address** (A), **Port** (P) and **Password** (W). Select a set password again to clear it.
+2. The host enters their own reachable IPv4 address and chooses **Host Lobby** (F5). Guests use that same address, TCP port and password and choose **Join Lobby** (F6). The default port is 27835. The default address `127.0.0.1` only works on the same computer.
+3. Check the roster. The host chooses **Start Game** (S) for a new campaign or **Resume** (R) for the displayed save. Use **Cycle saves** (C) to see other hosted campaigns. Back leaves the lobby.
+4. Read and dismiss local logs and prompts. The loading screen shows how many operators are ready. The host selects destinations, manages the fleet, prepares loadouts, boards and initiates extraction. Everyone must dismiss the mission report before returning to the map.
 
-## In the game
+Each launch uses a dedicated directory under the DuskersAPI profile's `CoopPlay` folder. Keep the host's entire directory for later sessions. Return to the main menu to restore the ordinary modded profile. A completed game-over run stays on disk and leaves the resume list. Guest profiles never appear as hosted saves.
 
-The host chooses destinations, boards ships, starts missions and initiates extraction. Guests follow through the native game scenes. Dismiss local story or help popups as usual. Each player can change camera and drone selection independently. Coordinate who is flying which drone. There is no exclusive ownership.
+## Pilot a drone
 
-Use the normal movement controls on a selected drone. Guest terminal requests include `navigate 2 r3`, `stop 2`, `generator 2 on`, `generator 2 off`, `open d1`, `close d1` and door labels such as `d1`. The host checks requests against the current mission. An order sent to the host can still be blocked by the ship or equipment. Use the host terminal for other gameplay commands.
+Select an available drone to pilot it with the usual controls. Selecting an occupied drone lets you watch. Try to move it to request control. Both operators receive a terminal message and the queue advances in order. A stationary pilot keeps control. Switch drones, enter schematic view or disconnect to give up a seat or leave its queue. Other drones can be flown at the same time.
 
-### Current limits
+## Use the terminal
 
-- Each start creates a separate fresh campaign under the modded profile's `CoopPlay` directory on each computer. Return to the main menu to restore the regular modded campaign. Online resuming, joining in progress and reconnecting are unavailable.
-- The host shares the universe seed, current system and ships, selection, boarding state, mission clock, drone positions and health, room discovery and power, door states and matching enemy positions. The guest also simulates locally. Combat, enemy spawns and deaths, hazards, upgrades, loot, inventory, story events and end-of-mission outcomes can diverge. Host equipment changes and crew swaps are not replicated. Keep the default roster for testing.
-- The game can still show local dialogs and require local confirmation. Long loads or losing the connection can leave a guest in an independent copy. Return to the main menu and start a new lobby if the games diverge.
+The host validates each shared command against the current mission and pilot assignments. A queued command can still fail. Successful actions are reported to the group and rejections go to the sender. Use an explicit drone number from the schematic.
 
-## Development
+| Task | Examples |
+|---|---|
+| Check the session | `coop`, `coop pilots`, `coop net`, `coop sync` |
+| Move or stop | `nav 2 r3`, `navigate 1 2 home`, `nav 2 d3`, `stop 2`, `stop all` |
+| Manage doors and docking | `d1`, `open a1`, `close d1 d2`, `close all`, `dock a2` |
+| Power and scan | `generator 2 on`, `generator 2 off`, `scan 1`, `motion 3 on` |
+| Operate upgrades | `interface 2`, `survey`, `shipscan r4`, `defense off`, `turret 3 safety`, `shield 1 on` |
+| Place and recover devices | `sensor 1`, `sensor 1 pickup`, `lure 2`, `probe 2`, `trap 1 detonate` |
+| Recover supplies and wrecks | `gather 1 all`, `gather 1 list`, `tow 2 3`, `tow 2 off`, `loot 2 scan 3` |
+| Transfer equipment | `swap 2 1 3 2` exchanges drone 2 slot 1 with drone 3 slot 2. Slots start at 1. Stop both drones in the same room and turn active upgrades off first. |
 
-Keep the DuskersAPI checkout next to CoopPlay. Its build props locate the installed game libraries. Set `DUSKERS_GAME_DIR` to override discovery. From this folder with the .NET 10 SDK, run
+To open an airlock exposed to vacuum, check the warning and deliberately enter `open a2 confirm` with the correct label. Opening all doors excludes airlocks and vacuum hazards. The host handles native commands outside the shared set, including extraction and operations requiring local confirmation.
+
+## Recovery
+
+A disconnected guest retries automatically for 45 seconds while the game remains open. Rejoining restores the current state and releases the previous pilot assignment. If the process closes or the host leaves, meet in a new lobby and resume the host save. A new guest cannot enter a running mission through the join screen.
+
+`coop net` shows update rate, traffic, round-trip time, reconnects and repairs. A guest can request fresh campaign and world state with `coop sync`. The same command on the host refreshes every guest. If generated rooms or identifiers disagree, check the game, API and mod builds on every computer.
+
+During a mission, a full repair, a rejoin or 1.25 seconds without progress can trigger a shared sync pause. The host keeps sending updates and waits for connected players to apply them. The pause lasts between a quarter second and two seconds, with at least five seconds between pauses. Pilot seats stay assigned and small movement corrections continue during normal play. A pause you started yourself stays under your control.
+
+## Development and verification
+
+Keep a DuskersAPI checkout next to CoopPlay. Its build properties locate the game libraries. Set `DUSKERS_GAME_DIR` to override discovery. With the .NET 10 SDK, run
 
 ```powershell
 dotnet build -c Release
-dotnet run --project tests -c Release
+dotnet run -c Release --project tests
+dotnet run -c Release --project tests/Integration/Runner -- --four --mission
 ```
 
-The network tests run without the game. To install from source with Duskers closed, run
+The first suite uses TCP sockets without launching Duskers. The integration runner launches two isolated game copies by default, or four with `--four`. It redirects each test profile, checks the vanilla save sentinel and inspects game and plugin logs. It retains failed runs under `obj/games`. Use `--keep` to retain a successful run.
 
-```powershell
-dotnet build ../DuskersAPI -c Release -p:InstallMod=true
-dotnet build -c Release -p:InstallMod=true
-```
+Choose one scenario per invocation. The default covers the lobby. Use `--travel`, `--galaxy`, `--gate-resume`, `--fleet`, `--resume`, `--mission`, `--motion`, `--queue`, `--world`, `--combat`, `--equipment`, `--terminal`, `--campaign`, `--ending`, `--offline`, `--recovery`, `--impaired` or `--soak`. The last scenario runs for a real hour. The impaired link uses a private loopback relay with delayed and dropped datagrams. All of these scenarios run on one machine.
 
-For an in-game check, join a password-protected lobby from a second computer. Start on the host, compare the ship names and positions, then board. Open the docked airlock on the host. Use the guest terminal to navigate drone 2 to the first discovered room. Verify the drone changes rooms on both screens while each player keeps their own camera.
+See [the checklist and verification log](PROGRESS.md) for measured results and outstanding checks. For the separate-computer check, host on one LAN address and join from a second machine. Compare the chart and boarding loadout, fly different drones, queue for one seat, force a disconnect, compare the debrief and resume from a freshly launched lobby. Record the versions, round-trip time and any divergence.

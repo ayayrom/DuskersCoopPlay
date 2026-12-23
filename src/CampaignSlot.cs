@@ -10,6 +10,7 @@ namespace CoopPlay
     internal sealed class CampaignSlot
     {
         const string Marker = "hosted.txt";
+        const string Completed = "completed.txt";
         public static string Root => Path.Combine(ModdedRun.ProfileDirectory, "CoopPlay");
         public string Folder { get; private set; }
         public int Seed { get; private set; }
@@ -20,12 +21,15 @@ namespace CoopPlay
             File.WriteAllText(Path.Combine(folder, Marker), seed.ToString(CultureInfo.InvariantCulture));
         }
 
+        public static void Finish(string folder) =>
+            File.WriteAllText(Path.Combine(folder, Completed), DateTime.UtcNow.ToString("O", CultureInfo.InvariantCulture));
+
         static bool Local(string path) => (File.GetAttributes(path) & FileAttributes.ReparsePoint) == 0;
 
         static CampaignSlot Open(string directory)
         {
             string id = Path.GetFileName(directory);
-            if (id.Length != 32 || !Local(directory)) return null;
+            if (id.Length != 32 || !Local(directory) || File.Exists(Path.Combine(directory, Completed))) return null;
             foreach (char c in id) if (!Uri.IsHexDigit(c)) return null;
             string marker = Path.Combine(directory, Marker);
             if (!File.Exists(marker) || !Local(marker) || new FileInfo(marker).Length > 16 ||

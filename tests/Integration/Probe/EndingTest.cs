@@ -1,0 +1,156 @@
+using System;
+using System.IO;
+using System.Linq;
+using CoopPlay;
+using DuskersAPI;
+using HarmonyLib;
+using UnityEngine;
+
+public sealed partial class Probe
+{
+    static string finalReport;
+    static int finalDays;
+    static bool nativeDefeat;
+    bool soloStarted;
+    string soloRoot;
+    int originalSeed;
+
+    // Continue the three-mission campaign through an actual fleet loss.
+    // No call to InitiateGameOver or a synthetic campaign rule in the probe.
+    void EndCampaign()
+    {
+        switch (step)
+        {
+            case 11:
+                if (Maps.SelectedShip == null || !Session.AllReady || Travel.IsMoving) return;
+                if (!Seen("last-route"))
+                {
+                    if (Host)
+                    {
+                        var next = Travel.Routes(false, true).Where(r => !r.Destination.HaveVisited &&
+                            r.Destination.DungeonType != DungeonTypeEnum.Stargate &&
+                            r.Destination.DungeonType != DungeonTypeEnum.AutoTrade).OrderBy(r => r.Days).First();
+                        Mark("last-route", next.Destination.InternalId.ToString());
+                        Ok(Maps.Select(next.Destination));
+                        Ok(Travel.Visit(next.Destination));
+                    }
+                    return;
+                }
+                if (GlobalSettings.GameState.ThePlayer.CurrentDockedDungeon.InternalId !=
+                    int.Parse(File.ReadAllText(Marker("last-route", 0))) || !Together("last-ship", SaveKey())) return;
+                if (Host) Ok(Boarding.Open());
+                Next();
+                break;
+            case 12:
+                if (Session.Stage != Stage.Boarding || !Boarding.Preparing || !Session.AllReady ||
+                    !Together("last-boarding")) return;
+                if (Host) Ok(Boarding.Ready(true));
+                Next();
+                break;
+            case 13:
+                if (finalReport != null)
+                {
+                    Check(nativeDefeat && finalReport.Length > 30, "Native game over or statistics missing");
+                    if (!Together("ended", finalDays + "/" + finalReport)) return;
+                    Log("Matched final statistics at day " + finalDays + " after four boarded ships");
+                    Next();
+                    return;
+                }
+                if (Seen("loss") || !World.IsLoaded || !GlobalSettings.MissionStarted ||
+                    !Session.AllReady || MissionControl.IsPaused || frames < 100) return;
+                if (!Together("last-briefing", MissionLog.Briefing)) return;
+                if (Host)
+                {
+                    Mark("loss");
+                    GameSaveFile.Save("D_SFTRST", false);
+                    var room = World.Rooms.First(r => !r.IsBoardingVessel);
+                    foreach (var d in World.Drones)
+                    {
+                        d.Native.MoveToPosition(room.Center);
+                        d.Native.CurrentRoom = room.Native;
+                        Ok(d.Disable());
+                        d.Native.CanBeTowed = false;
+                    }
+                }
+                break;
+        }
+    }
+
+    void Offline()
+    {
+        Check(step == 14 || Session == null, "Session leaked into solo game");
+        switch (step)
+        {
+            case 0:
+                if (Controls.Focus != InputLayer.MainMenu || frames < 100) return;
+                InstallHooks();
+                step = 13;
+                Next();
+                break;
+            case 14:
+                if (Session != null || Controls.Focus != InputLayer.MainMenu || frames < 100) return;
+                Check(!OnlineRun.Active && !NavigationGuard.Applying && !Authority.Replica, "Online guard left active");
+                if (scenario == "ending")
+                {
+                    Check(GameSaveFile.Get("COOP_VERIFY_PROFILE", 0) == 7351, "Original profile missing");
+                    Check(CampaignSlot.List().Length == 0, "Completed campaign advertised for resume");
+                }
+                soloRoot = GameFileHelper.GetBaseGameFileLocation();
+                Check(Path.GetFullPath(soloRoot).TrimEnd(Path.DirectorySeparatorChar) ==
+                    Path.GetFullPath(ModdedRun.ProfileDirectory).TrimEnd(Path.DirectorySeparatorChar), "Wrong solo profile");
+                originalSeed = 32711 + index;
+                Ok(Campaign.StartSeeded(originalSeed));
+                Next();
+                break;
+            case 15:
+                if (Maps.SelectedShip == null || MissionLog.Reading || frames < 120) return;
+                Check(originalSeed == Campaign.UniverseSeed && !OnlineRun.Active, "Wrong solo universe");
+                GameSaveFile.Save("HNT_DISABLE", true);
+                Ok(Maps.SwitchTo(GalaxyMapState.StarSystems));
+                Ok(Maps.SwitchTo(GalaxyMapState.Dungeons));
+                Ok(Boarding.Open());
+                Next();
+                break;
+            case 16:
+                if (!Boarding.Preparing) return;
+                Ok(Boarding.Ready(true));
+                Next();
+                break;
+            case 17:
+                if (!World.IsLoaded || MissionLog.Reading || GlobalSettings.ShowingGameOverlayWindow ||
+                    ConsoleWindow3.Instance == null || frames < 100) return;
+                if (!GlobalSettings.MissionStarted && !soloStarted)
+                {
+                    Ok(MissionControl.Start(true));
+                    soloStarted = true;
+                    return;
+                }
+                if (!GlobalSettings.MissionStarted || !Terminal.Available) return;
+                Check(MissionLog.Briefing == null && !Authority.Replica, "Co-op story captured offline");
+                Focus(1);
+                Check(Terminal.Execute("stop 1").Status != ActionStatus.Cancelled, "Co-op intercepted a solo order");
+                var drone = World.FindDrone(1);
+                float health = drone.Health;
+                Ok(drone.Damage(5));
+                Check(drone.Health < health, "Damage cancelled offline");
+                Ok(MissionControl.Pause());
+                Ok(MissionControl.Resume());
+                Next();
+                break;
+            case 18:
+                if (MissionControl.IsPaused || frames < 80) return;
+                var action = MissionControl.Extract();
+                if (!action.Succeeded && !Dialogs.Visible) action = MissionControl.Extract();
+                Check(DungeonManager.Instance.IsExiting, "Solo extraction blocked " + action.Reason);
+                Next();
+                break;
+            case 19:
+                if (World.IsLoaded || Maps.SelectedShip == null || frames < 120) return;
+                Check(MissionControl.Last?.Outcome == MissionOutcome.Extracted && Campaign.UniverseSeed == originalSeed &&
+                    soloRoot == GameFileHelper.GetBaseGameFileLocation() && !OnlineRun.Active, "Solo progression");
+                Log("Independent solo mission " + originalSeed + " and normal profile");
+                Finish("PASS");
+                break;
+        }
+    }
+}

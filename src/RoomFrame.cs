@@ -59,6 +59,10 @@ namespace CoopPlay
             airlock = r.Range(-1, 511), factor = r.Real()
         };
 
+        public bool Matches(RoomHandle room) => room.IsPunctured == Has(State.Puncture) &&
+            room.IsVacuum == Has(State.Vacuum) && room.Native.IsRadiated == Has(State.Radiation) &&
+            room.Native.scannerBroken == Has(State.NoScanner) && room.Native.motionBroken == Has(State.NoMotion);
+
         public void Apply(RoomHandle room)
         {
             var d = room.Native;

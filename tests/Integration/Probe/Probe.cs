@@ -21,6 +21,7 @@ public sealed partial class Probe : BaseUnityPlugin
     float started;
     CoopPlay.Plugin plugin;
     bool Host => index == 0;
+    bool Resume => scenario == "resume" || scenario == "return-gate";
     Session Session => NativePiloting.Game;
     void InstallHooks()
     {
@@ -40,6 +41,17 @@ public sealed partial class Probe : BaseUnityPlugin
     }
     static void Check(bool pass, string reason) { if (!pass) throw new Exception(reason); }
     static void Log(string message) => File.AppendAllText(Path.Combine(Paths.GameRootPath, "probe.log"), message + Environment.NewLine);
+    static bool loadingSeen;
+
+    [HarmonyPatch(typeof(LoadingUI), "SetStatusText")]
+    static class Loading
+    {
+        static void Postfix(LoadingUI __instance)
+        {
+            string line = __instance.statusLabel?.text;
+            if (line != null && line.StartsWith("Co-op ") && line.Contains("/")) loadingSeen = true;
+        }
+    }
     string Marker(string key, int who) => Path.Combine(sync, key + "-" + who);
     bool Seen(string key, int who = 0) => File.Exists(Marker(key, who));
     void Mark(string key, string value = "")
@@ -101,22 +113,30 @@ public sealed partial class Probe : BaseUnityPlugin
         {
             frames++;
             if (step == 0 && frames == 5 && MainMenu.Instance == null) Screens.SkipBoot();
-            if (Time.realtimeSinceStartup - started > 45)
+            bool soaking = scenario == "soak" && step == 8;
+            if (Time.realtimeSinceStartup - started > (soaking ? 3700 : 45))
                 throw new TimeoutException("Step " + step + " " + Controls.Focus + " " + Maps.View);
             if (frames < 10) return;
-            if (step >= 3 && Session != null && frames % 450 == 0)
+            if (!soaking && step >= 3 && Session != null && frames % 450 == 0)
                 Log("Step " + step + " " + Controls.Focus + " " + Session.Stage + " " +
                     Session.ReadyCount + "/" + Session.Count + " tick " + Session.TickNumber + " " +
                     Maps.View + " " + Maps.CurrentSystem?.InternalId + "/" + Maps.SelectedShip?.InternalId);
-            if (step <= 3) Lobby();
+            if (scenario == "offline" || scenario == "ending" && step >= 14) Offline();
+            else if (step <= 3) Lobby();
             else if (scenario == "travel") Navigation();
+            else if (scenario == "galaxy") GalaxyTest();
+            else if (scenario == "return-gate") ResumeAtGate();
             else if (scenario == "fleet") FleetTest();
             else if (scenario == "save" || scenario == "resume") Persistence();
-            else if (scenario == "campaign") CampaignTest();
+            else if (scenario == "campaign" || scenario == "ending" && step <= 10) CampaignTest();
+            else if (scenario == "ending") EndCampaign();
             else if (scenario == "mission" || step <= 6 && scenario != "lobby") PilotMission();
             else if (scenario == "motion") MotionTest();
             else if (scenario == "world") WorldTest();
             else if (scenario == "combat") CombatTest();
+            else if (scenario == "equipment") EquipmentTest();
+            else if (scenario == "soak") Soak();
+            else if (scenario == "impaired" || scenario == "recovery") Recovery();
             else if (scenario == "terminal") TerminalTest();
             else if (scenario == "queue") QueueTest();
             else if (Together("finish")) Finish("PASS");
@@ -131,6 +151,8 @@ public sealed partial class Probe : BaseUnityPlugin
             case 0:
                 if (Controls.Focus != InputLayer.MainMenu || frames < 100) return;
                 InstallHooks();
+                new Harmony("test.coopplay.loading").PatchAll(typeof(Loading));
+                if (scenario == "ending") GameSaveFile.Save("COOP_VERIFY_PROFILE", 7351);
                 plugin = FindObjectOfType<CoopPlay.Plugin>();
                 Check(plugin != null, "Plugin missing");
                 Select(KeyCode.F9);
@@ -145,6 +167,8 @@ public sealed partial class Probe : BaseUnityPlugin
                 if (!Host && !Seen("listening")) return;
                 Select(Host ? KeyCode.F5 : KeyCode.F6);
                 Check(GameMenus.Current.ActiveText == (Host ? "Host Lobby" : "Join Lobby"), "Wrong lobby");
+                if (!Host) Check(Rows.Exists(row => row.Text?.underlyingMenuItem?.Label == "Connecting..."),
+                    "Connection status missing");
                 if (Host) Mark("listening");
                 Next();
                 break;
@@ -154,13 +178,13 @@ public sealed partial class Probe : BaseUnityPlugin
                 if (!text.Contains(count + "/4")) return;
                 Check(text.Contains("Password protected") && text.Contains("HOST") && text.Contains("YOU"), "Lobby status");
                 Check(text.Contains("[S]tart Game") == Host, "Start permissions");
-                Check(text.Contains("[R]esume") == (Host && scenario == "resume"), "Resume permissions");
+                Check(text.Contains("[R]esume") == (Host && Resume), "Resume permissions");
                 for (int i = 0; i < count; i++) Check(text.Contains("Player " + i), "Missing player");
                 Mark("roster");
                 if (Host)
                 {
                     if (!Together("roster")) return;
-                    Select(scenario == "resume" ? KeyCode.R : KeyCode.S);
+                    Select(Resume ? KeyCode.R : KeyCode.S);
                 }
                 Log("Native lobby" + text);
                 Next();

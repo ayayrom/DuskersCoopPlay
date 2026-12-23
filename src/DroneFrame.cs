@@ -80,6 +80,15 @@ namespace CoopPlay
             return frame;
         }
 
+        public bool Matches(Drone d)
+        {
+            if (d == null || d.InternalID != Id || d.DroneNumber != Number || d.IsDead != Dead ||
+                Mathf.Abs(d.CurrentHitPoints - Health) > 0.1f || (d.Position - Position).sqrMagnitude > 2.25f) return false;
+            foreach (var entry in Gear)
+                if (d.Upgrades.Count <= entry.Slot || d.Upgrades[entry.Slot]?.Id != entry.Id) return false;
+            return true;
+        }
+
         public void Apply(Drone d)
         {
             var dungeon = DungeonManager.Instance;

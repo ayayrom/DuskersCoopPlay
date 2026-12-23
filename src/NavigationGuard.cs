@@ -40,7 +40,7 @@ namespace CoopPlay
             {
                 foreach (var method in Methods(typeof(GalaxyMapManager), "BoardOrTravelButtonPressed",
                     "ExecuteBoardOrTravel", "ReadyButtonPressed", "BoardCurrentDungeon", "TravelToDungeon", "TravelToStarSystem",
-                    "JumpButtonPressed", "StarGateJumpResult", "CancelButtonPressed", "UpgradesButtonPressed",
+                    "JumpButtonPressed", "StarGateJumpResult", "ExternalConfirmJump", "CancelButtonPressed", "UpgradesButtonPressed",
                     "ShipUpgradesButtonPressed", "ModificationsButtonPressed", "ChoosePrevPreset", "ChooseNextPreset",
                     "PauseMenuReset", "PauseMenuFullReset")) yield return method;
                 foreach (var method in Methods(typeof(BoardingConfigUi), "BoardShip", "SwapDroneSlots",

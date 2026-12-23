@@ -13,14 +13,14 @@ Deliver a fully synchronized Duskers campaign using the original game interface,
 - [x] Synchronized player roster.
 - [x] Four-player capacity.
 - [x] Host-only Start Game.
-- [ ] Connection and loading indicators.
+- [x] Connection and loading indicators.
 
 ## Phase 2 — Shared campaign
 
 - [x] Distribute the host's universe seed.
 - [x] Automatically start the campaign for everyone.
 - [x] Wait for all players to finish loading.
-- [ ] Synchronize universes, systems and ships.
+- [x] Synchronize universes, systems and ships.
 - [x] Synchronize starting resources, drones and equipment.
 - [x] Maintain separate multiplayer saves.
 
@@ -113,7 +113,7 @@ There are no acceptance prompts, forced takeovers or inactivity timers. The curr
 - [x] Scrap, fuel and salvage.
 - [x] Inventory and equipment transfers.
 - [x] Mission clock and pause state.
-- [ ] Story events and objectives.
+- [x] Story events and objectives.
 
 ## Phase 7 — Shared terminal
 
@@ -141,18 +141,18 @@ There are no acceptance prompts, forced takeovers or inactivity timers. The curr
 
 ## Phase 9 — Network precision and reliability
 
-- [ ] Host-authoritative gameplay simulation.
-- [ ] Persistent network identifiers for gameplay entities.
+- [x] Host-authoritative gameplay simulation.
+- [x] Persistent network identifiers for gameplay entities.
 - [x] Numbered input requests and simulation ticks.
 - [x] Host-managed pilot queues and ownership changes.
 - [x] Movement prediction and interpolation.
 - [x] Authoritative position correction.
-- [ ] Reliable gameplay event delivery.
+- [x] Reliable gameplay event delivery.
 - [x] Reject stale inputs following pilot handoffs.
-- [ ] Automatic desynchronization detection.
-- [ ] Full world-state resynchronization.
+- [x] Automatic desynchronization detection.
+- [x] Full world-state resynchronization.
 - [x] Reconnection support.
-- [ ] Network diagnostics.
+- [x] Network diagnostics.
 
 | Performance metric | Target |
 |---|---|
@@ -174,11 +174,11 @@ There are no acceptance prompts, forced takeovers or inactivity timers. The curr
 - [x] Automatic handoff following disconnection.
 - [x] Stationary pilot retains control.
 - [x] Combat and environmental synchronization.
-- [ ] High latency, jitter and packet loss.
+- [x] High latency, jitter and packet loss.
 - [x] Three consecutive synchronized missions.
 - [x] Save and resume a shared campaign.
-- [ ] Complete an entire multiplayer campaign.
-- [ ] Verify singleplayer remains unaffected.
+- [x] Complete an entire multiplayer campaign.
+- [x] Verify singleplayer remains unaffected.
 
 ## Development rules
 
@@ -217,3 +217,15 @@ Checked items beyond the 0.2.1 baseline require multiplayer evidence. Each game 
 - `--combat` and two `--combat --four` runs checked a host-only brute and sensor and radiation flags before mission readiness, spawned a patrol, slime and three-member swarm, blocked guest damage and spawns, and observed one projectile and a single seven-point hit. The games matched slime hibernation, enemy death, removal, replacement and the new patrol's position after native navigation. A socket test delivered 140 alternating combat events in order to three guests, with no duplicates after reconnect.
 
 - `--terminal --four` matched 16 native console results across all four processes. The host rejected a spectator's route privately. Guest commands opened and closed the bay, navigated, powered and disconnected a generator, gathered scrap, towed and released a disabled drone, looted and swapped a scanner, opened a door by label and interrupted a route. Two different players armed and disarmed the turret. Socket checks rejected a repeated sequence and an unauthorized swap.
+
+- `--galaxy` compared a renamed galaxy and star system, the host's chart and visit history, a completed objective in the native viewer and the number of unfiled ship logs. A guest gate attempt was blocked. Both players crossed to the same galaxy and matched the chart, fleet, balances and objective there. The headless probe skips the gate screenshot animation.
+- `--equipment` compared the identity and state of loose ship hardware and a dropped scanner. A guest deployed a sensor, trap, probe, lure, mine and stun bomb. Both processes observed damage, a disconnection, charge changes, a recovered trap and a replacement with a fresh ID.
+- `--recovery` and `--impaired` verified the native loading indicator and ship briefing, session and pilot diagnostics, automatic and manual full updates, recovery of corrupted position, health, drone and equipment IDs and room state, and a reconnect after host damage. All 13 console results appeared once per player. In the impaired run the relay delayed each direction by 65–135 ms, dropped 48 of 1,071 segments and retransmitted all 48. The guest measured up to 483 ms RTT. A separate TCP test delivered 1,024 sequenced combat events in order without replay.
+- `--offline` played independent campaigns in two processes with seeds 32711 and 32712. Both used their usual modded profile and exercised navigation, boarding, damage, terminal commands, pause, extraction and return to the map.
+
+- `--ending` started a two-player campaign, extracted from three ships and deliberately disabled the remaining fleet on a fourth. The game declared defeat and both players saw the same final report on day six. This was a native game-over run, without a custom victory rule or a full search for every story log. In those same processes the probe checked that the ordinary profile was restored, the completed game had left the resume list and both players could complete new solo missions without any online controls or network connection.
+
+- `--gate-resume` repeated the gate trip, closed both processes, selected the native Resume entry on the host and compared the objective, chart, docking location, drone and equipment IDs, days and fuel with the previous arrival.
+- With sync pauses enabled, `--recovery` and `--impaired` passed with two and four players. The four-player impaired run dropped 187 of 3,870 datagrams. The relay retried 186 before the connections closed. Each player recorded one pause, an unchanged mission clock during the repair, the same active pilot and 13 results. A TCP test withheld applied-state acknowledgements, verified a two-second maximum, flooded repair requests during cooldown and checked that a manual pause kept precedence.
+
+- `--ending --four` verified the complete game-over and profile restoration sequence on all four players. Each process entered its own solo mission and extracted successfully.

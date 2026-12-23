@@ -1,0 +1,130 @@
+using System;
+using System.Collections.Generic;
+using CoopPlay;
+using DuskersAPI;
+using UnityEngine;
+
+public sealed partial class Probe
+{
+    int trapCharges, trapIdentity;
+    string deviceRoster;
+
+    static void PlaceHardware(Drone drone)
+    {
+        var dungeon = DungeonManager.Instance;
+        var module = Instantiate(ResourceManager.ShipUpgradeObjectPrefab).GetComponent<ShipUpgradeInGameObject>();
+        module.ThisUpgrade = ShipUpgradeFactory.CreateUpgrade(ShipUpgradeType.RemotePower);
+        module.roomLocation = drone.CurrentRoom;
+        module.ShipUpgradeStatus = ShipUpgradeInGameObject.ShipUpgradeStatusEnum.Loose;
+        module.MoveToPosition(drone.Position + Vector3.up * 0.72f);
+        dungeon.ShipUpgrades.Add(module);
+        module.Scanned();
+        var pickup = (UpgradePickupItem)Instantiate(dungeon.PickupItemTemplate, drone.Position, Quaternion.identity);
+        pickup.SetUpgradeItem(DroneUpgradeFactory.CreateUpgradeInstance(DroneUpgradeType.Scanner));
+        pickup.roomLocation = drone.CurrentRoom;
+        drone.CurrentRoom.roomItems.Add(pickup);
+        pickup.UpdateCameraView();
+    }
+
+    void EquipmentTest()
+    {
+        Check(Session != null, "Device session ended");
+        var one = World.FindDrone(1);
+        var two = World.FindDrone(2);
+        var trap = one.Upgrade(DroneUpgradeType.Trap) as IStorageUpgrade;
+        var devices = Deployables.All;
+        var sensor = Array.Find(devices, d => d.Kind == DropItemType.Sensor);
+        var probe = Array.Find(devices, d => d.Kind == DropItemType.Probe);
+        var bomb = Array.Find(devices, d => d.Kind == DropItemType.Trap);
+        var room = World.BoardingRoom.Native;
+        var hardware = DungeonManager.Instance.ShipUpgrades.Find(u => u != null && u.roomLocation == room &&
+            u.ThisUpgrade?.UpgradeType == ShipUpgradeType.RemotePower);
+        var pickup = room.roomItems.Find(x => x is UpgradePickupItem p && p.UpgradeItem != null) as UpgradePickupItem;
+        if (frames == 400) Log("Devices " + devices.Length + " replies " + results.Count + " charges " + trap?.Quantity +
+            " sensor " + sensor?.Motion + " hardware " + hardware?.TowId + " pickup " + pickup?.UpgradeItem?.Id);
+        switch (step)
+        {
+            case 7:
+                if (!Terminal.Available || Controls.Focus != InputLayer.Mission) return;
+                ListenForResults();
+                if (Host)
+                {
+                    var types = new[] { DroneUpgradeType.Sensor, DroneUpgradeType.Trap, DroneUpgradeType.Probe,
+                        DroneUpgradeType.Lure, DroneUpgradeType.ProximityMine, DroneUpgradeType.Stun };
+                    for (int i = 0; i < types.Length; i++)
+                    {
+                        var carrier = i < 3 ? one.Native : two.Native;
+                        if (carrier.Upgrades[i % 3] != null) carrier.RemoveDroneUpgrade(i % 3, false);
+                        Install(carrier, i % 3, types[i]);
+                    }
+                    PlaceHardware(one.Native);
+                }
+                Next();
+                break;
+            case 8:
+                if (hardware == null || !hardware.WasScanned || !hardware.CanBeTowed || pickup == null ||
+                    trap == null || two.Upgrade(DroneUpgradeType.Stun) == null) return;
+                trapCharges = trap.Quantity;
+                if (!Together("hardware", hardware.TowId + "/" + pickup.UpgradeItem.Id + "/" + trapCharges)) return;
+                if (index == 1)
+                {
+                    Issue("sensor 1");
+                    Issue("trap 1");
+                    Issue("probe 1");
+                    Issue("lure 2");
+                    Issue("mine 2");
+                    Issue("stun 2");
+                }
+                Next();
+                break;
+            case 9:
+                if (devices.Length != 6 || results.Count != 6 || probe?.Health <= 0 || sensor?.Health <= 0 ||
+                    sensor == null || bomb == null || probe == null) return;
+                var roster = new List<string>();
+                foreach (var item in devices)
+                {
+                    int id = Sync.Drops.Id(item.Native);
+                    if (id < 1) return;
+                    var gear = item.Native.DroppingUpgrade as BaseDroneUpgrade;
+                    Check(gear != null && item.Room != null, "Missing source or room " + item.Kind);
+                    roster.Add(id + "/" + item.Kind + "/" + gear.Id);
+                }
+                roster.Sort();
+                deviceRoster = string.Join("|", roster.ToArray());
+                trapIdentity = Sync.Drops.Id(bomb.Native);
+                Check(trap.Quantity == trapCharges - 1 && sensor.Motion != MotionReading.Inactive, "Device charge");
+                if (!Together("placed", deviceRoster)) return;
+                if (Host)
+                {
+                    Ok(probe.SetConnection(false));
+                    ((ICombatTarget)sensor.Native).TakeDamage(13, DamageType.Physical, null);
+                    pickup.collected = true;
+                    hardware.MoveToPosition(one.Position + Vector3.right * 0.95f);
+                }
+                Next();
+                break;
+            case 10:
+                if (sensor.Health != 87 || probe.Connected || !Host && pickup != null ||
+                    Vector3.Distance(hardware.transform.position, one.Position + Vector3.right * 0.95f) > 0.05f ||
+                    !Together("changed")) return;
+                if (index == 1) Issue("trap 1 pickup");
+                Next();
+                break;
+            case 11:
+                if (devices.Length != 5 || bomb != null || trap.Quantity != trapCharges ||
+                    results.Count != 7 || !Together("retrieved")) return;
+                if (index == 1) Issue("trap 1");
+                Next();
+                break;
+            case 12:
+                if (bomb == null || devices.Length != 6 || results.Count != 8) return;
+                int fresh = Sync.Drops.Id(bomb.Native);
+                if (fresh == 0) return;
+                Check(fresh > trapIdentity && trap.Quantity == trapCharges - 1 && denied == 0, "Trap alias or charge");
+                if (!Together("replaced", deviceRoster + "/" + fresh)) return;
+                Log("Shared six drops " + deviceRoster + ", retrieval, replacement " + fresh + " and loose equipment");
+                Finish("PASS");
+                break;
+        }
+    }
+}

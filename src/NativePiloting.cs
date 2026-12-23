@@ -16,7 +16,7 @@ namespace CoopPlay
         static bool Online() => Game != null;
         internal static bool Predicting(Drone drone)
         {
-            if (Game == null || Game.Hosting || !Game.AllReady || Game.Stage != Stage.Mission ||
+            if (Game == null || Game.Hosting || !Game.AllReady || Game.Synchronizing || Game.Stage != Stage.Mission ||
                 !GuestControls.Manual || DroneManager.Instance.CurrentDrone != drone) return false;
             var input = Game.LocalInput;
             return input.Epoch == Game.Epoch && input.Drone == drone.DroneNumber && input.Buttons != 0 &&
@@ -25,7 +25,7 @@ namespace CoopPlay
         static bool Controlled(Drone drone)
         {
             int d = drone.DroneNumber;
-            if (!Game.AllReady || !GlobalSettings.MissionStarted || d < 1 || d > PilotTable.Drones ||
+            if (!Game.AllReady || Game.Synchronizing || !GlobalSettings.MissionStarted || d < 1 || d > PilotTable.Drones ||
                 drone.IsUnderShipControl || drone.IsBeingSwapped || drone.IsDead || drone.IsInSpace ||
                 drone.IsDisabledButAlive || drone.IsBeingTowed || drone.isPumpingFuel) return false;
             int owner = Game.Pilots.Owner(d);

@@ -39,6 +39,13 @@ namespace CoopPlay
 
         public static void Clear() => result = null;
 
+        public static void CatchUp()
+        {
+            if (Game?.Hosting != false || result?.Returning == true) return;
+            if (result != null) result.Returning = true;
+            GameplayManager.Instance.ReturnToHomeShip();
+        }
+
         static int[] Numbers(List<Drone> drones) => drones == null ? new int[0] :
             drones.ConvertAll(d => d.DroneNumber).ToArray();
 
