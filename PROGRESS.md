@@ -129,13 +129,13 @@ There are no acceptance prompts, forced takeovers or inactivity timers. The curr
 
 ## Phase 8 — Extraction and campaign persistence
 
-- [ ] Host-only extraction.
-- [ ] Simultaneous mission completion.
-- [ ] Identical mission results.
-- [ ] Synchronize recovered resources and casualties.
+- [x] Host-only extraction.
+- [x] Simultaneous mission completion.
+- [x] Identical mission results.
+- [x] Synchronize recovered resources and casualties.
 - [x] Synchronize repairs, upgrades and fleet management.
-- [ ] Return everyone to the same campaign map.
-- [ ] Preserve all campaign changes when traveling to the next ship.
+- [x] Return everyone to the same campaign map.
+- [x] Preserve all campaign changes when traveling to the next ship.
 - [x] Host-authoritative campaign saves.
 - [x] Multiplayer campaign resumption.
 
@@ -175,7 +175,7 @@ There are no acceptance prompts, forced takeovers or inactivity timers. The curr
 - [x] Stationary pilot retains control.
 - [ ] Combat and environmental synchronization.
 - [ ] High latency, jitter and packet loss.
-- [ ] Three consecutive synchronized missions.
+- [x] Three consecutive synchronized missions.
 - [x] Save and resume a shared campaign.
 - [ ] Complete an entire multiplayer campaign.
 - [ ] Verify singleplayer remains unaffected.
@@ -207,3 +207,5 @@ Checked items beyond the 0.2.1 baseline require multiplayer evidence. Each game 
 - `--fleet` and `--fleet --four` compared the entire typed fleet snapshot and balances on arrival and after a host refit. The tests checked guest restrictions, ship hardware, a spare scanner, sensor charges and wear, a reserve slot, renaming, a last-moment repair and the persistent IDs and equipment of both deployed drones. The runner also rejects exceptions in Unity logs.
 
 - `--resume` ran two separate launches of both games. The host refitted the fleet and traveled to a second ship. Only the host could resume the saved campaign. The fresh guest matched the seed, galaxy, system, dock, renamed mothership, days, fuel, scrap, reserve drone, damage, item IDs, charges, use counts and cargo.
+
+- `--campaign` and `--campaign --four` boarded and extracted from three successive derelicts, compared the real statistics window, change list, stranded drone IDs, inventory, damage and balances, and returned to the same map after each. Each run collected a placed scrap pile and added jump fuel through the host gatherer. The second mission deliberately stranded a disabled drone. In the four-player run all three other clients waited for the slow summary reader.

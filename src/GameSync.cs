@@ -90,6 +90,7 @@ namespace CoopPlay
             nextFleet = fleetEpoch = 0;
             nextTransition = 0;
             controls.Clear();
+            Departure.Clear();
         }
 
         public void Write(BinaryWriter writer) => WorldFrame.Write(writer);
@@ -157,6 +158,8 @@ namespace CoopPlay
                 finally { following = false; }
             }
             else game.ApplyOrders((slot, input) => GuestControls.Apply(input));
+            Departure.Tick(game);
+            if (game.Stage == Stage.Map && !World.IsLoaded) Departure.Clear();
             int current = game.Reconnecting ? -2 : game.AllReady ? -1 : game.ReadyCount;
             if (lastReady == current) return;
             lastReady = current;
@@ -176,14 +179,17 @@ namespace CoopPlay
             if (World.IsLoaded)
             {
                 var mission = Mission.Current;
+                if (frame.Stage == Stage.Exiting && frame.Dock == player.CurrentDockedDungeon.InternalId)
+                {
+                    if (mission != null && !mission.IsExiting) frame.Salvage.Apply();
+                    frame.Results?.Follow();
+                    return;
+                }
                 if (mission == null || mission.IsExiting) return;
                 if (frame.Stage == Stage.Mission && frame.Dock == player.CurrentDockedDungeon.InternalId)
                     ApplyMission(frame, mission, slot);
-                else if (mission.HasStarted && Time.realtimeSinceStartup >= nextTransition)
-                {
-                    nextTransition = Time.realtimeSinceStartup + 1;
-                    MissionControl.Extract();
-                }
+                else if (frame.Stage == Stage.Map && mission.HasStarted)
+                    game.RequestResync();
                 return;
             }
             if (frame.Stage == Stage.Exiting || Maps.View == GalaxyMapState.None ||
@@ -336,6 +342,7 @@ namespace CoopPlay
                 return;
             }
             frame.Resources.Apply(GlobalSettings.GameState.ThePlayer);
+            frame.Salvage.Apply();
             if (frame.Paused && !MissionControl.IsPaused) pausedHere = MissionControl.Pause().Succeeded;
             if (!frame.Paused && pausedHere && MissionControl.Resume().Succeeded) pausedHere = false;
             if (Mathf.Abs(MissionControl.Seconds - frame.Seconds) > 0.3f) MissionControl.SetTimer(frame.Seconds);
@@ -364,7 +371,7 @@ namespace CoopPlay
                 var native = drone.Native;
                 var position = state.Position;
                 position.z = drone.Position.z;
-                native.transform.position = position;
+                native.MoveToPosition(position);
                 native.transform.rotation = Quaternion.Euler(0, 0, state.Angle);
                 if (state.Maximum > 0 && drone.MaxHealth != state.Maximum) native.OverrideTotalHitpoints(state.Maximum);
                 if (state.Health <= 0 && !native.IsDead) drone.Disable();

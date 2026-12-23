@@ -73,6 +73,24 @@ namespace CoopPlay
             return Utf8.GetString(bytes);
         }
 
+        public static void Display(this BinaryWriter writer, string text)
+        {
+            var bytes = Utf8.GetBytes(text ?? "");
+            writer.Size(bytes.Length, 32768);
+            writer.Write(bytes);
+        }
+
+        // For the native log window only. Never pass these strings to a command parser or save API.
+        public static string Display(this BinaryReader reader)
+        {
+            int length = reader.Size(32768);
+            var bytes = reader.ReadBytes(length);
+            if (bytes.Length != length) throw new EndOfStreamException();
+            string value = Utf8.GetString(bytes);
+            if (value.IndexOf('\0') >= 0) throw new InvalidDataException("Invalid display text.");
+            return value;
+        }
+
         public static string Name(string name)
         {
             name = name.Trim();

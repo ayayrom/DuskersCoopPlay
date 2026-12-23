@@ -23,6 +23,20 @@ static int FreePort()
 
 const string ip = "127.0.0.1";
 PilotTests.Run();
+using (var stream = new MemoryStream())
+using (var output = new BinaryWriter(stream))
+using (var input = new BinaryReader(stream))
+{
+    string report = new string('x', 3000) + " + \u03b2";
+    output.Display(report);
+    Reject<InvalidOperationException>(() => output.Display(new string('x', 32769)));
+    output.Display("bad\0input");
+    output.Write((ushort)10);
+    stream.Position = 0;
+    Check(input.Display() == report, "Truncated statistics");
+    Reject<InvalidDataException>(() => input.Display());
+    Reject<EndOfStreamException>(() => input.Display());
+}
 int port = FreePort();
 float now = 0;
 var controls = new PilotInput[PilotTable.Slots];

@@ -153,7 +153,7 @@ if (args.Contains("--resume"))
     Play("resume", 150);
 }
 else Play(args.Contains("--mission") ? "mission" : args.Contains("--travel") ? "travel" :
-    args.Contains("--fleet") ? "fleet" : "lobby", 150);
+    args.Contains("--fleet") ? "fleet" : args.Contains("--campaign") ? "campaign" : "lobby", 240);
 if (!args.Contains("--keep") && Directory.GetParent(run)!.FullName == work.FullName)
 {
     // Windows can keep the image mapped briefly after the Unity process exits.

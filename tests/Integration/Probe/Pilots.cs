@@ -49,8 +49,24 @@ public sealed partial class Probe
     [HarmonyPatch(typeof(LogUI), "PumpUpdate")]
     static class ReadLog
     {
+        static LogUI delayed;
+        static float until;
         static bool Prefix(LogUI __instance, ref bool __result)
         {
+            if (__instance.Tag == 2 && NativePiloting.Game?.Slot == 1)
+            {
+                if (delayed != __instance)
+                {
+                    delayed = __instance;
+                    until = Time.realtimeSinceStartup + 0.75f;
+                }
+                if (Time.realtimeSinceStartup < until)
+                {
+                    Check(!NativePiloting.Game.AllReady, "Left before slow reader");
+                    __result = false;
+                    return false;
+                }
+            }
             __instance.CloseWindow();
             __result = true;
             return false;

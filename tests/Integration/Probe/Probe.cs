@@ -104,6 +104,7 @@ public sealed partial class Probe : BaseUnityPlugin
             else if (scenario == "travel") Navigation();
             else if (scenario == "fleet") FleetTest();
             else if (scenario == "save" || scenario == "resume") Persistence();
+            else if (scenario == "campaign") CampaignTest();
             else if (Together("finish")) Finish("PASS");
         }
         catch (Exception error) { Finish("FAIL " + error); }

@@ -14,6 +14,8 @@ namespace CoopPlay
         public ResourcesFrame Resources;
         public GalaxyMapState View;
         public MapManifest Locations;
+        public Departure Results;
+        public SalvageFrame Salvage;
         public bool Started, Paused;
         public float Seconds;
         public DroneState[] Drones;
@@ -92,7 +94,12 @@ namespace CoopPlay
                 MapManifest.Write(w, Maps.SelectedShip?.Parent ?? Destination(player));
                 return;
             }
-            if (stage == Stage.Exiting) return;
+            SalvageFrame.Write(w);
+            if (stage == Stage.Exiting)
+            {
+                Departure.Write(w);
+                return;
+            }
             w.Write(mission.HasStarted);
             w.Write(MissionControl.IsPaused);
             w.Write(MissionControl.Seconds);
@@ -143,7 +150,12 @@ namespace CoopPlay
             state.Dock = r.ReadInt32();
             state.Galaxy = r.ReadInt32();
             state.Resources = ResourcesFrame.Read(r);
-            if (state.Stage == Stage.Exiting) return state;
+            if (state.Stage == Stage.Mission || state.Stage == Stage.Exiting) state.Salvage = SalvageFrame.Read(r);
+            if (state.Stage == Stage.Exiting)
+            {
+                state.Results = Departure.Read(r);
+                return state;
+            }
             if (state.Stage != Stage.Mission)
             {
                 state.Preview = r.ReadBoolean();
