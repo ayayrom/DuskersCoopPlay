@@ -31,6 +31,11 @@ public sealed partial class Probe : BaseUnityPlugin
         hooks.PatchAll(typeof(SlowLoad));
         hooks.PatchAll(typeof(Errors));
         if (scenario == "queue") hooks.PatchAll(typeof(DelayedInput));
+        if (scenario == "catchup")
+        {
+            hooks.PatchAll(typeof(StallApplication));
+            hooks.PatchAll(typeof(DelayReconnect));
+        }
         if (scenario == "world") ConfigureDevices();
         if (scenario == "combat") hooks.PatchAll(typeof(InitialEncounter));
     }
@@ -136,6 +141,7 @@ public sealed partial class Probe : BaseUnityPlugin
             else if (scenario == "combat") CombatTest();
             else if (scenario == "equipment") EquipmentTest();
             else if (scenario == "soak") Soak();
+            else if (scenario == "catchup") CatchUpTest();
             else if (scenario == "impaired" || scenario == "recovery") Recovery();
             else if (scenario == "terminal") TerminalTest();
             else if (scenario == "queue") QueueTest();

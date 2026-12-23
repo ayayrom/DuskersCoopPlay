@@ -163,7 +163,7 @@ else if (args.Contains("--resume"))
 else
 {
     string[] scenarios = { "lobby", "mission", "travel", "fleet", "campaign", "motion", "queue", "world", "combat",
-        "equipment", "galaxy", "ending", "offline", "impaired", "recovery", "soak", "terminal" };
+        "equipment", "galaxy", "ending", "offline", "impaired", "recovery", "catchup", "soak", "terminal" };
     var chosen = scenarios.SingleOrDefault(name => args.Contains("--" + name)) ?? "lobby";
     Play(chosen, chosen == "soak" ? 3900 : chosen == "ending" ? 480 : 240);
 }

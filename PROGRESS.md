@@ -229,3 +229,5 @@ Checked items beyond the 0.2.1 baseline require multiplayer evidence. Each game 
 - With sync pauses enabled, `--recovery` and `--impaired` passed with two and four players. The four-player impaired run dropped 187 of 3,870 datagrams. The relay retried 186 before the connections closed. Each player recorded one pause, an unchanged mission clock during the repair, the same active pilot and 13 results. A TCP test withheld applied-state acknowledgements, verified a two-second maximum, flooded repair requests during cooldown and checked that a manual pause kept precedence.
 
 - `--ending --four` verified the complete game-over and profile restoration sequence on all four players. Each process entered its own solo mission and extracted successfully.
+
+- `--catchup` and `--catchup --four` kept one guest's connection live while blocking application of host updates. The host paused the mission for 2.00 seconds and respected an existing manual pause when another refresh arrived. That guest then disconnected through extraction and a trip to a new derelict. On reconnect the players matched the fleet, balances, damage and next ship's briefing.
