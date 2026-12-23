@@ -1,111 +1,121 @@
 using System;
 using BepInEx;
-using BepInEx.Configuration;
 using DuskersAPI;
 using UnityEngine;
 
 namespace CoopPlay
 {
-    [BepInPlugin("ayayrom.duskers.coopplay", "CoopPlay", "0.1.0")]
+    [BepInPlugin("ayayrom.duskers.coopplay", "CoopPlay", "0.2.1")]
     [BepInDependency(DuskersAPI.Plugin.PluginId, "1.0.0")]
-    public sealed class Plugin : BaseUnityPlugin
+    public sealed partial class Plugin : BaseUnityPlugin
     {
-        ConfigEntry<string> address;
-        ConfigEntry<int> port;
+        ModContext mod;
         Session session;
-        MissionHost host;
-        readonly ConsoleView view = new ConsoleView();
-        string notice;
-        float hideAt;
+        readonly GameSync sync = new GameSync();
+        bool launched, leftMenu, background;
+        string playerName = "Operator", address = "127.0.0.1", port = "27835", password = "";
 
         void Awake()
         {
-            address = Config.Bind("Host", "Address", "127.0.0.1", "Local IPv4 address on your private LAN or VPN.");
-            port = Config.Bind("Host", "Port", 27835, "TCP port to listen on while hosting.");
-            Logger.LogInfo("F9 shares the selected drone. F10 joins a clipboard invite from the main menu.");
+            mod = Mods.Register(this, "ayayrom", "Online co-op");
+            Api.Ready.Subscribe(mod, version => OnlineRun.Install(mod));
+            GameMenus.Opening.Subscribe(mod, menu =>
+            {
+                if (menu.Kind != MenuKind.Main) return;
+                if (leftMenu) ReturnToMenu();
+                var key = menu.Uses(KeyCode.F9) ? KeyCode.F10 : KeyCode.F9;
+                menu.Add(mod, "[" + key + "] Online Play", key, OpenLobby, "Host or join a co-op campaign");
+            });
         }
 
-        void StartHost()
+        void OpenLobby()
         {
-            host = new MissionHost();
-            session = Session.Host(address.Value, port.Value);
+            if (launched || session != null) return;
+            MenuPanelUI.Instance.Clear();
+            new ConnectionMenu(this);
         }
 
-        void Join(string invite)
+        void Connect(bool hosting)
         {
-            if (Controls.Focus != InputLayer.MainMenu)
-                throw new InvalidOperationException("Join from the main menu.");
-            session = Session.Join(invite, Time.realtimeSinceStartup);
-            view.Reset();
+            if (session != null) return;
+            try
+            {
+                int number;
+                if (!int.TryParse(port, out number)) throw new ArgumentException("Enter a valid TCP port.");
+                session = new Session(hosting, address, number, playerName, password, Time.realtimeSinceStartup);
+                background = Application.runInBackground;
+                Application.runInBackground = true;
+                password = "";
+                MenuPanelUI.Instance.Clear();
+                new LobbyMenu(this);
+            }
+            catch (Exception error) { ReportError(error); }
         }
 
-        void End(string reason)
+        void StartGame()
         {
+            if (session == null || !session.Hosting || session.Started) return;
+            session.Start(new System.Random().Next(1, int.MaxValue));
+        }
+
+        void Leave()
+        {
+            if (session != null) Application.runInBackground = background;
             session?.Dispose();
             session = null;
-            host = null;
-            notice = reason;
-            hideAt = Time.realtimeSinceStartup + 5;
+            password = "";
+            sync.Clear();
         }
 
-        void OnDestroy() => session?.Dispose();
+        void ReturnToMenu()
+        {
+            Leave();
+            OnlineRun.Restore();
+            launched = leftMenu = false;
+        }
+
+        void OnDestroy()
+        {
+            Leave();
+            mod?.Dispose();
+        }
+
+        void ReportError(Exception error)
+        {
+            Logger.LogWarning("CoopPlay: " + error);
+            if (GameMenus.Current is LobbyMenu lobby) MenuPanelUI.Instance.PopMenu(lobby);
+            Leave();
+            if (!Dialogs.Warn("Online Play", error.Message).Succeeded)
+                Screens.Notify(mod, error.Message);
+        }
 
         void Update()
         {
             try
             {
-                if (session == null)
+                if (launched && !leftMenu && GameMenus.Kind != MenuKind.Main) leftMenu = true;
+                if (leftMenu && GameMenus.Kind == MenuKind.Main) { ReturnToMenu(); return; }
+                if (session == null) return;
+                float now = Time.realtimeSinceStartup;
+                session.Tick(now, sync.ReadInput, sync.Write, sync.Read);
+                if (!launched)
                 {
-                    if (Input.GetKeyDown(KeyCode.F9))
-                    {
-                        StartHost();
-                        GUIUtility.systemCopyBuffer = session.Invite;
-                    }
-                    else if (Input.GetKeyDown(KeyCode.F10)) Join(GUIUtility.systemCopyBuffer);
-                    return;
-                }
-                bool hosting = session.Hosting;
-                if (Input.GetKeyDown(hosting ? KeyCode.F9 : KeyCode.F10))
-                {
-                    End("Session closed");
-                    return;
-                }
-                if (hosting ? !host.Active : Controls.Focus != InputLayer.MainMenu)
-                {
-                    End(hosting ? "Mission or shared drone unavailable" : "Left the main menu");
-                    return;
-                }
-                if (hosting) session.Tick(Time.realtimeSinceStartup, host.Update);
-                else
-                {
-                    session.Tick(Time.realtimeSinceStartup, null);
-                    if (session.Connected) view.HandleInput(session);
-                }
-            }
-            catch (Exception error)
-            {
-                End(error.Message);
-                Logger.LogWarning("CoopPlay: " + error.Message);
-            }
-        }
+                    if (!(GameMenus.Current is LobbyMenu lobby)) { Leave(); return; }
+                    lobby.Refresh();
+                    if (!session.Started) return;
 
-        void OnGUI()
-        {
-            if (Event.current.type != EventType.Repaint) return;
-            if (session == null)
-            {
-                if (notice != null && Time.realtimeSinceStartup < hideAt) Banner(notice);
-                return;
+                    // LaunchGameFinal expects the main menu at the top of the native stack.
+                    MenuPanelUI.Instance.PopMenu(lobby);
+                    if (GameMenus.Current is ConnectionMenu setup) MenuPanelUI.Instance.PopMenu(setup);
+                    if (!session.Hosting) sync.Join(mod);
+                    OnlineRun.Launch(session.Seed, sync.Guest);
+                    launched = true;
+                    return;
+                }
+                if (session.Hosting) session.ApplyInputs(now, sync.Drive);
+                else sync.Follow(session.Slot);
             }
-            if (session.Hosting)
-                Banner("DRONE " + host.Number + "   /   " +
-                    (session.Connected ? "GUEST ONLINE     " + session.Latest.Status : "Invite copied   /   Waiting for guest") +
-                    "     [F9] End");
-            else if (!session.Connected) Banner("Connecting to host...     [F10] Cancel");
-            else view.Draw(session.Latest);
+            catch (Exception error) { ReportError(error); }
         }
-
-        static void Banner(string text) =>
-            GUI.Box(new Rect((Screen.width - 560) / 2, 12, 560, 32), "COOPPLAY    /    " + text);
     }
 }

@@ -1,0 +1,197 @@
+using System;
+using DuskersAPI;
+using HarmonyLib;
+using UnityEngine;
+using UnityEngine.EventSystems;
+using UnityEngine.UI;
+
+namespace CoopPlay
+{
+    public sealed partial class Plugin
+    {
+        // MenuScreenClass calls Initialize and LoadMenu from its constructor.
+        // MenuData is already set at that point, including when Back reloads a parent.
+        abstract class OnlineMenu : MenuScreenClass
+        {
+            protected Plugin Owner => (Plugin)MenuData;
+            int index;
+
+            protected OnlineMenu(Plugin owner) : base(owner) { }
+
+            protected DuskersMenuItem Row(string label, KeyCode key, string help, Action action = null)
+            {
+                var item = new DuskersMenuItem(label, key, _ => action?.Invoke(), index++, false)
+                {
+                    Description = help,
+                    Disabled = action == null
+                };
+                MenuPanelUI.Instance.AddMenuItem(item);
+                return item;
+            }
+
+            public override void LoadMenu()
+            {
+                index = 0;
+                Build();
+                base.LoadMenu();
+            }
+
+            protected abstract void Build();
+        }
+
+        sealed class ConnectionMenu : OnlineMenu
+        {
+            public ConnectionMenu(Plugin owner) : base(owner) { }
+
+            protected override void Initialize()
+            {
+                ActiveText = "Online Play";
+                IgnoreCancel = false;
+                base.Initialize();
+            }
+
+            protected override void Build()
+            {
+                Field("[N]ame", KeyCode.N, "Operator name", 20, () => Owner.playerName, s => Owner.playerName = s);
+                Field("[A]ddress", KeyCode.A, "Host's LAN or VPN IPv4 address", 15, () => Owner.address, s => Owner.address = s);
+                Field("[P]ort", KeyCode.P, "TCP port (1-65535)", 5, () => Owner.port, s => Owner.port = s);
+                Field("Pass[W]ord", KeyCode.W, "Optional lobby password", 48, () => Owner.password, s => Owner.password = s);
+                Row("[F5] Host Lobby", KeyCode.F5, "Use your own LAN or VPN address to host.", () => Owner.Connect(true));
+                Row("[F6] Join Lobby", KeyCode.F6, "Connect to the host at the address above.", () => Owner.Connect(false));
+            }
+
+            void Field(string label, KeyCode key, string prompt, int limit, Func<string> get, Action<string> set)
+            {
+                bool secret = key == KeyCode.W;
+                Func<string> caption = () => label + "      " +
+                    (secret ? (get().Length == 0 ? "None" : "Set") : get());
+                DuskersMenuItem item = null;
+                item = Row(caption(), key, prompt, () =>
+                {
+                    if (secret && get().Length > 0)
+                    {
+                        set("");
+                        item.Label = caption();
+                        item.Description = prompt;
+                        return;
+                    }
+                    Owner.Prompt(prompt, get(), limit, key, value =>
+                    {
+                        set(value);
+                        item.Label = caption();
+                        if (secret) item.Description = value.Length == 0 ? prompt : "Select to clear the password.";
+                    });
+                });
+            }
+
+            public override void CancelMenu()
+            {
+                Owner.password = "";
+                base.CancelMenu();
+            }
+        }
+
+        sealed class LobbyMenu : OnlineMenu
+        {
+            DuskersMenuItem status;
+            DuskersMenuItem[] roster;
+            string[] previous;
+            int lastSlot = -1;
+
+            public LobbyMenu(Plugin owner) : base(owner) { }
+
+            protected override void Initialize()
+            {
+                ActiveText = Owner.session.Hosting ? "Host Lobby" : "Join Lobby";
+                IgnoreCancel = false;
+                base.Initialize();
+            }
+
+            protected override void Build()
+            {
+                var game = Owner.session;
+                if (game.Hosting)
+                    Row("[S]tart Game", KeyCode.S, "Start a new co-op campaign with the current players.", Owner.StartGame);
+                Row(Owner.address + ":" + Owner.port, KeyCode.None, "");
+                status = Row("Connecting...", KeyCode.None, "");
+                roster = new DuskersMenuItem[game.Players.Length];
+                previous = new string[roster.Length];
+                lastSlot = -1;
+                for (int i = 0; i < roster.Length; i++) roster[i] = Row("", KeyCode.None, "");
+                Refresh();
+            }
+
+            public void Refresh()
+            {
+                var game = Owner.session;
+                if (!game.Joined) return;
+                bool changed = lastSlot != game.Slot;
+                for (int i = 0; i < roster.Length; i++)
+                {
+                    var player = game.Players[i];
+                    if (lastSlot == game.Slot && previous[i] == player) continue;
+                    previous[i] = player;
+                    roster[i].Label = (i + 1) + "   " + (player ?? "Available") +
+                        (i == 0 ? "   HOST" : "") + (game.Slot == i ? "   YOU" : "");
+                    changed = true;
+                }
+                lastSlot = game.Slot;
+                if (changed) status.Label = (game.Locked ? "Password protected" : "Open") +
+                    "   " + game.Count + "/" + roster.Length + (game.Hosting ? "" : "   Waiting for host");
+            }
+
+            public override void CancelMenu()
+            {
+                if (Owner.session != null && !Owner.session.Started) Owner.Leave();
+                base.CancelMenu();
+            }
+        }
+
+        void Prompt(string prompt, string initial, int limit, KeyCode key, Action<string> save)
+        {
+            var dialog = DialogUI.Instance;
+            if (dialog == null || dialog.IsShowing) return;
+            var field = dialog.inputBox.GetComponent<InputField>();
+            var oldLimit = field.characterLimit;
+            var oldType = field.inputType;
+            var oldContent = field.contentType;
+            var oldValidate = field.onValidateInput;
+            GameObject temporaryEvents = null;
+            dialog.ShowDialog("Online Play", prompt, ModalWindowType.OKCancelInput, Complete, 0, initial, DialogUI.Options.None);
+            // The stock focus routine expects the mission's SystemEvents singleton
+            // and installs a letters/digits-only validator. Focus this dialog directly.
+            AccessTools.Field(typeof(DialogUI), "initialFocusOnInput").SetValue(dialog, false);
+            if (EventSystem.current == null)
+                temporaryEvents = new GameObject("CoopPlay input", typeof(EventSystem), typeof(StandaloneInputModule));
+            field.characterLimit = limit;
+            if (key == KeyCode.W) field.inputType = InputField.InputType.Password;
+            field.onValidateInput = (text, index, c) =>
+            {
+                if (key == KeyCode.A && c == '.') return c;
+                if (key == KeyCode.A || key == KeyCode.P) return c >= '0' && c <= '9' ? c : '\0';
+                return c >= ' ' && c <= '~' && c != '<' && c != '>' ? c : '\0';
+            };
+            EventSystem.current.SetSelectedGameObject(field.gameObject);
+            field.ActivateInputField();
+
+            void Complete(ModalWindowResult result, string displayed)
+            {
+                // The native callback supplies the visible label, which is masked for passwords.
+                string value = field.text;
+                field.text = "";
+                field.characterLimit = oldLimit;
+                field.inputType = oldType;
+                field.contentType = oldContent;
+                field.onValidateInput = oldValidate;
+                if (temporaryEvents != null)
+                {
+                    temporaryEvents.SetActive(false);
+                    Destroy(temporaryEvents);
+                }
+                if (result == ModalWindowResult.OK && value.Trim().Length > 0)
+                    save(key == KeyCode.W ? value : value.Trim());
+            }
+        }
+
+    }
+}

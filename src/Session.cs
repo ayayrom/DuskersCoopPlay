@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Net;
 using System.Net.Sockets;
@@ -6,205 +7,183 @@ using System.Security.Cryptography;
 
 namespace CoopPlay
 {
-    // Pumped on the game thread. Each tick does bounded, nonblocking socket work.
     internal sealed class Session : IDisposable
     {
-        const string Version = "CoopPlay1";
-        const int Timeout = 10;
-        readonly byte[] ticket;
-        readonly byte[] input;
-        Socket listener, peer;
-        IAsyncResult connecting;
-        int received, sent;
-        byte[] output;
-        float deadline, nextUpdate;
-        Request pending;
-
+        readonly string player, password;
+        readonly List<Peer> peers = new List<Peer>();
+        Socket listener;
         public readonly bool Hosting;
-        public string Invite { get; private set; }
-        public bool Connected { get; private set; }
-        public Board Latest { get; private set; }
+        public readonly string[] Players = new string[4];
+        public int Slot { get; private set; }
+        public int Seed { get; private set; }
+        public bool Started => Seed != 0;
+        public bool Locked { get; private set; }
+        public bool Joined => Players[0] != null;
+        public int Count => Array.FindAll(Players, name => name != null).Length;
 
-        Session(bool hosting, byte[] ticket)
+        public Session(bool host, string address, int port, string player, string password, float now)
         {
-            Hosting = hosting;
-            this.ticket = ticket;
-            input = new byte[hosting ? ticket.Length + 2 : 65537];
-        }
-
-        static IPEndPoint Endpoint(string address, int port)
-        {
+            Hosting = host;
+            this.player = Protocol.Name(player);
+            this.password = password;
             IPAddress ip;
-            if (!IPAddress.TryParse(address, out ip) || ip.AddressFamily != AddressFamily.InterNetwork ||
+            if (!IPAddress.TryParse(address.Trim(), out ip) || ip.AddressFamily != AddressFamily.InterNetwork ||
                 ip.Equals(IPAddress.Any) || port < 1 || port > 65535)
-                throw new ArgumentException("Choose a specific IPv4 address and port 1-65535.");
-            return new IPEndPoint(ip, port);
-        }
-
-        public static Session Host(string address, int port)
-        {
-            var endpoint = Endpoint(address, port);
-            var key = new byte[16];
-            RandomNumberGenerator.Create().GetBytes(key);
-            var session = new Session(true, key);
-            session.listener = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
-            try
+                throw new ArgumentException("Use a specific IPv4 address and port 1-65535.");
+            var target = new IPEndPoint(ip, port);
+            var socket = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+            if (!host)
             {
-                session.listener.Bind(endpoint);
-                session.listener.Listen(1);
-                session.listener.Blocking = false;
-                session.Invite = Version + " " + endpoint.Address + " " + port + " " + Convert.ToBase64String(key);
-                return session;
-            }
-            catch { session.Dispose(); throw; }
-        }
-
-        public static Session Join(string invite, float now)
-        {
-            var fields = (invite ?? "").Trim().Split(' ');
-            int port;
-            if (fields.Length != 4 || fields[0] != Version || !int.TryParse(fields[2], out port) ||
-                fields[3].Length != 24)
-                throw new FormatException("Copy a CoopPlay invite first.");
-            byte[] key = Convert.FromBase64String(fields[3]);
-            if (key.Length != 16) throw new FormatException("Invalid invite.");
-            var endpoint = Endpoint(fields[1], port);
-            var session = new Session(false, key);
-            session.peer = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
-            try
-            {
-                session.deadline = now + Timeout;
-                session.connecting = session.peer.BeginConnect(endpoint, null, null);
-                return session;
-            }
-            catch { session.Dispose(); throw; }
-        }
-
-        public void Send(Order order, int roomId)
-        {
-            if (!Hosting && Connected && !Latest.Paused)
-                pending = new Request { Order = order, RoomId = roomId };
-        }
-
-        public void Tick(float now, Func<Request, Board> update)
-        {
-            if (listener != null && peer == null)
-            {
-                if (!listener.Poll(0, SelectMode.SelectRead)) return;
-                peer = listener.Accept();
-                peer.Blocking = false;
-                peer.NoDelay = true;
-                deadline = now + 4;
-            }
-
-            if (listener != null)
-            {
-                // Reject failed handshakes without ending the host's invitation.
-                try
-                {
-                    if (now > deadline) throw new IOException();
-                    var key = Receive(ticket.Length);
-                    if (key == null) return;
-                    int diff = 0;
-                    for (int i = 0; i < key.Length; i++) diff |= key[i] ^ ticket[i];
-                    if (diff != 0) throw new IOException();
-                }
-                catch (Exception ex) when (ex is SocketException || ex is IOException || ex is InvalidDataException)
-                {
-                    peer.Close();
-                    peer = null;
-                    received = 0;
-                    return;
-                }
-                listener.Close();
-                listener = null;
-                Connected = true;
-                deadline = now + Timeout;
-                Publish(now, update, new Request());
-            }
-
-            if (now > deadline) throw new IOException("Connection timed out.");
-            if (connecting != null)
-            {
-                if (!connecting.IsCompleted) return;
-                peer.EndConnect(connecting);
-                connecting = null;
-                peer.Blocking = false;
-                peer.NoDelay = true;
-                Queue(ticket);
-            }
-            if (output != null)
-            {
-                SocketError error;
-                int n = peer.Send(output, sent, output.Length - sent, SocketFlags.None, out error);
-                if (error == SocketError.WouldBlock) return;
-                if (error != SocketError.Success) throw new SocketException((int)error);
-                sent += n;
-                if (sent == output.Length) output = null;
+                peers.Add(new Peer(socket, now, target));
                 return;
             }
-
-            if (Hosting && now < nextUpdate) return;
-            byte[] packet = Receive(Hosting ? 5 : 0);
-            if (packet == null) return;
-            deadline = now + Timeout;
-            if (Hosting) Publish(now, update, Protocol.ReadOrder(packet));
-            else
+            try
             {
-                Latest = Protocol.Decode(packet);
-                Connected = true;
-                Queue(Protocol.Encode(Latest.Paused ? new Request() : pending));
-                pending = new Request();
+                listener = socket;
+                listener.Bind(target);
+                listener.Listen(4);
+                listener.Blocking = false;
+                Players[0] = this.player;
+                Locked = password.Length > 0;
+            }
+            catch { Dispose(); throw; }
+        }
+
+        public void Start(int seed)
+        {
+            if (!Hosting || Started || seed <= 0) throw new InvalidOperationException("Only the host can start.");
+            listener.Close();
+            listener = null;
+            Seed = seed;
+            foreach (var peer in peers) peer.NextWrite = 0;
+        }
+
+        void Accept(float now)
+        {
+            if (listener == null || peers.Count >= 8 || !listener.Poll(0, SelectMode.SelectRead)) return;
+            var peer = new Peer(listener.Accept(), now);
+            peers.Add(peer);
+            peer.Challenge = new byte[32];
+            RandomNumberGenerator.Create().GetBytes(peer.Challenge);
+            peer.Write(Packet.Challenge, w => { w.Write(Protocol.Version); w.Write(peer.Challenge); });
+        }
+
+        void ReceiveGuest(Peer p, Packet type, BinaryReader r, float now)
+        {
+            if (type == Packet.Login && p.Name == null && !Started)
+            {
+                string name = Protocol.Name(r.Text());
+                byte[] expected = Protocol.Proof(password, p.Challenge, name);
+                bool matches = Protocol.Matches(expected, r.ReadBytes(32));
+                int free = Array.IndexOf(Players, null);
+                if (!matches || free < 0)
+                {
+                    p.Rejected = true;
+                    p.Write(Packet.Rejected, w => w.Text(matches ? "Lobby full." : "Incorrect password."));
+                    return;
+                }
+                p.Slot = free;
+                Players[free] = p.Name = name;
+                return;
+            }
+            if (type != Packet.Input || p.Name == null) throw new InvalidDataException("Expected player input.");
+            p.Controls = PilotInput.Read(r);
+            p.AwaitingReply = false;
+            p.LastInput = now;
+        }
+
+        void ReceiveHost(Peer p, Packet type, BinaryReader r, Action<BinaryReader> receive)
+        {
+            if (type == Packet.Rejected) throw new IOException(r.Text());
+            if (type == Packet.Challenge && p.Challenge == null)
+            {
+                if (r.ReadInt32() != Protocol.Version) throw new IOException("Different CoopPlay versions.");
+                p.Challenge = r.ReadBytes(32);
+                byte[] proof = Protocol.Proof(password, p.Challenge, player);
+                p.Write(Packet.Login, w => { w.Text(player); w.Write(proof); });
+                return;
+            }
+            if (p.Challenge == null || (type != Packet.Lobby && type != Packet.World))
+                throw new InvalidDataException("Unexpected lobby message.");
+            Slot = r.ReadByte();
+            Locked = r.ReadBoolean();
+            for (int i = 0; i < Players.Length; i++)
+            {
+                string name = r.Text();
+                Players[i] = name.Length == 0 ? null : Protocol.Name(name);
+            }
+            if (!Joined || Slot < 1 || Slot >= Players.Length || Players[Slot] != player)
+                throw new InvalidDataException("Invalid player slot.");
+            if (type == Packet.World)
+            {
+                int seed = r.ReadInt32();
+                if (seed <= 0 || (Started && seed != Seed)) throw new InvalidDataException("Invalid game seed.");
+                Seed = seed;
+                receive(r);
+            }
+            else if (Started) throw new InvalidDataException("Game already started.");
+        }
+
+        public void Tick(float now, Func<PilotInput> controls, Action<BinaryWriter> publish, Action<BinaryReader> receive)
+        {
+            Accept(now);
+            for (int i = peers.Count - 1; i >= 0; i--)
+            {
+                var p = peers[i];
+                try
+                {
+                    p.Pump(now, (type, r) =>
+                    {
+                        if (Hosting) ReceiveGuest(p, type, r, now);
+                        else
+                        {
+                            ReceiveHost(p, type, r, receive);
+                            if (Joined) p.Write(Packet.Input, controls().Write);
+                        }
+                    });
+                    if (p.Busy || now < p.NextWrite) continue;
+                    if (Hosting && p.Name != null && !p.AwaitingReply)
+                    {
+                        p.Write(Started ? Packet.World : Packet.Lobby, w =>
+                        {
+                            w.Write((byte)p.Slot);
+                            w.Write(Locked);
+                            foreach (string name in Players) w.Text(name);
+                            if (Started) { w.Write(Seed); publish(w); }
+                        });
+                        p.AwaitingReply = true;
+                    }
+                    p.NextWrite = now + (Started ? 0.05f : 0.25f);
+                }
+                catch (Exception e) when (Hosting && (e is IOException || e is SocketException ||
+                    e is InvalidDataException || e is System.Text.DecoderFallbackException))
+                {
+                    if (p.Name != null) Players[p.Slot] = null;
+                    peers.RemoveAt(i);
+                    p.Dispose();
+                }
             }
         }
 
-        void Publish(float now, Func<Request, Board> update, Request order)
+        public void ApplyInputs(float now, Action<PilotInput> apply)
         {
-            Latest = update(order);
-            Queue(Protocol.Encode(Latest));
-            nextUpdate = now + 0.2f;
-        }
-
-        void Queue(byte[] data)
-        {
-            if (data.Length > ushort.MaxValue) throw new InvalidDataException("Board exceeds packet limit.");
-            output = new byte[data.Length + 2];
-            output[0] = (byte)data.Length;
-            output[1] = (byte)(data.Length >> 8);
-            Buffer.BlockCopy(data, 0, output, 2, data.Length);
-            sent = 0;
-        }
-
-        // Read exactly one length-prefixed frame, retaining partial TCP reads across ticks.
-        byte[] Receive(int required)
-        {
-            if (received < 2 && !ReadTo(2)) return null;
-            int size = input[0] | (input[1] << 8);
-            if (size == 0 || (required != 0 && size != required))
-                throw new InvalidDataException("Unexpected packet length.");
-            if (!ReadTo(size + 2)) return null;
-            var data = new byte[size];
-            Buffer.BlockCopy(input, 2, data, 0, size);
-            received = 0;
-            return data;
-        }
-
-        bool ReadTo(int end)
-        {
-            SocketError error;
-            int n = peer.Receive(input, received, end - received, SocketFlags.None, out error);
-            if (error == SocketError.WouldBlock) return false;
-            if (error != SocketError.Success) throw new SocketException((int)error);
-            if (n == 0) throw new IOException("Peer disconnected.");
-            received += n;
-            return received == end;
+            int taken = 0;
+            foreach (var p in peers)
+            {
+                var input = p.Controls;
+                p.Controls.Command = Order.None;
+                if (p.Name == null || (input.Buttons == 0 && input.Command == Order.None) || now - p.LastInput > 0.25f) continue;
+                int bit = 1 << input.Drone;
+                if (input.Command != Order.None || (taken & bit) == 0) apply(input);
+                taken |= bit;
+            }
         }
 
         public void Dispose()
         {
-            if (listener != null) listener.Close();
-            if (peer != null) peer.Close();
-            Connected = false;
+            listener?.Close();
+            foreach (var peer in peers) peer.Dispose();
+            peers.Clear();
         }
     }
 }

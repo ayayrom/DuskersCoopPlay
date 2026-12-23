@@ -1,54 +1,49 @@
-# CoopPlay 0.1.0
+# CoopPlay 0.2.1
 
-Two players share one Duskers mission. The host selects a drone for the guest and keeps control of the campaign, doors, and local terminal. The guest sees a live schematic in their own copy of Duskers and can route the shared drone or use its generator. Only the host simulates the mission and saves its progress.
+Choose **Online Play** from the Duskers main menu to host or join a new campaign with up to four players. Setup and the lobby use the same Duskers menu as Options. Each computer runs Duskers and renders its own galaxy map, boarding screen, schematic, drone cameras and terminal.
 
-## Install on both computers
+This is an experimental direct-connect build. Use the same Duskers version and mods on every computer. Use a trusted LAN or private VPN. Lobby passwords are optional and checked with a fresh challenge for each connection. Gameplay traffic is unencrypted. There is no public server browser, relay or port forwarding service.
 
-Use Duskers 1.205 with BepInEx 5 and [DuskersAPI 1.0.0](https://github.com/ayayrom/DuskersAPI). Older 0.x builds do not provide the required gameplay controls. The API uses a separate modded profile.
+## Install
 
-Close Duskers and merge the zip's `BepInEx` folder into the game folder. The plugin goes in `BepInEx/plugins/CoopPlay/CoopPlay.dll`. On the next launch, check F3 for both plugins. If you use a named plugin selection, enable both and restart.
+1. Close Duskers. Install BepInEx 5 and [DuskersAPI 1.0.0](https://github.com/ayayrom/DuskersAPI) for Duskers 1.205 on each machine.
+2. Merge the zip's `BepInEx` folder into the game folder, replacing the old CoopPlay DLL if present. Keep one copy at `BepInEx/plugins/CoopPlay/CoopPlay.dll`.
+3. Launch Duskers. Check F3 for both plugins. If a named plugin selection is active, enable both and restart.
 
-## Connect
+## Play
 
-Use a trusted private LAN or a private VPN between the two computers. Traffic and the invite token travel over plain TCP. Keep the invite private and avoid exposing the port to the public internet. There is no matchmaking, relay, or automatic port forwarding.
+1. Choose **Online Play**. Use the arrow keys and Enter or the shortcuts shown in the menu. Select **Name** (N), **Address** (A), **Port** (P) or **Password** (W) to edit a field. Enter saves and Escape cancels. Select a set password again to clear it.
+2. The host enters their LAN or VPN IPv4 address and chooses **Host Lobby** (F5). Guests enter that same address, port and optional password, then choose **Join Lobby** (F6).
+3. The host checks the roster and chooses **Start Game** (S). New connections close when the game starts. **Back** (B or Escape) leaves the lobby and returns to setup.
 
-1. On the host, launch the game once and close it. In `BepInEx/config/hatom.duskers.coopplay.cfg`, set `Address` to the host computer's LAN or VPN IPv4 address. The default `127.0.0.1` only accepts connections on that computer. The guest must be able to reach the host on TCP port `27835`, or the custom `Port` in that file.
-2. Start a mission and select a working drone. Press **F9** to start hosting and copy a single-use invite to the clipboard. Paste it into a private message to the guest. The host can now select another drone.
-3. The guest copies the entire invite, stays at the Duskers main menu, and presses **F10**. The guest does not need to edit their config or load a mission.
-4. The guest can press **F10** to leave. The host can press **F9** to close the session. To reconnect or switch drones, start hosting again and send the fresh invite.
+The default port is 27835. The default address 127.0.0.1 is for local testing only. For play across computers, the host must bind the address the guests can reach. The old clipboard invitation and separate drone console have been removed.
 
-## Guest controls
+## In the game
 
-| Key | Action |
-| --- | --- |
-| F5 / F6 | Select the previous or next known room |
-| F7 | Route the assigned drone to the highlighted room |
-| F8 | Cancel the drone's route |
-| F4 / Shift+F4 | Request generator on / off, if equipped |
-| F10 | Disconnect |
+The host chooses destinations, boards ships, starts missions and initiates extraction. Guests follow through the native game scenes. Dismiss local story or help popups as usual. Each player can change camera and drone selection independently. Coordinate who is flying which drone. There is no exclusive ownership.
 
-The schematic shows the boarding vessel, discovered rooms, power, fleet positions, and health. Green marks your drone and powered rooms. Amber marks your destination. The activity line shows your drone's room and movement state. The bottom line reports the last order's result. A route can be accepted and still get blocked. Ask the host to open doors within eight mission seconds.
+Use the normal movement controls on a selected drone. Guest terminal requests include `navigate 2 r3`, `stop 2`, `generator 2 on`, `generator 2 off`, `open d1`, `close d1` and door labels such as `d1`. The host checks requests against the current mission. An order sent to the host can still be blocked by the ship or equipment. Use the host terminal for other gameplay commands.
 
-The host can still override the drone. Orders already accepted by the game can continue after disconnect. Pausing blocks new orders. Ending the mission, losing the shared drone, or leaving the guest's main menu ends the link. A silent connection times out after ten seconds.
+### Current limits
 
-This build sends up to five snapshots per second and takes one order per exchange. If you press several controls between updates, only the latest order is sent. It does not stream cameras, enemies, or the terminal, and guests cannot run arbitrary commands.
+- Each start creates a separate fresh campaign under the modded profile's `CoopPlay` directory on each computer. Return to the main menu to restore the regular modded campaign. Online resuming, joining in progress and reconnecting are unavailable.
+- The host shares the universe seed, current system and ships, selection, boarding state, mission clock, drone positions and health, room discovery and power, door states and matching enemy positions. The guest also simulates locally. Combat, enemy spawns and deaths, hazards, upgrades, loot, inventory, story events and end-of-mission outcomes can diverge. Host equipment changes and crew swaps are not replicated. Keep the default roster for testing.
+- The game can still show local dialogs and require local confirmation. Long loads or losing the connection can leave a guest in an independent copy. Return to the main menu and start a new lobby if the games diverge.
 
-## Build from this folder
+## Development
 
-Keep the DuskersAPI source checkout next to CoopPlay. Its build props locate the game and BepInEx libraries. Set `DUSKERS_GAME_DIR` to override discovery. With the .NET 10 SDK installed, run
+Keep the DuskersAPI checkout next to CoopPlay. Its build props locate the installed game libraries. Set `DUSKERS_GAME_DIR` to override discovery. From this folder with the .NET 10 SDK, run
 
 ```powershell
 dotnet build -c Release
 dotnet run --project tests -c Release
 ```
 
-The DLL is in `bin/Release/net35`. The network tests use loopback and run without the game. To install both projects from source with the game closed, run
+The network tests run without the game. To install from source with Duskers closed, run
 
 ```powershell
 dotnet build ../DuskersAPI -c Release -p:InstallMod=true
 dotnet build -c Release -p:InstallMod=true
 ```
 
-## Smoke test
-
-Share a drone in a mission with two discovered rooms and a closed door between them. Have the guest route the drone to the second room. Check that the guest sees it waiting for the door. Open the door on the host, confirm the room changes on the guest, then press F8 on the guest and check for `Route cancelled`. End hosting and verify the guest returns to the menu.
+For an in-game check, join a password-protected lobby from a second computer. Start on the host, compare the ship names and positions, then board. Open the docked airlock on the host. Use the guest terminal to navigate drone 2 to the first discovered room. Verify the drone changes rooms on both screens while each player keeps their own camera.
