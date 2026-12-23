@@ -5,8 +5,6 @@ using UnityEngine;
 
 namespace CoopPlay
 {
-    internal enum Stage : byte { Loading, Map, Boarding, Mission, Exiting }
-
     // IDs belong to the shared seeded universe. Unity instance IDs are local to each process.
     internal sealed class WorldFrame
     {

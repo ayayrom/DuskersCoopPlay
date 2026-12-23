@@ -18,7 +18,7 @@
   <Target Name="BuildProbe" BeforeTargets="Build">
     <MSBuild Projects="../Probe/Probe.csproj" Targets="Restore;Build"
              Properties="Configuration=$(Configuration);GameDir=$(_GameRoot)" />
-    <Copy SourceFiles="../Probe/bin/$(Configuration)/net35/Probe.dll;../../../bin/$(Configuration)/net35/CoopPlay.dll;../../../../DuskersAPI/bin/$(Configuration)/net35/DuskersAPI.dll"
+    <Copy SourceFiles="../Probe/bin/$(Configuration)/net35/CoopPlayVerification.dll;../../../bin/$(Configuration)/net35/CoopPlay.dll;../../../../DuskersAPI/bin/$(Configuration)/net35/DuskersAPI.dll"
           DestinationFolder="$(TargetDir)validation" />
   </Target>
 </Project>

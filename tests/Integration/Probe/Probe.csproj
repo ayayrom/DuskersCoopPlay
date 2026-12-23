@@ -1,6 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <TargetFramework>net35</TargetFramework>
+    <AssemblyName>CoopPlayVerification</AssemblyName>
   </PropertyGroup>
   <Import Project="../../../../DuskersAPI/build/Duskers.Mod.props" />
   <ItemGroup>

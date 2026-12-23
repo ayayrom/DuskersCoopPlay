@@ -11,20 +11,27 @@ namespace CoopPlay
         static int Ship => GlobalSettings.GameState?.ThePlayer?.CurrentDockedDungeon?.InternalId ?? 0;
         public void Clear() => orders.Clear();
 
+        internal static bool Manual => Controls.Focus == InputLayer.Mission &&
+            Views.Mode == CameraMode.Drone && !CommonMethods.AnyModifierKeysPressed() && !MissionControl.IsPaused;
+
         public PilotInput Read()
         {
-            if (!World.IsLoaded || !Mission.Current.HasStarted || MissionControl.IsPaused)
+            if (!World.IsLoaded || !GlobalSettings.MissionStarted || Mission.Current.IsExiting)
             {
                 Clear();
-                return new PilotInput();
+                return new PilotInput { Ship = Ship };
             }
-            if (orders.Count != 0) return orders.Dequeue();
+            var input = orders.Count > 0 && !MissionControl.IsPaused ? orders.Dequeue() : new PilotInput { Ship = Ship };
             var drone = World.SelectedDrone;
-            if (Controls.Focus != InputLayer.Mission || drone == null || drone.Number < 1 || drone.Number > 4)
-                return new PilotInput();
-            int buttons = (Input.GetButton("Up") ? 1 : 0) | (Input.GetButton("Down") ? 2 : 0) |
-                (Input.GetButton("Left") ? 4 : 0) | (Input.GetButton("Right") ? 8 : 0);
-            return new PilotInput { Drone = drone.Number, Ship = Ship, Buttons = buttons };
+            if (Views.Mode == CameraMode.Drone && drone != null && drone.Number >= 1 &&
+                drone.Number <= PilotTable.Drones && !drone.Native.IsDead)
+            {
+                input.Drone = drone.Number;
+                if (Manual)
+                    input.Buttons = (Input.GetButton("Up") ? 1 : 0) | (Input.GetButton("Down") ? 2 : 0) |
+                        (Input.GetButton("Left") ? 4 : 0) | (Input.GetButton("Right") ? 8 : 0);
+            }
+            return input;
         }
 
         // Convert a small subset of native console commands to typed requests locally.
@@ -33,7 +40,7 @@ namespace CoopPlay
         {
             string[] words = command.Text.Trim().ToLowerInvariant().Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
             if (words.Length == 0 || words[0] == "help" || words[0] == "clear") return;
-            var input = new PilotInput { Ship = Ship, Drone = World.SelectedDrone?.Number ?? 0 };
+            var input = new PilotInput { Ship = Ship, OrderDrone = World.SelectedDrone?.Number ?? 0 };
             string arg = "";
             bool explicitDrone = false;
             for (int i = 1; i < words.Length; i++)
@@ -42,7 +49,7 @@ namespace CoopPlay
                 if (int.TryParse(words[i], out number))
                 {
                     if (explicitDrone) { command.Cancel("Specify one drone per order."); return; }
-                    input.Drone = number;
+                    input.OrderDrone = number;
                     explicitDrone = true;
                 }
                 else if (arg == "") arg = words[i];
@@ -65,14 +72,14 @@ namespace CoopPlay
                 var door = World.FindDoor(words[0] == "open" || words[0] == "close" ? arg : words[0]);
                 if (door != null && (!door.IsAirlock || door.IsDocked))
                 {
-                    input.Drone = 0;
+                    input.OrderDrone = 0;
                     input.Target = Array.FindIndex(World.Doors, x => x.InstanceId == door.InstanceId);
                     input.Command = words[0] == "open" || (words[0] != "close" && door.State == DoorState.Closed)
                         ? Order.Open : Order.Close;
                 }
             }
-            if (input.Command == Order.None || input.Drone < 0 || input.Drone > 4 ||
-                (input.Drone == 0 && input.Command < Order.Open))
+            if (input.Command == Order.None || input.OrderDrone < 0 || input.OrderDrone > 4 ||
+                (input.OrderDrone == 0 && input.Command < Order.Open))
                 command.Cancel("Host only or invalid target. Use navigate, stop, generator on/off or a door.");
             else if (orders.Count >= 8) command.Cancel("Wait for pending orders.");
             else
@@ -98,7 +105,7 @@ namespace CoopPlay
                 return;
             }
 
-            var drone = World.FindDrone(input.Drone);
+            var drone = World.FindDrone(input.OrderDrone);
             if (drone == null || drone.Native.IsDead || drone.IsSalvage) return;
             switch (input.Command)
             {
@@ -112,10 +119,6 @@ namespace CoopPlay
                 case Order.GeneratorOn: drone.Generator(true); return;
                 case Order.GeneratorOff: drone.Generator(false); return;
             }
-            if ((input.Buttons & 4) != 0) drone.Turn(180 * Time.deltaTime);
-            if ((input.Buttons & 8) != 0) drone.Turn(-180 * Time.deltaTime);
-            if ((input.Buttons & 1) != 0) drone.Move();
-            else if ((input.Buttons & 2) != 0) drone.Move(true);
         }
     }
 }

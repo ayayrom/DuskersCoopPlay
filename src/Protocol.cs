@@ -7,11 +7,12 @@ using System.Text;
 
 namespace CoopPlay
 {
-    internal enum Packet : byte { Challenge, Login, Rejected, Lobby, World, Input }
+    internal enum Packet : byte { Challenge, Login, Rejected, Welcome, Lobby, World, Input }
 
     internal static class Protocol
     {
-        public const int Version = 2;
+        public const int Version = 3;
+        public const int MaxWorld = 1024 * 1024;
         static readonly Encoding Utf8 = new UTF8Encoding(false, true);
 
         public static void Text(this BinaryWriter writer, string value)
@@ -40,12 +41,24 @@ namespace CoopPlay
 
         public static byte[] Proof(string password, byte[] challenge, string name)
         {
+            return Proof(Utf8.GetBytes(password), challenge, name);
+        }
+
+        public static byte[] Proof(byte[] key, byte[] challenge, string name)
+        {
             if (challenge.Length != 32) throw new InvalidDataException("Invalid challenge.");
             byte[] user = Utf8.GetBytes(name);
             byte[] data = new byte[32 + user.Length];
             challenge.CopyTo(data, 0);
             user.CopyTo(data, 32);
-            using (var mac = new HMACSHA256(Utf8.GetBytes(password))) return mac.ComputeHash(data);
+            using (var mac = new HMACSHA256(key)) return mac.ComputeHash(data);
+        }
+
+        public static byte[] Nonce()
+        {
+            var key = new byte[32];
+            RandomNumberGenerator.Create().GetBytes(key);
+            return key;
         }
 
         public static bool Matches(byte[] expected, byte[] actual)
@@ -57,28 +70,29 @@ namespace CoopPlay
         }
     }
 
-    // Bounded nonblocking frames. No socket operation waits for another player's game loop.
+    // Independent send and receive streams. Never wait on the game thread or let a
+    // slow receiver accumulate an unbounded backlog of obsolete world positions.
     internal sealed class Peer : IDisposable
     {
         readonly Socket socket;
-        readonly byte[] input;
+        readonly int limit;
+        byte[] input = new byte[512];
         IAsyncResult connect;
         int received, sent;
         byte[] output;
         public bool Busy => output != null || connect != null;
-        public float Deadline, NextWrite;
+        public float Deadline;
         public byte[] Challenge;
         public string Name;
-        public bool Rejected;
-        public bool AwaitingReply;
+        public bool Rejected, Welcomed;
         public int Slot;
-        public PilotInput Controls;
-        public float LastInput;
+        public int SentEvent, Snapshot;
+        public long BytesSent, BytesReceived;
 
         public Peer(Socket socket, float now, IPEndPoint target = null)
         {
             this.socket = socket;
-            input = new byte[target == null ? 512 : 65537];
+            limit = target == null ? 508 : Protocol.MaxWorld;
             Deadline = now + 10;
             try
             {
@@ -95,15 +109,29 @@ namespace CoopPlay
             using (var buffer = new MemoryStream())
             using (var writer = new BinaryWriter(buffer))
             {
-                writer.Write((ushort)0);
+                writer.Write(0);
                 writer.Write((byte)type);
                 payload(writer);
-                if (buffer.Length > 65537) throw new InvalidDataException("Session packet too large.");
+                if (buffer.Length > Protocol.MaxWorld + 4) throw new InvalidOperationException("Session packet too large.");
                 buffer.Position = 0;
-                writer.Write((ushort)(buffer.Length - 2));
+                writer.Write((int)buffer.Length - 4);
                 output = buffer.ToArray();
                 sent = 0;
             }
+        }
+
+        public void Flush()
+        {
+            if (output == null) return;
+            SocketError error;
+            int count = socket.Send(output, sent, output.Length - sent, SocketFlags.None, out error);
+            if (error == SocketError.WouldBlock) return;
+            if (error != SocketError.Success) throw new SocketException((int)error);
+            sent += count;
+            BytesSent += count;
+            if (sent < output.Length) return;
+            output = null;
+            if (Rejected) throw new IOException("Login refused.");
         }
 
         public void Pump(float now, Action<Packet, BinaryReader> handle)
@@ -116,29 +144,24 @@ namespace CoopPlay
                 socket.Blocking = false;
                 connect = null;
             }
-            if (output != null)
+            Flush();
+            for (int i = 0; i < 16 && !Rejected; i++)
             {
-                SocketError error;
-                int count = socket.Send(output, sent, output.Length - sent, SocketFlags.None, out error);
-                if (error == SocketError.WouldBlock) return;
-                if (error != SocketError.Success) throw new SocketException((int)error);
-                sent += count;
-                if (sent < output.Length) return;
-                output = null;
-                if (Rejected) throw new IOException("Login refused.");
+                if (received < 4 && !ReadTo(4)) break;
+                int size = input[0] | input[1] << 8 | input[2] << 16 | input[3] << 24;
+                if (size < 1 || size > limit) throw new InvalidDataException("Invalid packet size.");
+                if (size + 4 > input.Length) Array.Resize(ref input, Math.Min(limit + 4, (size + 4) * 2));
+                if (!ReadTo(size + 4)) break;
+                received = 0;
+                using (var reader = new BinaryReader(new MemoryStream(input, 4, size, false)))
+                {
+                    handle((Packet)reader.ReadByte(), reader);
+                    if (reader.BaseStream.Position != reader.BaseStream.Length)
+                        throw new InvalidDataException("Unexpected packet data.");
+                }
+                Deadline = now + 90; // Scene loads can stop the Unity player loop.
+                if (Busy) { Flush(); if (Busy) break; }
             }
-            if (received < 2 && !ReadTo(2)) return;
-            int end = 2 + (input[0] | input[1] << 8);
-            if (end <= 2 || end > input.Length) throw new InvalidDataException("Invalid packet size.");
-            if (!ReadTo(end)) return;
-            received = 0;
-            using (var reader = new BinaryReader(new MemoryStream(input, 2, end - 2, false)))
-            {
-                handle((Packet)reader.ReadByte(), reader);
-                if (reader.BaseStream.Position != reader.BaseStream.Length)
-                    throw new InvalidDataException("Unexpected packet data.");
-            }
-            Deadline = now + 45; // Both games can stop pumping while Unity loads a scene.
         }
 
         bool ReadTo(int end)
@@ -149,6 +172,7 @@ namespace CoopPlay
             if (error != SocketError.Success) throw new SocketException((int)error);
             if (count == 0) throw new IOException("Disconnected.");
             received += count;
+            BytesReceived += count;
             return received == end;
         }
 
@@ -157,27 +181,44 @@ namespace CoopPlay
 
     internal struct PilotInput
     {
-        public int Ship, Drone, Buttons;
+        public int Sequence, Epoch, Ship, Drone, Revision, Buttons;
+        public PilotRequest Request;
         public Order Command;
-        public int Target;
+        public int Target, OrderDrone, OrderRevision;
         public void Write(BinaryWriter w)
         {
+            w.Write(Sequence);
+            w.Write(Epoch);
             w.Write(Ship);
+            w.Write((byte)Request);
             w.Write((byte)Drone);
+            w.Write(Revision);
             w.Write((byte)Buttons);
             w.Write((byte)Command);
+            w.Write((byte)OrderDrone);
+            w.Write(OrderRevision);
             w.Write(Target);
         }
+
         public static PilotInput Read(BinaryReader r)
         {
-            var value = new PilotInput { Ship = r.ReadInt32(), Drone = r.ReadByte(), Buttons = r.ReadByte() };
-            value.Command = (Order)r.ReadByte();
-            value.Target = r.ReadInt32();
-            if (value.Drone > 4 || value.Buttons > 15 || value.Command > Order.Close)
+            var input = new PilotInput
+            {
+                Sequence = r.ReadInt32(), Epoch = r.ReadInt32(), Ship = r.ReadInt32(),
+                Request = (PilotRequest)r.ReadByte(), Drone = r.ReadByte(), Revision = r.ReadInt32(),
+                Buttons = r.ReadByte(), Command = (Order)r.ReadByte(), OrderDrone = r.ReadByte(),
+                OrderRevision = r.ReadInt32(), Target = r.ReadInt32()
+            };
+            if (input.Sequence < 1 || input.Epoch < 0 || input.Revision < 0 || input.OrderRevision < 0 ||
+                input.Drone > PilotTable.Drones || input.OrderDrone > PilotTable.Drones ||
+                input.Buttons > 15 || input.Command > Order.Close || input.Request > PilotRequest.Drive ||
+                (input.Drone == 0) != (input.Request == PilotRequest.Schematic) ||
+                input.Buttons != 0 && input.Request != PilotRequest.Drive)
                 throw new InvalidDataException("Invalid controls.");
-            return value;
+            return input;
         }
     }
 
     internal enum Order : byte { None, Navigate, Stop, GeneratorOn, GeneratorOff, Open, Close }
+    internal enum Stage : byte { Loading, Map, Boarding, Mission, Exiting }
 }

@@ -17,25 +17,48 @@ namespace CoopPlay
         IDisposable terminal, boarding, travel;
         readonly GuestControls controls = new GuestControls();
 
-        public void Join(ModContext mod)
+        Session game;
+        IDisposable exit, loading;
+        int lastReady = -1;
+        public void Join(ModContext mod, Session session)
         {
-            Guest = true;
+            NativePiloting.Game = game = session;
+            Guest = !game.Hosting;
+            game.Notification += Show;
+            loading = Screens.Loading.Subscribe(mod, progress =>
+            {
+                if (progress.Status != null && !progress.Status.StartsWith("Co-op "))
+                    progress.Status = "Co-op " + game.ReadyCount + "/" + game.Count + "   " + progress.Status;
+            });
             terminal = Terminal.Executing.Subscribe(mod, command =>
             {
-                if (World.IsLoaded) controls.Command(command);
+                if (!World.IsLoaded) return;
+                if (!game.AllReady) command.Cancel("Waiting for players.");
+                else if (Guest || command.Name == "navigate" || command.Name == "nav" || command.Name == "stop")
+                    controls.Command(command);
+            });
+            exit = MissionControl.ExitRequested.Subscribe(mod, request =>
+            {
+                if (!following && (Guest || !game.AllReady)) request.Cancel("The host starts extraction.");
             });
             boarding = Boarding.Checking.Subscribe(mod, request =>
             {
-                if (!following) request.Cancel("The host starts boarding.");
+                if (!following && (Guest || !game.AllReady)) request.Cancel("The host starts boarding.");
             });
             travel = Travel.Departing.Subscribe(mod, request =>
             {
-                if (!following) request.Cancel("The host chooses travel.");
+                if (!following && (Guest || !game.AllReady)) request.Cancel("The host chooses travel.");
             });
         }
 
         public void Clear()
         {
+            if (game != null) game.Notification -= Show;
+            NativePiloting.Game = game = null;
+            loading?.Dispose();
+            exit?.Dispose();
+            loading = exit = null;
+            lastReady = -1;
             terminal?.Dispose();
             boarding?.Dispose();
             travel?.Dispose();
@@ -50,8 +73,53 @@ namespace CoopPlay
 
         public void Write(BinaryWriter writer) => WorldFrame.Write(writer);
         public void Read(BinaryReader reader) => latest = WorldFrame.Read(reader);
-        public PilotInput ReadInput() => Guest ? controls.Read() : new PilotInput();
-        public void Drive(PilotInput control) => GuestControls.Apply(control);
+        public PilotInput ReadInput() => controls.Read();
+
+        void Show(WorldEvent value)
+        {
+            if (ConsoleWindow3.Instance == null) return;
+            foreach (string line in value.Describe(game.Players).Split('\n'))
+                ConsoleWindow3.SendConsoleResponse(line, ConsoleMessageType.Healthy);
+        }
+
+        public void PrepareHost()
+        {
+            var player = GlobalSettings.GameState?.ThePlayer;
+            var dock = player?.CurrentDockedDungeon;
+            if (dock == null || player.CurrentStarSystem == null) return;
+            var mission = Mission.Current;
+            if (mission == null)
+            {
+                if (Maps.View == GalaxyMapState.None || Travel.IsMoving) return;
+                game.Begin(Boarding.Preparing ? Stage.Boarding : Stage.Map, dock.InternalId);
+                game.Ready();
+                return;
+            }
+            game.Begin(mission.IsExiting ? Stage.Exiting : Stage.Mission, dock.InternalId);
+            if (mission.IsExiting || ConsoleWindow3.Instance == null) return;
+            int mask = 0;
+            foreach (var drone in DroneManager.Instance.dronesList)
+                if (drone != null && !drone.IsDead && !drone.IsInSpace && drone.DroneNumber >= 1 &&
+                    drone.DroneNumber <= PilotTable.Drones) mask |= 1 << drone.DroneNumber;
+            for (int d = 1; d <= PilotTable.Drones; d++)
+                if ((mask & 1 << d) == 0) game.Pilots.Disable(d);
+            game.Available = mask;
+            game.Ready();
+            if (game.AllReady && !mission.HasStarted) MissionControl.Start(true);
+        }
+
+        public void Update(ModContext mod)
+        {
+            if (Guest) Follow(game.Slot);
+            else game.ApplyOrders((slot, input) => GuestControls.Apply(input));
+            int current = game.Reconnecting ? -2 : game.AllReady ? -1 : game.ReadyCount;
+            if (lastReady == current) return;
+            lastReady = current;
+            string text = game.Reconnecting ? "Reconnecting to host..." : game.AllReady ? "All operators ready." :
+                "Loading operators   " + current + "/" + game.Count;
+            if (ConsoleWindow3.Instance != null) ConsoleWindow3.SendConsoleResponse(text, ConsoleMessageType.Healthy);
+            else if (Maps.View != GalaxyMapState.None) Screens.Notify(mod, text, 2);
+        }
 
         public void Follow(int slot)
         {
@@ -69,7 +137,9 @@ namespace CoopPlay
                 else if (mission.HasStarted && Time.realtimeSinceStartup >= nextTransition)
                 {
                     nextTransition = Time.realtimeSinceStartup + 1;
-                    MissionControl.Extract();
+                    following = true;
+                    try { MissionControl.Extract(); }
+                    finally { following = false; }
                 }
                 return;
             }
@@ -93,6 +163,7 @@ namespace CoopPlay
                         throw new IOException("Boarding target mismatch.");
                     if (Boarding.Ready().Succeeded) nextTransition = Time.realtimeSinceStartup + 1;
                 }
+                else if (frame.Stage == Stage.Boarding) game.Ready();
                 else if (!board)
                     AccessTools.Method(typeof(GalaxyMapManager), "CancelButtonPressed").Invoke(GalaxyMapManager.Instance, null);
                 return;
@@ -122,6 +193,7 @@ namespace CoopPlay
             }
 
             bool travel = player.CurrentDockedDungeon.InternalId != frame.Dock;
+            if (!travel && frame.Stage == Stage.Map && ships.Length > 0) game.Ready();
             var view = board || travel ? GalaxyMapState.Dungeons : frame.View;
             if (view != Maps.View)
             {
@@ -159,11 +231,6 @@ namespace CoopPlay
         void ApplyMission(WorldFrame frame, MissionSnapshot mission, int slot)
         {
             if (ConsoleWindow3.Instance == null) return;
-            if (!mission.HasStarted)
-            {
-                if (frame.Started) MissionControl.Start(true);
-                return;
-            }
             var rooms = World.Rooms;
             var doors = World.Doors;
             if (mission.Id != appliedMission)
@@ -173,9 +240,18 @@ namespace CoopPlay
                 for (int i = 0; i < rooms.Length; i++)
                     if (!SamePoint(rooms[i].Center, frame.Rooms[i].Center))
                         throw new IOException("Room coordinates differ from host.");
+                for (int i = 0; i < doors.Length; i++)
+                    if (!SamePoint(doors[i].Position, frame.Doors[i].Position))
+                        throw new IOException("Door coordinates differ from host.");
                 appliedMission = mission.Id;
                 controls.Clear();
                 World.FindDrone(slot + 1)?.Select();
+            }
+            game.Ready();
+            if (!mission.HasStarted)
+            {
+                if (frame.Started && game.AllReady) MissionControl.Start(true);
+                return;
             }
             if (frame.Paused && !MissionControl.IsPaused) pausedHere = MissionControl.Pause().Succeeded;
             if (!frame.Paused && pausedHere && MissionControl.Resume().Succeeded) pausedHere = false;

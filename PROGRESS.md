@@ -19,7 +19,7 @@ Deliver a fully synchronized Duskers campaign using the original game interface,
 
 - [x] Distribute the host's universe seed.
 - [x] Automatically start the campaign for everyone.
-- [ ] Wait for all players to finish loading.
+- [x] Wait for all players to finish loading.
 - [ ] Synchronize universes, systems and ships.
 - [ ] Synchronize starting resources, drones and equipment.
 - [x] Maintain separate multiplayer saves.
@@ -35,37 +35,37 @@ Deliver a fully synchronized Duskers campaign using the original game interface,
 
 ## Phase 4 — Shared boarding
 
-- [ ] Host-only boarding initiation.
+- [x] Host-only boarding initiation.
 - [ ] Synchronize boarding preparation and loadouts.
-- [ ] Load identical ship layouts.
+- [x] Load identical ship layouts.
 - [ ] Synchronize initial enemies and environmental conditions.
-- [ ] Wait for every player to finish loading.
-- [ ] Start the mission simultaneously.
+- [x] Wait for every player to finish loading.
+- [x] Start the mission simultaneously.
 
 ## Phase 5 — Shared drone control
 
 ### Basic controls
 
-- [ ] Every player can pilot any available drone.
-- [ ] Independent cameras and drone selection.
+- [x] Every player can pilot any available drone.
+- [x] Independent cameras and drone selection.
 - [ ] Synchronize movement, rotation, velocity and collisions.
 - [ ] Synchronize automatic navigation.
-- [ ] Allow simultaneous piloting of different drones.
+- [x] Allow simultaneous piloting of different drones.
 
 ### Pilot queue and automatic handoff
 
-- [ ] Assign one active pilot per drone.
-- [ ] Allow other players to observe an occupied drone.
-- [ ] Queue players who attempt to pilot an occupied drone.
-- [ ] Notify the current pilot when someone requests control.
-- [ ] Notify the requester that they are queued.
-- [ ] Preserve the current pilot's control while they remain in drone view.
-- [ ] Automatically release control when the pilot enters top-down schematic view, switches drones or disconnects.
-- [ ] Automatically transfer control to the next queued player.
-- [ ] Process multiple requests in first-come, first-served order.
+- [x] Assign one active pilot per drone.
+- [x] Allow other players to observe an occupied drone.
+- [x] Queue players who attempt to pilot an occupied drone.
+- [x] Notify the current pilot when someone requests control.
+- [x] Notify the requester that they are queued.
+- [x] Preserve the current pilot's control while they remain in drone view.
+- [x] Automatically release control when the pilot enters top-down schematic view, switches drones or disconnects.
+- [x] Automatically transfer control to the next queued player.
+- [x] Process multiple requests in first-come, first-served order.
 - [ ] Remove queued players who disconnect or leave that drone's view.
-- [ ] Prevent duplicate requests and notification spam.
-- [ ] Synchronize pilot assignments across all clients.
+- [x] Prevent duplicate requests and notification spam.
+- [x] Synchronize pilot assignments across all clients.
 
 **Current pilot notification**
 
@@ -143,15 +143,15 @@ There are no acceptance prompts, forced takeovers or inactivity timers. The curr
 
 - [ ] Host-authoritative gameplay simulation.
 - [ ] Persistent network identifiers for gameplay entities.
-- [ ] Numbered input requests and simulation ticks.
-- [ ] Host-managed pilot queues and ownership changes.
+- [x] Numbered input requests and simulation ticks.
+- [x] Host-managed pilot queues and ownership changes.
 - [ ] Movement prediction and interpolation.
 - [ ] Authoritative position correction.
 - [ ] Reliable gameplay event delivery.
 - [ ] Reject stale inputs following pilot handoffs.
 - [ ] Automatic desynchronization detection.
 - [ ] Full world-state resynchronization.
-- [ ] Reconnection support.
+- [x] Reconnection support.
 - [ ] Network diagnostics.
 
 | Performance metric | Target |
@@ -166,13 +166,13 @@ There are no acceptance prompts, forced takeovers or inactivity timers. The curr
 ## Phase 10 — Acceptance testing
 
 - [ ] Two-player session on separate computers.
-- [ ] Four-player session.
+- [x] Four-player session.
 - [ ] Unauthorized guest navigation attempts.
-- [ ] Simultaneous drone movement.
-- [ ] Three players queued for the same drone.
-- [ ] Automatic handoff through schematic view.
-- [ ] Automatic handoff following disconnection.
-- [ ] Stationary pilot retains control.
+- [x] Simultaneous drone movement.
+- [x] Three players queued for the same drone.
+- [x] Automatic handoff through schematic view.
+- [x] Automatic handoff following disconnection.
+- [x] Stationary pilot retains control.
 - [ ] Combat and environmental synchronization.
 - [ ] High latency, jitter and packet loss.
 - [ ] Three consecutive synchronized missions.
@@ -198,3 +198,6 @@ There are no acceptance prompts, forced takeovers or inactivity timers. The curr
 Checked items beyond the 0.2.1 baseline require multiplayer evidence. Each game test uses isolated Duskers 1.205 processes on one Windows PC unless otherwise stated. These runs do not establish cross-computer results.
 
 - `dotnet run -c Release --project tests/Integration/Runner -- --four` opened the native menus in four games, entered the address, port, player names and masked password, verified the roster and host-only start, and reached the same initial system and ship for all four players. Each player used a separate CoopPlay profile and preserved the original test save.
+
+- `--four --mission` delayed one guest's map and mission acknowledgements, checked native boarding permissions, matched room and door coordinates, then exercised four independent cameras, three waiters, queue notices, idle control, handoffs by schematic, disconnect and switch, and automatic rejoin. Two simultaneous pilots reached matching positions across four games. The probe supplies directional buttons to the mod and uses the native drone movement loop. It dismisses story screens for unattended runs.
+- Socket tests check the 40 Hz schedule with a synthetic clock, request a full snapshot and exercise stale controls, numbered commands, seat revisions and reconnect authentication. These tests alone do not establish LAN latency or 60-minute stability.

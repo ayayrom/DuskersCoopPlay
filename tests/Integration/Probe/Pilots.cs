@@ -1,0 +1,207 @@
+using System;
+using System.Collections.Generic;
+using System.Net.Sockets;
+using BepInEx;
+using CoopPlay;
+using DuskersAPI;
+using HarmonyLib;
+using UnityEngine;
+
+public sealed partial class Probe
+{
+    static int buttons;
+    int acquired, queued, requested;
+    Vector3 first, second;
+    float angle;
+    int initialTick;
+    static int delayedEpoch;
+    static float delayUntil;
+
+    [HarmonyPatch(typeof(Session), "Ready")]
+    static class SlowLoad
+    {
+        static bool Prefix(Session __instance)
+        {
+            if (__instance.Hosting || __instance.Slot != 1 ||
+                (__instance.Stage != Stage.Map && __instance.Stage != Stage.Mission)) return true;
+            if (delayedEpoch != __instance.Epoch)
+            {
+                delayedEpoch = __instance.Epoch;
+                delayUntil = Time.realtimeSinceStartup + 1;
+                Log("Delaying " + __instance.Stage + " acknowledgement");
+            }
+            if (Time.realtimeSinceStartup >= delayUntil) return true;
+            Check(!__instance.AllReady && (__instance.Stage != Stage.Mission || !GlobalSettings.MissionStarted),
+                "Game started before a slow player loaded");
+            return false;
+        }
+    }
+
+    [HarmonyPatch(typeof(GuestControls), "Read")]
+    static class Steering
+    {
+        static void Postfix(ref PilotInput __result)
+        {
+            if (__result.Drone != 0) __result.Buttons = buttons;
+        }
+    }
+
+    [HarmonyPatch(typeof(LogUI), "PumpUpdate")]
+    static class ReadLog
+    {
+        static bool Prefix(LogUI __instance, ref bool __result)
+        {
+            __instance.CloseWindow();
+            __result = true;
+            return false;
+        }
+    }
+
+    void OnMessage(WorldEvent item)
+    {
+        if (item.Drone != 2) return;
+        if (item.Kind == EventKind.Acquired) acquired++;
+        if (item.Kind == EventKind.Queued) queued++;
+        if (item.Kind == EventKind.Requested) requested++;
+        Log(item.Describe(Session.Players).Replace("\n", " "));
+    }
+
+    static void Ok(ActionResult result)
+    {
+        Check(result.Succeeded, result.Reason);
+    }
+
+    static void Focus(int drone)
+    {
+        if (drone == 0) Ok(Views.Switch(CameraMode.Schematic));
+        else Ok(Views.Switch(CameraMode.Drone, World.FindDrone(drone)));
+    }
+
+    void PilotMission()
+    {
+        Check(Session != null, "Multiplayer session ended");
+        var seats = Session.Pilots;
+        int slot = Session.Slot;
+        switch (step)
+        {
+            case 4:
+                if (!Together("enter")) return;
+                if (Host) Ok(Boarding.Open());
+                Next();
+                break;
+            case 5:
+                if (!Boarding.Preparing || !Session.AllReady || Session.Stage != Stage.Boarding) return;
+                if (!Host) Check(!Boarding.Ready().Succeeded, "Guest initiated boarding");
+                if (!Together("boarding")) return;
+                if (Host) Ok(Boarding.Ready(true));
+                Log("Boarding from native loadout");
+                Next();
+                break;
+            case 6:
+                if (!World.IsLoaded || !GlobalSettings.MissionStarted || !Session.AllReady || frames < 120 ||
+                    MissionControl.IsPaused || Controls.Focus != InputLayer.Mission) return;
+                Check(!Session.Reconnecting, "Disconnected while loading mission");
+                if (!Host) Check(!MissionControl.Extract().Succeeded, "Guest extracted");
+                Focus(0);
+                Log("Mission started " + World.Rooms.Length + " rooms " + World.Doors.Length + " doors");
+                Next();
+                break;
+            case 7:
+                if (seats.Owner(2) != -1 && !Seen("focused")) return;
+                if (!Together("schematic", World.Rooms.Length + "/" + World.Doors.Length)) return;
+                acquired = queued = requested = 0;
+                if (Host) { Focus(2); Mark("focused"); }
+                Next();
+                break;
+            case 8:
+                if (seats.Owner(2) != 0) return;
+                if (!Host) Focus(2);
+                initialTick = Session.TickNumber;
+                Next();
+                break;
+            case 9:
+                if (Session.TickNumber - initialTick < 20) return;
+                Check(seats.Owner(2) == 0 && seats.Position(2, slot) == 0, "Observer claimed control");
+                if (!Together("viewing")) return;
+                Next();
+                break;
+            case 10:
+                if (!Host && (slot == 1 || seats.Position(2, slot - 1) == slot - 1)) buttons = 1;
+                if (seats.Position(2, count - 1) != count - 1) return;
+                for (int i = 1; i < count; i++) Check(seats.Position(2, i) == i, "Queue order");
+                Check(seats.Owner(2) == 0, "Stationary pilot lost control");
+                initialTick = Session.TickNumber;
+                Next();
+                break;
+            case 11:
+                if (Session.TickNumber - initialTick < 45) return;
+                if (!Seen("handoff"))
+                {
+                    Check(seats.Owner(2) == 0, "Idle handoff");
+                    Check(Host ? requested == count - 1 : queued == 1, "Missing or repeated queue messages");
+                }
+                buttons = 0;
+                if (!Together("queued")) return;
+                if (Host) { Mark("handoff"); Focus(0); }
+                Next();
+                break;
+            case 12:
+                if (seats.Owner(2) != 1) return;
+                if (slot == 1) Check(acquired == 1, "Missing handoff message");
+                Check(Host ? Views.Mode == CameraMode.Schematic : Views.Mode == CameraMode.Drone,
+                    "Cameras not independent");
+                if (!Together("transferred")) return;
+                if (count == 4 && slot == 1)
+                {
+                    var peers = (List<Peer>)AccessTools.Field(typeof(Session), "peers").GetValue(Session);
+                    ((Socket)AccessTools.Field(typeof(Peer), "socket").GetValue(peers[0])).Shutdown(SocketShutdown.Both);
+                }
+                Next();
+                break;
+            case 13:
+                if (count == 4)
+                {
+                    if (!Seen("reconnected", index) && (seats.Owner(2) != 2 || Session.Count != 4 || !Session.AllReady ||
+                        slot == 1 && Session.Reconnects == 0)) return;
+                    if (!Together("reconnected")) return;
+                    if (slot == 2) Focus(3);
+                }
+                Next();
+                break;
+            case 14:
+                if (count == 4 && (seats.Owner(2) != 3 || seats.Owner(3) != 2)) return;
+                if (Host) Focus(1);
+                first = World.FindDrone(1).Position;
+                second = World.FindDrone(2).Position;
+                angle = World.FindDrone(2).Native.transform.eulerAngles.z;
+                Next();
+                break;
+            case 15:
+                if (seats.Owner(1) != 0 || seats.Owner(2) != count - 1 || !Together("drive")) return;
+                if (Host) buttons = 1;
+                if (slot == count - 1) buttons = 9;
+                initialTick = Session.TickNumber;
+                Next();
+                break;
+            case 16:
+                if (Session.TickNumber - initialTick < 18) return;
+                buttons = 0;
+                Next();
+                break;
+            case 17:
+                if (Time.realtimeSinceStartup - started < 0.6f) return;
+                float moved1 = Vector3.Distance(first, World.FindDrone(1).Position);
+                float moved2 = Vector3.Distance(second, World.FindDrone(2).Position);
+                float turned = Mathf.Abs(Mathf.DeltaAngle(angle, World.FindDrone(2).Native.transform.eulerAngles.z));
+                Log("Simultaneous travel " + moved1 + " / " + moved2 + " turn " + turned);
+                Check(moved1 > 0.02f && moved2 > 0.02f && turned > 1f, "Pilot motion missing");
+                Mark("poses", World.FindDrone(1).Position.ToString("F2") + World.FindDrone(2).Position.ToString("F2"));
+                Next();
+                break;
+            case 18:
+                if (Together("poses", System.IO.File.ReadAllText(Marker("poses", index))) &&
+                    Together("finish")) Finish("PASS");
+                break;
+        }
+    }
+}

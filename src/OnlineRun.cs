@@ -77,6 +77,7 @@ namespace CoopPlay
                 GameFileHelper.EnsureGameFileDirectoriesExist();
                 GameSaveFile.ReInitSetting();
                 UniverseSaveFile.ReInitSetting();
+                GameSaveFile.Save("O_RIB", true);
                 GameSaveFile.Save("WS_NEVRVWD_TUT", true);
                 GameSaveFile.Save("VIEWED_TUT", true);
                 if (guest)

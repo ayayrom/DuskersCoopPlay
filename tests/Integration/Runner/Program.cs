@@ -47,7 +47,7 @@ void Prepare(string scratch)
     File.WriteAllText(Path.Combine(config, "BepInEx.cfg"),
         "[Preloader.Entrypoint]\nAssembly = UnityEngine.dll\nType = MonoBehaviour\nMethod = .cctor\n");
     string plugins = Directory.CreateDirectory(Path.Combine(copy, "BepInEx", "plugins")).FullName;
-    foreach (string file in new[] { "DuskersAPI.dll", "CoopPlay.dll", "Probe.dll" })
+    foreach (string file in new[] { "DuskersAPI.dll", "CoopPlay.dll", "CoopPlayVerification.dll" })
         File.Copy(Path.Combine(AppContext.BaseDirectory, "validation", file), Path.Combine(plugins, file));
 
     // Isolate even the unmodded save path before launching a copied executable.
@@ -100,7 +100,17 @@ void Play(string scenario, int seconds)
                 var process = processes[i];
                 string copy = Path.Combine(roots[i], "game");
                 bool exited = process.HasExited;
-                var log = File.ReadAllLines(Path.Combine(copy, "probe.log"));
+                string[] log;
+                using (var stream = File.Open(Path.Combine(copy, "probe.log"), FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+                using (var reader = new StreamReader(stream))
+                    log = reader.ReadToEnd().Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
+                string bep = Path.Combine(copy, "BepInEx", "LogOutput.log");
+                if (lines[i] == 0 && clock.Elapsed.TotalSeconds > 10 && File.Exists(bep))
+                {
+                    using var stream = File.Open(bep, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+                    using var reader = new StreamReader(stream);
+                    if (reader.ReadToEnd().Contains("[Error")) throw new Exception("Plugin error in " + bep);
+                }
                 foreach (string line in log.Skip(lines[i])) Console.WriteLine($"P{i} {line}");
                 lines[i] = log.Length;
                 if (log.Any(x => x.StartsWith("FAIL")) || Directory.EnumerateDirectories(copy, "20??-??-??_*").Any() ||
@@ -134,6 +144,6 @@ void Play(string scenario, int seconds)
     }
 }
 
-Play("lobby", 90);
+Play(args.Contains("--mission") ? "mission" : "lobby", 150);
 if (!args.Contains("--keep") && Directory.GetParent(run)!.FullName == work.FullName)
     Directory.Delete(run, true);

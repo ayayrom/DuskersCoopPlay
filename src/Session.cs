@@ -3,23 +3,86 @@ using System.Collections.Generic;
 using System.IO;
 using System.Net;
 using System.Net.Sockets;
-using System.Security.Cryptography;
 
 namespace CoopPlay
 {
     internal sealed class Session : IDisposable
     {
+        // The slot and event stream outlive a TCP connection. Reconnecting never
+        // restores a pilot assignment, and old input numbers cannot be replayed.
+        sealed class PlayerState
+        {
+            public string Name;
+            public byte[] Key;
+            public int Sequence, LastEvent;
+            public readonly Queue<Delivery> Pending = new Queue<Delivery>();
+            public PilotInput Input;
+            public float Received;
+        }
+
+        struct Delivery
+        {
+            public int Id, Epoch;
+            public WorldEvent Value;
+        }
+
+        struct PendingOrder
+        {
+            public int Slot;
+            public PilotInput Input;
+        }
+
         readonly string player, password;
+        readonly IPEndPoint target;
         readonly List<Peer> peers = new List<Peer>();
+        readonly PlayerState[] states = new PlayerState[PilotTable.Slots];
+        readonly Queue<PendingOrder> orders = new Queue<PendingOrder>();
+        readonly float[] sentAt = new float[256];
         Socket listener;
+        byte[] key, snapshot;
+        float nextWrite, retryUntil, retryAt;
+        int sequence, lastEvent, readyMask, snapshotVersion;
+        bool ready, requested;
         public readonly bool Hosting;
-        public readonly string[] Players = new string[4];
+        public readonly string[] Players = new string[PilotTable.Slots];
+        public readonly PilotTable Pilots;
+        public event Action<WorldEvent> Notification;
+        public event Action<BinaryReader> ReceivedSnapshot;
         public int Slot { get; private set; }
         public int Seed { get; private set; }
         public bool Started => Seed != 0;
         public bool Locked { get; private set; }
         public bool Joined => Players[0] != null;
-        public int Count => Array.FindAll(Players, name => name != null).Length;
+        public int Count
+        {
+            get
+            {
+                int count = 0;
+                foreach (string name in Players) if (name != null) count++;
+                return count;
+            }
+        }
+        public int Epoch { get; private set; }
+        public Stage Stage { get; private set; }
+        public int Ship { get; private set; }
+        public int TickNumber { get; private set; }
+        public int Resyncs { get; private set; }
+        public int Reconnects { get; private set; }
+        public int RejectedInputs { get; private set; }
+        public float RoundTrip { get; private set; }
+        public bool Reconnecting => retryUntil != 0;
+        public int Available { get; set; }
+        public bool AllReady => Started && Stage != Stage.Loading && !Reconnecting && ReadyCount == Count;
+        public int ReadyCount
+        {
+            get
+            {
+                int count = 0;
+                for (int i = 0; i < Players.Length; i++)
+                    if (Players[i] != null && (readyMask & 1 << i) != 0) count++;
+                return count;
+            }
+        }
 
         public Session(bool host, string address, int port, string player, string password, float now)
         {
@@ -30,32 +93,84 @@ namespace CoopPlay
             if (!IPAddress.TryParse(address.Trim(), out ip) || ip.AddressFamily != AddressFamily.InterNetwork ||
                 ip.Equals(IPAddress.Any) || port < 1 || port > 65535)
                 throw new ArgumentException("Use a specific IPv4 address and port 1-65535.");
-            var target = new IPEndPoint(ip, port);
-            var socket = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
-            if (!host)
-            {
-                peers.Add(new Peer(socket, now, target));
-                return;
-            }
+            target = new IPEndPoint(ip, port);
+            Pilots = new PilotTable(Notify);
+            if (!host) { Connect(now); return; }
             try
             {
-                listener = socket;
+                listener = NewSocket();
                 listener.Bind(target);
                 listener.Listen(4);
                 listener.Blocking = false;
+                states[0] = new PlayerState { Name = this.player };
                 Players[0] = this.player;
                 Locked = password.Length > 0;
             }
             catch { Dispose(); throw; }
         }
 
+        static Socket NewSocket() => new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+        void Connect(float now) => peers.Add(new Peer(NewSocket(), now, target));
+
         public void Start(int seed)
         {
             if (!Hosting || Started || seed <= 0) throw new InvalidOperationException("Only the host can start.");
-            listener.Close();
-            listener = null;
             Seed = seed;
-            foreach (var peer in peers) peer.NextWrite = 0;
+            nextWrite = 0;
+        }
+
+        public void Begin(Stage stage, int ship)
+        {
+            if (!Hosting || !Started) throw new InvalidOperationException("Only the host can change scenes.");
+            if (stage == Stage && ship == Ship) return;
+            Stage = stage;
+            Ship = ship;
+            Epoch++;
+            readyMask = 0;
+            ready = false;
+            nextWrite = 0;
+            Available = 0;
+            Pilots.Reset();
+            orders.Clear();
+            foreach (var state in states) if (state != null) state.Input = new PilotInput();
+        }
+
+        public void Ready()
+        {
+            if (ready || Stage == Stage.Loading || Reconnecting) return;
+            ready = true;
+            if (Hosting) readyMask |= 1;
+            nextWrite = 0;
+        }
+
+        public void SetSnapshot(byte[] bytes)
+        {
+            if (!Hosting || bytes.Length > Protocol.MaxWorld / 2) throw new InvalidOperationException("Invalid snapshot.");
+            snapshot = bytes;
+            snapshotVersion++;
+            nextWrite = 0;
+        }
+
+        public void RequestResync()
+        {
+            if (Hosting || requested) return;
+            requested = true;
+            Resyncs++;
+            nextWrite = 0;
+        }
+
+        public void Notify(int slot, WorldEvent value)
+        {
+            if (!Hosting || Players[slot] == null) return;
+            if (slot == 0) { Notification?.Invoke(value); return; }
+            var state = states[slot];
+            if (state.Pending.Count >= 256) return;
+            state.Pending.Enqueue(new Delivery { Id = ++state.LastEvent, Epoch = Epoch, Value = value });
+        }
+
+        public void Broadcast(WorldEvent value)
+        {
+            for (int i = 0; i < Players.Length; i++) Notify(i, value);
         }
 
         void Accept(float now)
@@ -63,71 +178,275 @@ namespace CoopPlay
             if (listener == null || peers.Count >= 8 || !listener.Poll(0, SelectMode.SelectRead)) return;
             var peer = new Peer(listener.Accept(), now);
             peers.Add(peer);
-            peer.Challenge = new byte[32];
-            RandomNumberGenerator.Create().GetBytes(peer.Challenge);
+            peer.Challenge = Protocol.Nonce();
             peer.Write(Packet.Challenge, w => { w.Write(Protocol.Version); w.Write(peer.Challenge); });
+        }
+
+        void Login(Peer p, BinaryReader r)
+        {
+            string name = Protocol.Name(r.Text());
+            bool returning = r.ReadBoolean();
+            int slot = returning ? r.ReadByte() : Array.IndexOf(Players, null);
+            byte[] proof = r.ReadBytes(32);
+            string rejection = null;
+            if (returning)
+            {
+                if (!Started || slot < 1 || slot >= states.Length || states[slot]?.Name != name ||
+                    !Protocol.Matches(Protocol.Proof(states[slot].Key, p.Challenge, name), proof))
+                    rejection = "Cannot resume this session.";
+                else if (Players[slot] != null) rejection = "Still connected.";
+            }
+            else if (!Protocol.Matches(Protocol.Proof(password, p.Challenge, name), proof))
+                rejection = "Incorrect password.";
+            else if (Started) rejection = "Campaign already started.";
+            else if (slot < 0) rejection = "Lobby full.";
+            if (rejection != null)
+            {
+                p.Rejected = true;
+                p.Write(Packet.Rejected, w => w.Text(rejection));
+                return;
+            }
+            if (!returning) states[slot] = new PlayerState { Name = name, Key = Protocol.Nonce() };
+            else Reconnects++;
+            p.Slot = slot;
+            Players[slot] = p.Name = name;
+            p.Write(Packet.Welcome, w => { w.Write((byte)slot); w.Write(states[slot].Key); });
+            nextWrite = 0;
         }
 
         void ReceiveGuest(Peer p, Packet type, BinaryReader r, float now)
         {
-            if (type == Packet.Login && p.Name == null && !Started)
-            {
-                string name = Protocol.Name(r.Text());
-                byte[] expected = Protocol.Proof(password, p.Challenge, name);
-                bool matches = Protocol.Matches(expected, r.ReadBytes(32));
-                int free = Array.IndexOf(Players, null);
-                if (!matches || free < 0)
-                {
-                    p.Rejected = true;
-                    p.Write(Packet.Rejected, w => w.Text(matches ? "Lobby full." : "Incorrect password."));
-                    return;
-                }
-                p.Slot = free;
-                Players[free] = p.Name = name;
-                return;
-            }
+            if (type == Packet.Login && p.Name == null && !p.Busy) { Login(p, r); return; }
             if (type != Packet.Input || p.Name == null) throw new InvalidDataException("Expected player input.");
-            p.Controls = PilotInput.Read(r);
-            p.AwaitingReply = false;
-            p.LastInput = now;
+            var input = PilotInput.Read(r);
+            int tick = r.ReadInt32(), ack = r.ReadInt32();
+            bool loaded = r.ReadBoolean(), resync = r.ReadBoolean();
+            var state = states[p.Slot];
+            if (ack < 0 || ack > state.LastEvent || tick < 0 || tick > TickNumber)
+                throw new InvalidDataException("Invalid acknowledgement.");
+            if (input.Sequence <= state.Sequence) { RejectedInputs++; return; }
+            state.Sequence = input.Sequence;
+            if (tick > 0 && TickNumber - tick < sentAt.Length)
+                RoundTrip = now - sentAt[tick % sentAt.Length];
+            while (state.Pending.Count != 0 && state.Pending.Peek().Id <= ack) state.Pending.Dequeue();
+            if (resync) { p.Snapshot = 0; Resyncs++; }
+            if (!Started || input.Epoch != Epoch) return;
+            if (loaded) readyMask |= 1 << p.Slot;
+            Submit(p.Slot, input, now);
         }
 
         void ReceiveHost(Peer p, Packet type, BinaryReader r, Action<BinaryReader> receive)
         {
             if (type == Packet.Rejected) throw new IOException(r.Text());
-            if (type == Packet.Challenge && p.Challenge == null)
+            if (type == Packet.Challenge && p.Challenge == null && !p.Busy)
             {
                 if (r.ReadInt32() != Protocol.Version) throw new IOException("Different CoopPlay versions.");
                 p.Challenge = r.ReadBytes(32);
-                byte[] proof = Protocol.Proof(password, p.Challenge, player);
-                p.Write(Packet.Login, w => { w.Text(player); w.Write(proof); });
+                bool returning = Started && key != null;
+                byte[] proof = returning ? Protocol.Proof(key, p.Challenge, player) :
+                    Protocol.Proof(password, p.Challenge, player);
+                p.Write(Packet.Login, w =>
+                {
+                    w.Text(player);
+                    w.Write(returning);
+                    if (returning) w.Write((byte)Slot);
+                    w.Write(proof);
+                });
                 return;
             }
-            if (p.Challenge == null || (type != Packet.Lobby && type != Packet.World))
+            if (type == Packet.Welcome && p.Challenge != null && !p.Welcomed)
+            {
+                int slot = r.ReadByte();
+                byte[] token = r.ReadBytes(32);
+                if (slot < 1 || slot >= Players.Length || token.Length != 32 ||
+                    Started && (Slot != slot || !Protocol.Matches(key, token)))
+                    throw new InvalidDataException("Invalid player slot.");
+                Slot = slot;
+                key = token;
+                p.Welcomed = true;
+                return;
+            }
+            if (!p.Welcomed || (type != Packet.Lobby && type != Packet.World))
                 throw new InvalidDataException("Unexpected lobby message.");
-            Slot = r.ReadByte();
             Locked = r.ReadBoolean();
             for (int i = 0; i < Players.Length; i++)
             {
                 string name = r.Text();
                 Players[i] = name.Length == 0 ? null : Protocol.Name(name);
             }
-            if (!Joined || Slot < 1 || Slot >= Players.Length || Players[Slot] != player)
-                throw new InvalidDataException("Invalid player slot.");
-            if (type == Packet.World)
+            if (!Joined || Players[Slot] != player) throw new InvalidDataException("Invalid player roster.");
+            if (type == Packet.Lobby)
             {
-                int seed = r.ReadInt32();
-                if (seed <= 0 || (Started && seed != Seed)) throw new InvalidDataException("Invalid game seed.");
-                Seed = seed;
-                receive(r);
+                if (Started) throw new InvalidDataException("Game already started.");
+                return;
             }
-            else if (Started) throw new InvalidDataException("Game already started.");
+            int seed = r.ReadInt32(), tick = r.ReadInt32(), epoch = r.ReadInt32();
+            Stage stage = (Stage)r.ReadByte();
+            if (seed <= 0 || Started && seed != Seed || tick <= TickNumber || epoch < Epoch || stage > Stage.Exiting)
+                throw new InvalidDataException("Invalid world sequence.");
+            if (Reconnecting) { Reconnects++; retryUntil = 0; }
+            if (epoch != Epoch) ready = false;
+            Epoch = epoch;
+            Seed = seed;
+            TickNumber = tick;
+            Stage = stage;
+            Ship = r.ReadInt32();
+            readyMask = r.ReadByte();
+            Pilots.Read(r);
+            int events = r.ReadByte();
+            for (int i = 0; i < events; i++)
+            {
+                int id = r.ReadInt32(), scene = r.ReadInt32();
+                var value = WorldEvent.Read(r);
+                if (id <= lastEvent) continue;
+                if (id != lastEvent + 1) throw new InvalidDataException("World event gap.");
+                lastEvent = id;
+                if (scene == epoch) Notification?.Invoke(value);
+            }
+            int length = r.ReadInt32();
+            if (length < 0 || length > Protocol.MaxWorld / 2) throw new InvalidDataException("Invalid snapshot size.");
+            if (length > 0)
+            {
+                var bytes = r.ReadBytes(length);
+                if (bytes.Length != length) throw new EndOfStreamException();
+                using (var reader = new BinaryReader(new MemoryStream(bytes, false)))
+                {
+                    ReceivedSnapshot?.Invoke(reader);
+                    if (reader.BaseStream.Position != length) throw new InvalidDataException("Unexpected snapshot data.");
+                }
+            }
+            receive(r);
+        }
+
+        void Publish(Peer p, BinaryWriter w, byte[] world)
+        {
+            w.Write(Locked);
+            foreach (string name in Players) w.Text(name);
+            if (!Started) return;
+            w.Write(Seed);
+            w.Write(TickNumber);
+            w.Write(Epoch);
+            w.Write((byte)Stage);
+            w.Write(Ship);
+            w.Write((byte)readyMask);
+            Pilots.Write(w);
+            var pending = states[p.Slot].Pending;
+            int count = 0;
+            foreach (var delivery in pending) if (delivery.Id > p.SentEvent && count < 64) count++;
+            w.Write((byte)count);
+            foreach (var delivery in pending)
+            {
+                if (delivery.Id <= p.SentEvent) continue;
+                if (count-- <= 0) break;
+                w.Write(delivery.Id);
+                w.Write(delivery.Epoch);
+                delivery.Value.Write(w);
+                p.SentEvent = delivery.Id;
+            }
+            if (snapshot != null && p.Snapshot != snapshotVersion)
+            {
+                w.Write(snapshot.Length);
+                w.Write(snapshot);
+                p.Snapshot = snapshotVersion;
+            }
+            else w.Write(0);
+            w.Write(world);
+        }
+
+        PilotInput Capture(Func<PilotInput> controls)
+        {
+            var input = AllReady && Stage == Stage.Mission ? controls() : new PilotInput();
+            input.Sequence = ++sequence;
+            input.Epoch = Epoch;
+            input.Request = input.Drone == 0 ? PilotRequest.Schematic :
+                input.Buttons != 0 ? PilotRequest.Drive : PilotRequest.Observe;
+            input.Revision = Pilots.Revision(input.Drone);
+            input.OrderRevision = Pilots.Revision(input.OrderDrone);
+            return input;
+        }
+
+        void Submit(int slot, PilotInput input, float now)
+        {
+            if (Stage != Stage.Mission || !AllReady || input.Ship != Ship) return;
+            var state = states[slot];
+            if (input.Drone != 0 && (Available & 1 << input.Drone) == 0) input.Drone = 0;
+            bool pilot = Pilots.Request(slot, input.Drone, input.Request, input.Revision);
+            if (!pilot) input.Buttons = 0;
+            state.Received = now;
+            state.Input = input;
+            if (input.Command == Order.None) return;
+            if (orders.Count < 32) orders.Enqueue(new PendingOrder { Slot = slot, Input = input });
+            else RejectedInputs++;
+        }
+
+        public int Buttons(int drone, float now)
+        {
+            if (!Hosting || !AllReady || drone < 1 || drone > PilotTable.Drones) return 0;
+            int owner = Pilots.Owner(drone);
+            if (owner < 0) return 0;
+            var state = states[owner];
+            var input = state.Input;
+            if (input.Drone != drone || input.Revision != Pilots.Revision(drone) ||
+                input.Epoch != Epoch || now - state.Received > 0.25f) return 0;
+            return input.Buttons;
+        }
+
+        public void ApplyOrders(Action<int, PilotInput> apply)
+        {
+            while (orders.Count > 0)
+            {
+                var next = orders.Dequeue();
+                var input = next.Input;
+                if (Players[next.Slot] == null || !AllReady || input.Epoch != Epoch ||
+                    input.Ship != Ship || Stage != Stage.Mission) continue;
+                if ((input.Command == Order.Navigate || input.Command == Order.Stop) &&
+                    !Pilots.PermitsOrder(next.Slot, input.OrderDrone, input.OrderRevision))
+                {
+                    RejectedInputs++;
+                    Notify(next.Slot, new WorldEvent(EventKind.CommandResult, message: "Another pilot controls that drone."));
+                    continue;
+                }
+                apply(next.Slot, input);
+            }
+        }
+
+        static bool SocketFailure(Exception e) => e is SocketException || e is IOException;
+        void Drop(Peer p, float now)
+        {
+            peers.Remove(p);
+            p.Dispose();
+            if (Hosting)
+            {
+                if (p.Name == null) return;
+                Pilots.Leave(p.Slot);
+                Players[p.Slot] = null;
+                readyMask &= ~(1 << p.Slot);
+                states[p.Slot].Input = new PilotInput();
+                if (!Started) states[p.Slot] = null;
+                nextWrite = 0;
+            }
+            else
+            {
+                if (!Reconnecting) retryUntil = now + 45;
+                ready = false;
+                readyMask = 0;
+                retryAt = now + 1;
+            }
         }
 
         public void Tick(float now, Func<PilotInput> controls, Action<BinaryWriter> publish, Action<BinaryReader> receive)
         {
+            if (Reconnecting)
+            {
+                if (now >= retryUntil) throw new IOException("Unable to reconnect to the host.");
+                if (peers.Count == 0 && now >= retryAt)
+                {
+                    try { Connect(now); }
+                    catch (SocketException) { retryAt = now + 1; }
+                }
+            }
             Accept(now);
-            for (int i = peers.Count - 1; i >= 0; i--)
+            for (int i = 0; i < peers.Count;)
             {
                 var p = peers[i];
                 try
@@ -135,47 +454,58 @@ namespace CoopPlay
                     p.Pump(now, (type, r) =>
                     {
                         if (Hosting) ReceiveGuest(p, type, r, now);
-                        else
-                        {
-                            ReceiveHost(p, type, r, receive);
-                            if (Joined) p.Write(Packet.Input, controls().Write);
-                        }
+                        else ReceiveHost(p, type, r, receive);
                     });
-                    if (p.Busy || now < p.NextWrite) continue;
-                    if (Hosting && p.Name != null && !p.AwaitingReply)
-                    {
-                        p.Write(Started ? Packet.World : Packet.Lobby, w =>
-                        {
-                            w.Write((byte)p.Slot);
-                            w.Write(Locked);
-                            foreach (string name in Players) w.Text(name);
-                            if (Started) { w.Write(Seed); publish(w); }
-                        });
-                        p.AwaitingReply = true;
-                    }
-                    p.NextWrite = now + (Started ? 0.05f : 0.25f);
+                    i++;
                 }
-                catch (Exception e) when (Hosting && (e is IOException || e is SocketException ||
-                    e is InvalidDataException || e is System.Text.DecoderFallbackException))
+                catch (Exception e) when (Hosting && (SocketFailure(e) || e is InvalidDataException ||
+                    e is System.Text.DecoderFallbackException) || !Hosting && Started && SocketFailure(e) &&
+                    !(e is EndOfStreamException))
                 {
-                    if (p.Name != null) Players[p.Slot] = null;
-                    peers.RemoveAt(i);
-                    p.Dispose();
+                    Drop(p, now);
                 }
             }
-        }
-
-        public void ApplyInputs(float now, Action<PilotInput> apply)
-        {
-            int taken = 0;
-            foreach (var p in peers)
+            if (Hosting && Started && Stage == Stage.Mission && AllReady) Submit(0, Capture(controls), now);
+            if (now < nextWrite || Reconnecting) return;
+            float interval = Started ? (Hosting ? 1f / 40 : 1f / 60) : 0.2f;
+            nextWrite = nextWrite < now - interval ? now + interval : nextWrite + interval;
+            byte[] world = null;
+            if (Hosting && Started)
             {
-                var input = p.Controls;
-                p.Controls.Command = Order.None;
-                if (p.Name == null || (input.Buttons == 0 && input.Command == Order.None) || now - p.LastInput > 0.25f) continue;
-                int bit = 1 << input.Drone;
-                if (input.Command != Order.None || (taken & bit) == 0) apply(input);
-                taken |= bit;
+                TickNumber++;
+                sentAt[TickNumber % sentAt.Length] = now;
+                using (var stream = new MemoryStream())
+                using (var w = new BinaryWriter(stream))
+                {
+                    publish(w);
+                    world = stream.ToArray();
+                }
+            }
+            for (int i = peers.Count - 1; i >= 0; i--)
+            {
+                var p = peers[i];
+                if (p.Busy || p.Rejected) continue;
+                if (Hosting)
+                {
+                    if (p.Name == null) continue;
+                    p.Write(Started ? Packet.World : Packet.Lobby, w => Publish(p, w, world));
+                }
+                else
+                {
+                    if (!Joined || !p.Welcomed) continue;
+                    var input = Capture(controls);
+                    p.Write(Packet.Input, w =>
+                    {
+                        input.Write(w);
+                        w.Write(TickNumber);
+                        w.Write(lastEvent);
+                        w.Write(ready);
+                        w.Write(requested);
+                    });
+                    requested = false;
+                }
+                try { p.Flush(); }
+                catch (SocketException) when (Hosting || Started) { Drop(p, now); }
             }
         }
 

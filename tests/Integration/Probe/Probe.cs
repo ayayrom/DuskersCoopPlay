@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using BepInEx;
+using CoopPlay;
 using DuskersAPI;
 using HarmonyLib;
 using UnityEngine;
@@ -20,6 +21,14 @@ public sealed partial class Probe : BaseUnityPlugin
     float started;
     CoopPlay.Plugin plugin;
     bool Host => index == 0;
+    Session Session => NativePiloting.Game;
+    void InstallHooks()
+    {
+        var hooks = new Harmony("test.coopplay.probe");
+        hooks.PatchAll(typeof(Steering));
+        hooks.PatchAll(typeof(ReadLog));
+        hooks.PatchAll(typeof(SlowLoad));
+    }
     static void Check(bool pass, string reason) { if (!pass) throw new Exception(reason); }
     static void Log(string message) => File.AppendAllText(Path.Combine(Paths.GameRootPath, "probe.log"), message + Environment.NewLine);
     string Marker(string key, int who) => Path.Combine(sync, key + "-" + who);
@@ -86,7 +95,11 @@ public sealed partial class Probe : BaseUnityPlugin
             if (Time.realtimeSinceStartup - started > 45)
                 throw new TimeoutException("Step " + step + " " + Controls.Focus + " " + Maps.View);
             if (frames < 10) return;
+            if (step >= 3 && Session != null && frames % 450 == 0)
+                Log("Step " + step + " " + Controls.Focus + " " + Session.Stage + " " +
+                    Session.ReadyCount + "/" + Session.Count + " tick " + Session.TickNumber);
             if (step <= 3) Lobby();
+            else if (scenario == "mission") PilotMission();
             else if (Together("finish")) Finish("PASS");
         }
         catch (Exception error) { Finish("FAIL " + error); }
@@ -98,6 +111,7 @@ public sealed partial class Probe : BaseUnityPlugin
         {
             case 0:
                 if (Controls.Focus != InputLayer.MainMenu || frames < 100) return;
+                InstallHooks();
                 plugin = FindObjectOfType<CoopPlay.Plugin>();
                 Check(plugin != null, "Plugin missing");
                 Select(KeyCode.F9);
@@ -132,13 +146,14 @@ public sealed partial class Probe : BaseUnityPlugin
                 Next();
                 break;
             case 3:
-                if (Maps.SelectedShip == null || frames < 100) return;
+                if (Maps.SelectedShip == null || frames < 100 || Session == null || !Session.AllReady) return;
                 Check(AccessTools.Field(typeof(CoopPlay.Plugin), "session").GetValue(plugin) != null, "Connection closed");
                 Check(GameFileHelper.GetBaseGameFileLocation().StartsWith(
                     Path.Combine(ModdedRun.ProfileDirectory, "CoopPlay") + Path.DirectorySeparatorChar), "Profile escaped");
                 string ship = Campaign.UniverseSeed + "/" + Maps.CurrentSystem.InternalId + "/" + Maps.SelectedShip.InternalId;
                 if (!Together("map", ship)) return;
                 Log("Native map " + ship + " " + Maps.SelectedShip.Name);
+                Session.Notification += OnMessage;
                 Next();
                 break;
         }

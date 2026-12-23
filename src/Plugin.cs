@@ -5,7 +5,7 @@ using UnityEngine;
 
 namespace CoopPlay
 {
-    [BepInPlugin("ayayrom.duskers.coopplay", "CoopPlay", "0.2.1")]
+    [BepInPlugin("ayayrom.duskers.coopplay", "CoopPlay", "0.3.0")]
     [BepInDependency(DuskersAPI.Plugin.PluginId, "1.0.0")]
     public sealed partial class Plugin : BaseUnityPlugin
     {
@@ -18,7 +18,11 @@ namespace CoopPlay
         void Awake()
         {
             mod = Mods.Register(this, "ayayrom", "Online co-op");
-            Api.Ready.Subscribe(mod, version => OnlineRun.Install(mod));
+            Api.Ready.Subscribe(mod, version =>
+            {
+                OnlineRun.Install(mod);
+                mod.Patch(typeof(NativePiloting));
+            });
             GameMenus.Opening.Subscribe(mod, menu =>
             {
                 if (menu.Kind != MenuKind.Main) return;
@@ -97,6 +101,7 @@ namespace CoopPlay
                 if (leftMenu && GameMenus.Kind == MenuKind.Main) { ReturnToMenu(); return; }
                 if (session == null) return;
                 float now = Time.realtimeSinceStartup;
+                if (launched && session.Hosting) sync.PrepareHost();
                 session.Tick(now, sync.ReadInput, sync.Write, sync.Read);
                 if (!launched)
                 {
@@ -107,13 +112,12 @@ namespace CoopPlay
                     // LaunchGameFinal expects the main menu at the top of the native stack.
                     MenuPanelUI.Instance.PopMenu(lobby);
                     if (GameMenus.Current is ConnectionMenu setup) MenuPanelUI.Instance.PopMenu(setup);
-                    if (!session.Hosting) sync.Join(mod);
+                    sync.Join(mod, session);
                     OnlineRun.Launch(session.Seed, sync.Guest);
                     launched = true;
                     return;
                 }
-                if (session.Hosting) session.ApplyInputs(now, sync.Drive);
-                else sync.Follow(session.Slot);
+                sync.Update(mod);
             }
             catch (Exception error) { ReportError(error); }
         }
