@@ -21,6 +21,7 @@ namespace CoopPlay
         public bool Started, Paused;
         public float Seconds, Speed;
         public HazardFrame Hazards;
+        public SystemsFrame Systems;
         public DroneFrame[] Drones;
         public RoomFrame[] Rooms;
         public DoorFrame[] Doors;
@@ -87,6 +88,7 @@ namespace CoopPlay
             w.Write(MissionControl.Seconds);
             w.Write(MissionControl.Speed);
             var rooms = World.Rooms;
+            SystemsFrame.Write(w);
             HazardFrame.Write(w, player.MyShip, rooms);
             w.Size(rooms.Length, 256);
             foreach (var room in rooms) RoomFrame.Write(w, room);
@@ -135,6 +137,7 @@ namespace CoopPlay
             state.Paused = r.ReadBoolean();
             state.Seconds = r.Real(0, 10000000);
             state.Speed = r.Real(0, 100);
+            state.Systems = SystemsFrame.Read(r);
             state.Hazards = HazardFrame.Read(r);
             state.Rooms = new RoomFrame[r.Size(256)];
             for (int i = 0; i < state.Rooms.Length; i++) state.Rooms[i] = RoomFrame.Read(r);

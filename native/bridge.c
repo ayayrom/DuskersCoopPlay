@@ -223,7 +223,7 @@ API int CoopOpen(int host, const char *code, const char *product, const char *sa
     if (!initialized) {
         EOS_InitializeOptions init = { EOS_INITIALIZE_API_LATEST };
         init.ProductName = "CoopPlay";
-        init.ProductVersion = "0.5.2";
+        init.ProductVersion = "0.7.0";
         EOS_EResult result = EOS_Initialize(&init);
         if (result != EOS_Success && result != EOS_AlreadyConfigured) {
             fail("SDK initialization", result);

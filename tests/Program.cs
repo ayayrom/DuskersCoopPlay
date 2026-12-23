@@ -23,6 +23,21 @@ static int FreePort()
 
 const string ip = "127.0.0.1";
 PilotTests.Run();
+foreach (var order in Enum.GetValues<Order>())
+{
+    using var buffer = new MemoryStream();
+    var original = new PilotInput { Sequence = 1, Ship = 22, Command = order, Target = 7,
+        Route = new[] { 1, -2, 256 }, RepairId = "d3" };
+    original.Write(new BinaryWriter(buffer));
+    buffer.Position = 0;
+    var copy = PilotInput.Read(new BinaryReader(buffer));
+    Check(copy.Command == order && copy.Target == 7 && buffer.Position == buffer.Length &&
+        (order != Order.Reroute || copy.Route.SequenceEqual(original.Route)) &&
+        (order != Order.Repair || copy.RepairId == original.RepairId), "Order wire mismatch " + order);
+    buffer.Position = 0;
+    buffer.SetLength(buffer.Length - 1);
+    Reject<EndOfStreamException>(() => PilotInput.Read(new BinaryReader(buffer)));
+}
 RelayTests.Run();
 SteamTests.Run();
 using (var stream = new MemoryStream())

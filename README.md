@@ -1,11 +1,11 @@
-# CoopPlay 0.6.0
+# CoopPlay 0.7.0
 
 Play a shared Duskers campaign with up to four operators. Everyone can manage the fleet, fly drones and use their own map and cameras. The host runs the simulation, controls travel, boarding and extraction, and owns the save.
 
 ## Install
 
 1. Close Duskers. Install BepInEx 5 and DuskersAPI 1.0.0 for Duskers 1.205 on each machine. Use the same builds and gameplay mods. For builds without Steamworks, use the adjacent DuskersAPI checkout with the optional Steam stats check.
-2. Keep one copy of the plugin at `BepInEx/plugins/CoopPlay/CoopPlay.dll`. Protocol 10 requires matching versions.
+2. Keep one copy of the plugin at `BepInEx/plugins/CoopPlay/CoopPlay.dll`. Protocol 11 requires matching versions.
 3. Launch Duskers and check F3 for both plugins. If you use a named plugin selection, enable both and restart.
 
 For the Windows ZIP, install BepInEx 5 x86 first. Extract both folders beside `Duskers.exe`. The ZIP includes the API, profile patcher, EOS game client configuration, helper and a private x64 .NET 10 runtime. Keep the configuration private. See [EOS setup and release checks](native/README.md). Live Steam and Epic interoperability still needs verification. LAN works without the SDK.
@@ -45,7 +45,11 @@ The host validates each shared command against the current mission and pilot ass
 | Operate upgrades | `interface 2`, `survey`, `shipscan r4`, `defense off`, `turret 3 safety`, `shield 1 on` |
 | Place and recover devices | `sensor 1`, `sensor 1 pickup`, `lure 2`, `probe 2`, `trap 1 detonate` |
 | Recover supplies and wrecks | `gather 1 all`, `gather 1 list`, `tow 2 3`, `tow 2 off`, `loot 2 scan 3` |
+| Ship systems | `remote r3 on`, `reroute r3 +r4 -r5`, `transport 1 home`, `cannon r5`, `overload r3`, `decontaminate r2`, `solder d2` |
+| Manage targets | `flag r2 r3`, `flag clear`, `repair 2 list`, `repair 2 d4`, `destruct 2 t10` |
 | Transfer equipment | `swap 2 1 3 2` exchanges drone 2 slot 1 with drone 3 slot 2. Slots start at 1. Stop both drones in the same room and turn active upgrades off first. |
+
+Cannon, overload, solder and self-destruction request confirmation. See the [command and upgrade matrix](COMMANDS.md) for authority and test coverage.
 
 To open an airlock exposed to vacuum, check the warning and deliberately enter `open a2 confirm` with the correct label. Opening all doors excludes airlocks and vacuum hazards. The host handles native commands outside the shared set, including extraction and operations requiring local confirmation.
 
@@ -75,7 +79,7 @@ Use `./Package-Windows.ps1 -ClientConfig <path>` on Windows with the restricted 
 
 The first suite uses loopback TCP and a simulated ordered packet relay without launching Duskers. It checks a 512 KiB snapshot, back pressure, dropped connections, stale edits and error handling. The integration runner launches two isolated game copies by default, or four with `--four`. It redirects each test profile, checks the vanilla save sentinel and inspects game and plugin logs. It retains failed runs under `obj/games`. Use `--keep` to retain a successful run.
 
-Choose one scenario per invocation. The default covers the lobby. Use `--travel`, `--galaxy`, `--gate-resume`, `--fleet`, `--resume`, `--mission`, `--motion`, `--queue`, `--world`, `--hazards`, `--combat`, `--equipment`, `--terminal`, `--campaign`, `--ending`, `--offline`, `--recovery`, `--catchup`, `--impaired` or `--soak`. Use `--fleet --four` to exercise four independent panels, competing purchases and forced boarding. Use `--resume` to verify a guest repair, purchase and equipment change after restarting. Add `--no-steam` to hide two optional Steam types inside the runner's disposable game copies. The catch-up test stalls a guest during play and disconnects them during extraction and travel. The impaired link uses a private loopback relay with delayed and dropped datagrams. The stability test runs for a real hour. All of these scenarios run on one machine.
+Choose one scenario per invocation. The default covers the lobby. Use `--travel`, `--galaxy`, `--gate-resume`, `--fleet`, `--resume`, `--mission`, `--motion`, `--queue`, `--world`, `--hazards`, `--systems`, `--combat`, `--equipment`, `--terminal`, `--campaign`, `--ending`, `--offline`, `--recovery`, `--catchup`, `--impaired` or `--soak`. Use `--fleet --four` to exercise four independent panels, competing purchases and forced boarding. Use `--resume` to verify a guest repair, purchase and equipment change after restarting. Add `--no-steam` to hide two optional Steam types inside the runner's disposable game copies. The catch-up test stalls a guest during play and disconnects them during extraction and travel. The impaired link uses a private loopback relay with delayed and dropped datagrams. The stability test runs for a real hour. All of these scenarios run on one machine.
 
 Use `--expedition` to cross a stargate, close all games, resume from the other side and test three generated derelicts using the game's normal generation settings.
 

@@ -73,7 +73,7 @@ namespace CoopPlay
                 if (string.Equals(command.Name, "coop", StringComparison.OrdinalIgnoreCase))
                     Checks.Command(command, game, Motion);
                 else if (!game.AllReady) command.Cancel("Waiting for players.");
-                else controls.Command(command, game);
+                else controls.Command(command, game, mod);
             });
             exit = MissionControl.ExitRequested.Subscribe(mod, request =>
             {
@@ -547,6 +547,7 @@ namespace CoopPlay
             if (frame.Speed > 0 && frame.Speed != MissionControl.Speed) MissionControl.SetSpeed(frame.Speed);
             if (frame.Paused || Mathf.Abs(MissionControl.Seconds - frame.Seconds) > 0.15f) MissionControl.SetTimer(frame.Seconds);
             frame.Hazards.Apply();
+            frame.Systems.Apply();
             game.AppliedWorld();
         }
     }

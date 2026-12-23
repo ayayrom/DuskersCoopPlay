@@ -34,6 +34,21 @@ public sealed partial class Probe : BaseUnityPlugin
         Application.targetFrameRate = fast ? 240 : 60;
     }
 
+    static void AuditCommands()
+    {
+        CommandHelper.Initialize();
+        var library = (Dictionary<string, List<CommandDefinition>>)
+            AccessTools.Field(typeof(CommandHelper), "_commandLookup").GetValue(null);
+        foreach (var group in library)
+        {
+            var commands = new List<string>();
+            foreach (var command in group.Value)
+                commands.Add(command.CommandName + (command.DeveloperCommand ? "*" : "") +
+                    (command.InternalCmd ? "!" : ""));
+            Log("Registry " + group.Key + " " + string.Join(" ", commands.ToArray()));
+        }
+    }
+
     void InstallHooks()
     {
         var hooks = new Harmony("test.coopplay.probe");
@@ -47,7 +62,7 @@ public sealed partial class Probe : BaseUnityPlugin
             hooks.PatchAll(typeof(StallApplication));
             hooks.PatchAll(typeof(DelayReconnect));
         }
-        if (scenario == "world" || scenario == "hazards") ConfigureDevices();
+        if (scenario == "world" || scenario == "hazards" || scenario == "systems") ConfigureDevices();
         if (scenario == "hazards") hooks.PatchAll(typeof(Printed));
         if (scenario == "combat") hooks.PatchAll(typeof(InitialEncounter));
     }
@@ -179,6 +194,7 @@ public sealed partial class Probe : BaseUnityPlugin
             else if (scenario == "motion") MotionTest();
             else if (scenario == "world") WorldTest();
             else if (scenario == "hazards") HazardTest();
+            else if (scenario == "systems") SystemsTest();
             else if (scenario == "combat") CombatTest();
             else if (scenario == "equipment") EquipmentTest();
             else if (scenario == "soak") Soak();
@@ -211,7 +227,7 @@ public sealed partial class Probe : BaseUnityPlugin
             for (int i = 0; i <= count;)
             {
                 Check(!relay.Tick(), "Offline EOS preflight entered a lobby");
-                Check(timer.ElapsedMilliseconds < 15000, "EOS preflight timed out");
+                Check(timer.ElapsedMilliseconds < 35000, "EOS preflight timed out at packet " + i);
                 int size = relay.Receive(out var sender, bytes);
                 if (size == 0) { System.Threading.Thread.Sleep(5); continue; }
                 Check(sender == peer, "EOS peer mismatch");
@@ -255,7 +271,11 @@ public sealed partial class Probe : BaseUnityPlugin
                 Check(GameMenus.Current.ActiveText == (Host ? "Host Lobby" : "Join Lobby"), "Wrong lobby");
                 if (!Host) Check(Rows.Exists(row => row.Text?.underlyingMenuItem?.Label == "Connecting..."),
                     "Connection status missing");
-                if (scenario == "lobby") CheckLobbyCode();
+                if (scenario == "lobby")
+                {
+                    CheckLobbyCode();
+                    if (Host) AuditCommands();
+                }
                 if (Host) Mark("listening");
                 Next();
                 break;

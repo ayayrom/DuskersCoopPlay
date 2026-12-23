@@ -31,7 +31,7 @@ namespace CoopPlay
 
         public static bool LocalAction(string name) =>
             name == "drone.select" || name == "mission.abort" ||
-            name.StartsWith("console.", StringComparison.Ordinal) || name.StartsWith("view.", StringComparison.Ordinal) ||
+            name == "dialog.ask" || name.StartsWith("console.", StringComparison.Ordinal) || name.StartsWith("view.", StringComparison.Ordinal) ||
             name.StartsWith("ui.", StringComparison.Ordinal) || name.StartsWith("help.", StringComparison.Ordinal);
 
         [HarmonyPatch]
@@ -41,6 +41,7 @@ namespace CoopPlay
             {
                 yield return AccessTools.Method(typeof(GameEventManager), "Update");
                 yield return AccessTools.Method(typeof(VideoFailManager), "Update");
+                yield return AccessTools.Method(typeof(BaseShipUpgrade), "Update");
                 yield return AccessTools.Method(typeof(Hazards), "Advance");
             }
 

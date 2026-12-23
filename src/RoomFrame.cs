@@ -28,6 +28,7 @@ namespace CoopPlay
         static readonly System.Reflection.FieldInfo source = AccessTools.Field(typeof(Room), "radiationSourceFactor");
         static readonly System.Reflection.FieldInfo detected = AccessTools.Field(typeof(AreaSensorVisual), "_enemiesDetected");
 
+        bool flagged;
         bool Has(State flag) => (state & flag) != 0;
 
         public static void Write(BinaryWriter w, RoomHandle room)
@@ -51,12 +52,13 @@ namespace CoopPlay
             w.Write((int)room.Motion);
             w.Write(d.openAirlock == null ? -1 : Array.IndexOf(DungeonManager.Instance.corridors, d.openAirlock));
             w.Write(room.RadiationFactor);
+            w.Write(d.isFlagged);
         }
 
         public static RoomFrame Read(BinaryReader r) => new RoomFrame {
             Center = new Vector3(r.Real(), r.Real(), 0), label = r.GameName(24),
             state = (State)r.Range(0, (1 << 21) - 1), motion = r.Kind<MotionReading>(),
-            airlock = r.Range(-1, 511), factor = r.Real()
+            airlock = r.Range(-1, 511), factor = r.Real(), flagged = r.ReadBoolean()
         };
 
         public bool Matches(RoomHandle room) => room.IsPunctured == Has(State.Puncture) &&
@@ -101,6 +103,7 @@ namespace CoopPlay
                     detected.SetValue(sensor, motion == MotionReading.Detected);
                 }
             }
+            if (d.isFlagged != flagged) d.ToggleRoomFlag();
             ApplyEnvironment(room);
         }
 

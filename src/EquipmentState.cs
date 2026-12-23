@@ -7,7 +7,7 @@ namespace CoopPlay
     // A slot carries its item identity, so moving an item never rerolls charges or wear.
     internal sealed class EquipmentState
     {
-        public int Id, Slot, Quantity, Missions;
+        public int Id, Slot, Quantity, Missions, Uses, TravelDays, BreakDays;
         public DroneUpgradeType DroneType;
         public ShipUpgradeType ShipType;
         public bool Ship, Active, Powered, Used, Armed, Safety;
@@ -30,6 +30,10 @@ namespace CoopPlay
                 w.Write(ship.NumMissions);
                 w.Write(ship.BreakProbability);
                 w.Write(ship.UsedThisMission);
+                w.Write((ship as IStorageUpgrade)?.Quantity ?? 0);
+                w.Write(ship.UsedMissionCount);
+                w.Write(ship.DaysTraveled);
+                w.Write(ship.DaysTraveledUntilBreaks);
                 return;
             }
             var d = (BaseDroneUpgrade)item;
@@ -65,7 +69,14 @@ namespace CoopPlay
             item.Missions = r.Range(0);
             item.Wear = r.Real();
             item.Used = r.ReadBoolean();
-            if (!item.Ship)
+            if (item.Ship)
+            {
+                item.Quantity = r.Range(-1, 1000000);
+                item.Uses = r.Range(-1);
+                item.TravelDays = r.Range(-1);
+                item.BreakDays = r.Range(-1);
+            }
+            else
             {
                 item.BreakTime = r.Real();
                 item.ErrorTime = r.Real();
@@ -102,6 +113,10 @@ namespace CoopPlay
                 s.NumMissions = Missions;
                 s.BreakProbability = Wear;
                 s.UsedThisMission = Used;
+                s.UsedMissionCount = Uses;
+                if (s.DaysTraveled != TravelDays) Authority.Set(s, "DaysTraveled", TravelDays);
+                s.DaysTraveledUntilBreaks = BreakDays;
+                if (s is IStorageUpgrade charges && charges.Quantity != Quantity) charges.OverrideQuantity(Quantity);
                 return;
             }
             var d = (BaseDroneUpgrade)item;

@@ -134,6 +134,81 @@ namespace CoopPlay
             return count == 0 ? ActionResult.Reject("No powered defense.") : ActionResult.Success;
         }
 
+        static ActionResult SystemOrder(PilotInput input)
+        {
+            var option = input.Option;
+            if (input.Command == Order.Solder)
+            {
+                var door = Door(input.Target);
+                return option == Option.Confirm && door != null ? ShipSystems.Soder(door) : invalid;
+            }
+            if (input.Command == Order.Flag && input.Target == -1 && option == Option.Default)
+            {
+                foreach (var item in World.Rooms) if (item.Native.isFlagged) item.Native.ClearRoomFlag();
+                return ActionResult.Success;
+            }
+            if (input.Command == Order.Remote && option == Option.List)
+            {
+                if (!ShipSystems.Working(ShipUpgradeType.RemotePower)) return invalid;
+                foreach (var item in World.Rooms)
+                    if (item.IsOnSchematic && item.Inlet != null)
+                        MissionMessages.Order.Add(new WorldEvent(EventKind.Console, message:
+                            item.Label + (item.Inlet.IsPowered ? " powered" : " offline")) { Severity = 1 });
+                return ActionResult.Success;
+            }
+            var room = Room(input.Target);
+            if (room == null) return invalid;
+            response = room.Label;
+            switch (input.Command)
+            {
+                case Order.Flag:
+                    if (option != Option.Default) return invalid;
+                    room.Native.ToggleRoomFlag();
+                    return ActionResult.Success;
+                case Order.Remote:
+                    return Toggle(option) && room.Inlet != null ?
+                        ShipSystems.RemotePower(room, Enable(option, room.Inlet.IsPowered)) : invalid;
+                case Order.Cannon: return option == Option.Confirm ? ShipSystems.Cannon(room) : invalid;
+                case Order.Overload: return option == Option.Confirm ? ShipSystems.Overload(room) : invalid;
+                case Order.Decontaminate:
+                    if (option != Option.Default || !room.IsContaminated ||
+                        !ShipSystems.Working(ShipUpgradeType.PermDecontaminate)) return invalid;
+                    var cleaner = ShipSystems.Get(ShipUpgradeType.PermDecontaminate);
+                    var store = (IStorageUpgrade)cleaner;
+                    int before = store.Quantity;
+                    if (before <= 0) return ActionResult.Reject("No charges left.");
+                    cleaner.ExecuteCommand(new ExecutedCommand(new CommandDefinition("decontaminate", ""),
+                        new List<string> { room.Native.Label }, new List<int>(), "decontaminate " + room.Label), false);
+                    return store.Quantity < before ? ActionResult.Success : invalid;
+                case Order.Reroute:
+                    if (!ShipSystems.Working(ShipUpgradeType.PowerManager) || room.Inlet == null ||
+                        !room.Inlet.IsPowered || input.Route == null) return invalid;
+                    var args = new List<string> { room.Native.Label };
+                    if (option == Option.List && input.Route.Length == 0) args.Add("status");
+                    else
+                    {
+                        if (input.Route.Length == 0 || option != Option.Default && option != Option.On) return invalid;
+                        var seen = new List<int>();
+                        foreach (int signed in input.Route)
+                        {
+                            int index = Math.Abs(signed) - 1;
+                            var target = Room(index);
+                            if (target == null || index == input.Target || seen.Contains(index) ||
+                                signed < 0 && option == Option.Default || target.Inlet != null ||
+                                !Array.Exists(target.PossibleSources, inlet => inlet.Native == room.Inlet.Native))
+                                return invalid;
+                            seen.Add(index);
+                            args.Add((option == Option.Default ? "" : signed > 0 ? "+" : "-") + target.Native.Label);
+                        }
+                    }
+                    var command = new ExecutedCommand(new CommandDefinition("reroute", ""), args, new List<int>(),
+                        "reroute " + string.Join(" ", args.ToArray()));
+                    ShipSystems.Get(ShipUpgradeType.PowerManager).ExecuteCommand(command, false);
+                    return command.Handled ? ActionResult.Success : invalid;
+                default: return invalid;
+            }
+        }
+
         static ActionResult Execute(PilotInput input)
         {
             if (!World.IsLoaded || GlobalSettings.GameState.ThePlayer.CurrentDockedDungeon?.InternalId != input.Ship ||
@@ -146,7 +221,7 @@ namespace CoopPlay
                 if (input.OrderDrone != 0 || input.Command == Order.None) return invalid;
                 if (input.Command == Order.Open || input.Command == Order.Close || input.Command == Order.Dock)
                     return DoorOrder(input);
-                return Security(input);
+                return input.Command >= Order.Remote ? SystemOrder(input) : Security(input);
             }
             var drone = World.FindDrone(input.OrderDrone);
             if (drone == null || drone.IsSalvage || drone.Native.IsDead || drone.Native.IsDisabledButAlive ||
@@ -174,8 +249,29 @@ namespace CoopPlay
                 return drone.Navigate(target);
             }
             if (input.Command == Order.Swap || input.Command == Order.Loot) return Transfer(input, drone.Native);
+            if (input.Command == Order.Transport)
+            {
+                var destination = Room(input.Target);
+                return action == Option.Default && destination != null ? ShipSystems.Transport(drone, destination) : invalid;
+            }
+            if (input.Command == Order.Destruct || input.Command == Order.Pickup)
+            {
+                bool destruct = input.Command == Order.Destruct;
+                if (destruct ? action != Option.Confirm || input.Target < 1 || input.Target > 60 :
+                    action != Option.Default && action != Option.All) return invalid;
+                var name = destruct ? "destruct" : "pickup";
+                var args = new List<string>();
+                if (destruct) args.Add("t" + input.Target);
+                else if (action == Option.All) args.Add("all");
+                var command = new ExecutedCommand(new CommandDefinition(name, ""), args, new List<int> { drone.Number },
+                    name + " " + string.Join(" ", args.ToArray())) { RequestConfirmed = destruct };
+                drone.Native.ExecuteCommand(command, false);
+                return command.Handled ? ActionResult.Success : invalid;
+            }
             var type = Upgrade(input.Command);
             var item = drone.Upgrade(type);
+            if (input.Command == Order.Turret && item == null)
+                item = drone.Upgrade(DroneUpgradeType.SwarmTurret);
             if (item == null || item.IsBroken || !item.PoweredUp)
                 return ActionResult.Reject("Working " + type + " upgrade required.");
             bool enable = Enable(action, item.IsActivated);
@@ -211,6 +307,14 @@ namespace CoopPlay
                 case Order.Interface: return Toggle(action) || action == Option.List ? Native(item,
                     action == Option.Default ? null : action.ToString().ToLowerInvariant()) : invalid;
                 case Order.Turret:
+                    if (item is SwarmTurretUpgrade swarm)
+                    {
+                        if (action == Option.Safety) swarm.EngageSaftey(true);
+                        else if (!Toggle(action)) return invalid;
+                        else if (Enable(action, swarm.isArmed() || swarm.isSaftey())) swarm.Arm();
+                        else swarm.Disarm();
+                        return ActionResult.Success;
+                    }
                     if (action == Option.Safety) return drone.SetTurret(true, true);
                     return Toggle(action) ? drone.SetTurret(Enable(action, drone.TurretArmed || drone.TurretSafety)) : invalid;
                 case Order.Teleport:
@@ -223,7 +327,16 @@ namespace CoopPlay
                     return Native(item, door.Native.LabelSimple);
                 case Order.Repair:
                     var choices = drone.RepairTargets;
-                    if (action != Option.Default || choices.Length != 1) return ActionResult.Reject("Select a single repair target.");
+                    if (action == Option.List)
+                    {
+                        response = string.Join(", ", Array.ConvertAll(choices, choice => choice.RepairId));
+                        return ActionResult.Success;
+                    }
+                    if (!string.IsNullOrEmpty(input.RepairId))
+                        choices = Array.FindAll(choices, choice => string.Equals(choice.RepairId, input.RepairId,
+                            StringComparison.OrdinalIgnoreCase));
+                    if (action != Option.Default || choices.Length != 1)
+                        return ActionResult.Reject("Use repair [drone] list, then specify one repair ID.");
                     return drone.FieldRepair(choices[0]);
                 default:
                     if (!(item is IDropperUpgrade) || drone.Room == null) return invalid;

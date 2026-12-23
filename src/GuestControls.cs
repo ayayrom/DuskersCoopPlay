@@ -33,7 +33,7 @@ namespace CoopPlay
             return input;
         }
 
-        public void Command(CommandExecution command, Session game)
+        public void Command(CommandExecution command, Session game, ModContext mod)
         {
             var requests = new List<PilotInput>();
             string issue = OrderSyntax.Parse(command.Text, game, requests);
@@ -41,6 +41,23 @@ namespace CoopPlay
             if (issue != null) { command.Cancel(issue); return; }
             if (MissionControl.IsPaused) { command.Cancel("The mission is paused."); return; }
             if (orders.Count + requests.Count > 16) { command.Cancel("Wait for pending orders."); return; }
+            var first = requests[0];
+            if (first.Option == Option.Default && (first.Command == Order.Cannon || first.Command == Order.Overload ||
+                first.Command == Order.Solder || first.Command == Order.Destruct))
+            {
+                int epoch = game.Epoch;
+                first.Ship = Ship;
+                first.OrderRevision = game.Pilots.Revision(first.OrderDrone);
+                first.RevisionCaptured = true;
+                first.Option = Option.Confirm;
+                var prompt = Dialogs.Ask(mod, "Confirm order", "Execute " + Protocol.Line(command.Text) + "?", answer =>
+                {
+                    if (answer.Button == ModalWindowResult.Yes && NativePiloting.Game == game && game.Epoch == epoch &&
+                        game.AllReady && orders.Count < 16) orders.Enqueue(first);
+                });
+                command.Cancel(prompt.Succeeded ? "Awaiting confirmation." : prompt.Reason);
+                return;
+            }
             foreach (var request in requests)
             {
                 var input = request;

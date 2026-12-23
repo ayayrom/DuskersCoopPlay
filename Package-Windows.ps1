@@ -34,6 +34,7 @@ Copy-PackageFile 'bin/Release/net35/CoopPlay.dll' 'BepInEx/plugins/CoopPlay/Coop
 Copy-PackageFile '../DuskersAPI/bin/Release/net35/DuskersAPI.dll' 'BepInEx/plugins/DuskersAPI/DuskersAPI.dll'
 Copy-PackageFile '../DuskersAPI/src/Preloader/bin/Release/net35/DuskersAPI.Profiles.dll' 'BepInEx/patchers/DuskersAPI/DuskersAPI.Profiles.dll'
 Copy-PackageFile 'README.md' 'CoopPlay-README.md'
+Copy-PackageFile 'COMMANDS.md' 'COMMANDS.md'
 New-Item -ItemType Directory "$stage/BepInEx/config" | Out-Null
 Set-Content -Encoding ASCII "$stage/BepInEx/config/ayayrom.duskers.coopplay.cfg" $client
 foreach ($file in 'dotnet.exe','LICENSE.txt','ThirdPartyNotices.txt') {

@@ -1,4 +1,12 @@
-# CoopPlay â€” Multiplayer Progression Checklist
+# CoopPlay — Multiplayer Progression Checklist
+
+### 0.7.0 command and upgrade coverage (protocol 11)
+
+- [x] Added targeted repairs, ship systems, flags, room door commands, pickup and timed destruction. Added native confirmation for destructive orders and replication of ship charges, wear, power and transporter state. See [the command matrix](COMMANDS.md).
+- [x] Network suite passed including serialization and truncation of every order. Two game copies verified a private rejection, confirmed cannon shot, room flag, breach and matching ammunition. Four game copies verified device deployment and recovery. Two solo profiles passed.
+- [x] The lobby probe listed 38 native groups. The first factory test encountered missing definitions. The revised probe reproduced all 11 ship and 19 available drone definitions. This 1.205 fixture lists Repair and SwarmTurret in the command registry but lacks their upgrade definitions.
+- [x] The first packaged-helper preflight exceeded 15 seconds. After allowing up to 35 seconds for cold startup, both offline relay checks passed. The production relay policy and deadlines are unchanged.
+- [ ] Individual gameplay success and denial tests for every verb, all native variations, rendered presentation, physical LAN and EOS sessions remain open.
 
 ### 0.6.0 shared warnings (protocol 10)
 
@@ -20,13 +28,13 @@
 - `--mission --four --no-steam` passed with two Steam types hidden in disposable copies. The Windows fixture is 32-bit.
 - The x64 Windows helper built against EOS C# SDK 1.20.1.3. With `--eos-check --four --no-steam`, each 32-bit Unity process started its own helper, initialized the native SDK, verified forced relays and exchanged 257 full-size packets plus a close over its pipes. The LAN lobby and `--fleet` runs passed with four players, including concurrent crafting, forced boarding, rejoin, cancellation and mission launch. Device login, live relay traffic, storefront invitations and the non-Windows C bridge still require verification.
 
-**Historical 0.3.0 status** â€” 99 of 100 checklist items have multiplayer or solo regression evidence on one PC. The two-computer session and LAN measurement remain open. Two earlier builds completed the hour-long test. The release build reached 59 full minutes before shutdown. See the [release checks](#release-checks-for-030) for conditions and limits.
+**Historical 0.3.0 status** — 99 of 100 checklist items have multiplayer or solo regression evidence on one PC. The two-computer session and LAN measurement remain open. Two earlier builds completed the hour-long test. The release build reached 59 full minutes before shutdown. See the [release checks](#release-checks-for-030) for conditions and limits.
 
 ## Goal
 
 Deliver a fully synchronized Duskers campaign using the original game interface, with independent browsing, host-controlled travel, shared missions, independent cameras and cooperative drone piloting.
 
-## Phase 1 â€” Online lobby
+## Phase 1 — Online lobby
 
 - [x] Native Online Play main menu option.
 - [x] Native Host Lobby and Join Lobby screens.
@@ -37,7 +45,7 @@ Deliver a fully synchronized Duskers campaign using the original game interface,
 - [x] Host-only Start Game.
 - [x] Connection and loading indicators.
 
-## Phase 2 â€” Shared campaign
+## Phase 2 — Shared campaign
 
 - [x] Distribute the host's universe seed.
 - [x] Automatically start the campaign for everyone.
@@ -46,7 +54,7 @@ Deliver a fully synchronized Duskers campaign using the original game interface,
 - [x] Synchronize starting resources, drones and equipment.
 - [x] Maintain separate multiplayer saves.
 
-## Phase 3 â€” Independent navigation
+## Phase 3 — Independent navigation
 
 - [x] Browse the universe, systems and ships independently.
 - [x] Allow guests to follow host navigation.
@@ -55,7 +63,7 @@ Deliver a fully synchronized Duskers campaign using the original game interface,
 - [x] Synchronize fuel consumption and campaign time.
 - [x] Prevent guests from bypassing navigation restrictions.
 
-## Phase 4 â€” Shared boarding
+## Phase 4 — Shared boarding
 
 - [x] Host-only boarding initiation.
 - [x] Synchronize boarding preparation and loadouts.
@@ -64,7 +72,7 @@ Deliver a fully synchronized Duskers campaign using the original game interface,
 - [x] Wait for every player to finish loading.
 - [x] Start the mission simultaneously.
 
-## Phase 5 â€” Shared drone control
+## Phase 5 — Shared drone control
 
 ### Basic controls
 
@@ -121,7 +129,7 @@ There are no acceptance prompts, forced takeovers or inactivity timers. The curr
 | Current pilot disconnects | Next queued player gains control |
 | No players are queued upon release | Drone becomes available |
 
-## Phase 6 â€” Complete world synchronization
+## Phase 6 — Complete world synchronization
 
 - [x] Drone positions, rotation and velocity.
 - [x] Drone health, damage and destruction.
@@ -137,7 +145,7 @@ There are no acceptance prompts, forced takeovers or inactivity timers. The curr
 - [x] Mission clock and pause state.
 - [x] Story events and objectives.
 
-## Phase 7 â€” Shared terminal
+## Phase 7 — Shared terminal
 
 - [x] Native terminal access for every player.
 - [x] Synchronized navigation commands.
@@ -149,7 +157,7 @@ There are no acceptance prompts, forced takeovers or inactivity timers. The curr
 - [x] Prevent duplicate command execution.
 - [x] Synchronize relevant command results.
 
-## Phase 8 â€” Extraction and campaign persistence
+## Phase 8 — Extraction and campaign persistence
 
 - [x] Host-only extraction.
 - [x] Simultaneous mission completion.
@@ -161,7 +169,7 @@ There are no acceptance prompts, forced takeovers or inactivity timers. The curr
 - [x] Host-authoritative campaign saves.
 - [x] Multiplayer campaign resumption.
 
-## Phase 9 â€” Network precision and reliability
+## Phase 9 — Network precision and reliability
 
 - [x] Host-authoritative gameplay simulation.
 - [x] Persistent network identifiers for gameplay entities.
@@ -178,14 +186,14 @@ There are no acceptance prompts, forced takeovers or inactivity timers. The curr
 
 | Performance metric | Target |
 |---|---|
-| State updates | 30â€“60 Hz |
+| State updates | 30–60 Hz |
 | Movement convergence | Within 250 ms on LAN |
 | Simultaneous pilots per drone | 1 |
 | Duplicate gameplay events | Zero |
 | Persistent desynchronization | Zero |
 | Continuous stability test | 60 minutes |
 
-## Phase 10 â€” Acceptance testing
+## Phase 10 — Acceptance testing
 
 - [ ] Two-player session on separate computers.
 - [x] Four-player session.
@@ -211,7 +219,7 @@ There are no acceptance prompts, forced takeovers or inactivity timers. The curr
 - Make a local Git commit for every completed code change.
 - Mark gameplay features complete only after multiplayer verification.
 
-**Starting baseline** â€” Version 0.2.1 passed lobby and transport tests. Its gameplay synchronization was partial and required in-game verification.
+**Starting baseline** — Version 0.2.1 passed lobby and transport tests. Its gameplay synchronization was partial and required in-game verification.
 
 **Definition of completion:** Multiple players can progress through an entire shared campaign, cooperate through drone piloting, experience identical gameplay outcomes and continue between ships without permanent desynchronization.
 
@@ -225,9 +233,9 @@ The release DLL was built from `9b055d3` for protocol 8, BepInEx 5 and DuskersAP
 
 | Measure | Observation |
 |---|---|
-| Motion convergence | Across two four-player tests of the release DLL, the three local guests corrected injected position and heading errors in 54.4â€“156.1 ms. The observer at 30.1 FPS took 111.6 and 156.1 ms. The 250 ms LAN target still needs a separate-computer check. |
+| Motion convergence | Across two four-player tests of the release DLL, the three local guests corrected injected position and heading errors in 54.4–156.1 ms. The observer at 30.1 FPS took 111.6 and 156.1 ms. The 250 ms LAN target still needs a separate-computer check. |
 | Control and command ordering | Four players shared three drones with one pilot per drone. Three requests for a single seat transferred in order. The terminal run delivered 16 shared results per player and one private rejection. |
-| Delayed and lost traffic | The relay delayed each direction by 65â€“135 ms and dropped 208 of 4,503 segments, then retransmitted all 208. Each game saw one recovery pause and 13 results. The reconnecting guest's one-second sample dropped to 15.8 updates/s while the host remained at 40.6 updates/s. |
+| Delayed and lost traffic | The relay delayed each direction by 65–135 ms and dropped 208 of 4,503 segments, then retransmitted all 208. Each game saw one recovery pause and 13 results. The reconnecting guest's one-second sample dropped to 15.8 updates/s while the host remained at 40.6 updates/s. |
 | Recovery | Injected health, position, equipment, room, chart and objective changes converged. A stalled guest triggered a two-second pause, then caught up after missing extraction and travel. The host also recovered a stall before the guest applied its first update on the next ship. |
 | Campaign continuity | Tested a fresh launch, gate travel, a restart, three generated ships, shared losses and extraction. The campaign completion check used a deliberate fleet loss on the fourth ship. All four games showed the same native defeat report on day six and returned to solo play. Full story exploration remains untested. |
 | Continuous play | On the release DLL, four games averaged 40.0 Hz for 59 full minutes and 39.9 Hz for 27 full minutes in a separate high-frame-rate test. Neither run completed the hour. |
@@ -238,7 +246,7 @@ All 22 short integration scenarios passed with this DLL across 25 launches and 9
 
 Two four-player tests on earlier builds reached 3,600 real seconds. The normal run on `3519be5` averaged 38.9 updates/s at 60.2 FPS. The fast run on `4498965` averaged 40.0 updates/s at 244.2 FPS. Each game recorded 60 shared results, 60 successful world comparisons, zero resyncs and zero reconnects. The probe rotated pilots every minute, turned the drones and compared pilot queues, drone positions, headings, health and equipment, rooms and doors.
 
-Windows shut down during the two release tests on `9b055d3`. The last complete minutes were 59 at 60.3 FPS and 27 at 244.1â€“244.3 FPS. All four games in each session reported zero resyncs. A separate check of the saved pilot, drone, room and door samples found all 522 groups matched across the four games. The two partial durations cannot establish an uninterrupted hour.
+Windows shut down during the two release tests on `9b055d3`. The last complete minutes were 59 at 60.3 FPS and 27 at 244.1–244.3 FPS. All four games in each session reported zero resyncs. A separate check of the saved pilot, drone, room and door samples found all 522 groups matched across the four games. The two partial durations cannot establish an uninterrupted hour.
 
 Two earlier headless runs on development builds ended in native Unity access violations after 4 and 39 complete minutes. The first stack included text mesh generation. The second had no managed stack trace. Neither run had reported a sync repair when it failed. The cause remains unknown. The test-only frame rate settings have no effect on normal play.
 
@@ -259,7 +267,7 @@ Three runs using the original test reader stopped when Windows denied access to 
 
 - `--campaign` and `--campaign --four` boarded and extracted from three successive derelicts, compared the real statistics window, change list, stranded drone IDs, inventory, damage and balances, and returned to the same map after each. Each run collected a placed scrap pile and added jump fuel through the host gatherer. The second mission deliberately stranded a disabled drone. In the four-player run all three other clients waited for the slow summary reader.
 
-- `--motion --four` detected a native impact from a remote pilot, measured a peak speed of 2.4 in all games, verified observer interpolation and local prediction, and corrected an injected position and angle error on the guests in 115â€“124 ms on loopback. `--queue` removed both a schematic viewer and a disconnected waiter, reconnected without reinstating the queue entry, rejected movement under the old revision for 35 ticks, then accepted fresh input. `--mission --four` and `--campaign --four` passed with the new movement code.
+- `--motion --four` detected a native impact from a remote pilot, measured a peak speed of 2.4 in all games, verified observer interpolation and local prediction, and corrected an injected position and angle error on the guests in 115–124 ms on loopback. `--queue` removed both a schematic viewer and a disconnected waiter, reconnected without reinstating the queue entry, rejected movement under the old revision for 35 ticks, then accepted fresh input. `--mission --four` and `--campaign --four` passed with the new movement code.
 
 - `--world` and `--world --four` boarded a generated ship with 15 rooms, 27 doors, four terminals, four defenses and a pump. The games matched generator connections, door and airlock state, discovery, scanning, sensor failures, security controls, a damaged and repaired gun, pressure loss, sealing, radiation cleanup, drone damage, revival and destruction, and a pause at 123 seconds. The four-player run also verified fuel extraction, scrap, a spawned salvage drone, scanner identity and cooldown after transfer, and redocking at A3. The probe sets generation rules and the host drives these actions. Terminal input and live combat are separate tests.
 
@@ -269,7 +277,7 @@ Three runs using the original test reader stopped when Windows denied access to 
 
 - `--galaxy` compared a renamed galaxy and star system, the host's chart and visit history, a completed objective in the native viewer and the number of unfiled ship logs. A guest gate attempt was blocked. Both players crossed to the same galaxy and matched the chart, fleet, balances and objective there. The headless probe skips the gate screenshot animation.
 - `--equipment` compared the identity and state of loose ship hardware and a dropped scanner. A guest deployed a sensor, trap, probe, lure, mine and stun bomb. Both processes observed damage, a disconnection, charge changes, a recovered trap and a replacement with a fresh ID.
-- `--recovery` and `--impaired` verified the native loading indicator and ship briefing, session and pilot diagnostics, automatic and manual full updates, recovery of corrupted position, health, drone and equipment IDs and room state, and a reconnect after host damage. All 13 console results appeared once per player. In the impaired run the relay delayed each direction by 65â€“135 ms, dropped 48 of 1,071 segments and retransmitted all 48. The guest measured up to 483 ms RTT. A separate TCP test delivered 1,024 sequenced combat events in order without replay.
+- `--recovery` and `--impaired` verified the native loading indicator and ship briefing, session and pilot diagnostics, automatic and manual full updates, recovery of corrupted position, health, drone and equipment IDs and room state, and a reconnect after host damage. All 13 console results appeared once per player. In the impaired run the relay delayed each direction by 65–135 ms, dropped 48 of 1,071 segments and retransmitted all 48. The guest measured up to 483 ms RTT. A separate TCP test delivered 1,024 sequenced combat events in order without replay.
 - `--offline` played independent campaigns in two processes with seeds 32711 and 32712. Both used their usual modded profile and exercised navigation, boarding, damage, terminal commands, pause, extraction and return to the map.
 
 - `--ending` started a two-player campaign, extracted from three ships and deliberately disabled the remaining fleet on a fourth. The game declared defeat and both players saw the same final report on day six. This was a native game-over run, without a custom victory rule or a full search for every story log. In those same processes the probe checked that the ordinary profile was restored, the completed game had left the resume list and both players could complete new solo missions without any online controls or network connection.
@@ -287,7 +295,7 @@ Three runs using the original test reader stopped when Windows denied access to 
 
 - The extended `--catchup` and `--catchup --four` checks blocked the returning guest just after the next briefing, before the first live update could be applied. The host issued one recovery pause. Every game resumed with the same ship, briefing and drone health. Socket tests also verified that normal loading time is excluded and interrupting a recovery pause preserves the cooldown.
 
-- `--cameras --four` and `--solo-cameras --four` each performed 160 view changes per game while issuing console commands. Four local games passed at their default rate near 60 FPS and again with `--fast` at 237â€“245 FPS. Unity 5.3.4 selected the null renderer in batch mode. These checks inspect native view selection, ownership and console state. They do not inspect rendered pixels.
+- `--cameras --four` and `--solo-cameras --four` each performed 160 view changes per game while issuing console commands. Four local games passed at their default rate near 60 FPS and again with `--fast` at 237–245 FPS. Unity 5.3.4 selected the null renderer in batch mode. These checks inspect native view selection, ownership and console state. They do not inspect rendered pixels.
 
 - On the initial mixed-rate `--motion --four` run, the slow observer was still 85.8 degrees behind after a turn. Advancing interpolation to the arrival time of each packet fixed this. Two repeats measured 30.1 FPS on the slow observer, zero heading error after the turn, and corrections in 84.1 and 122.1 ms after a separate injected error. The tests now compare raw coordinates and headings and start timing without an artificial ten-frame wait. The four-player handoff test records each player's observation before the next disconnect.
 

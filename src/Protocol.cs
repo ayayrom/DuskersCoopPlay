@@ -9,7 +9,7 @@ namespace CoopPlay
 
     internal static class Protocol
     {
-        public const int Version = 10;
+        public const int Version = 11;
         public const int MaxWorld = 1024 * 1024;
         static readonly Encoding Utf8 = new UTF8Encoding(false, true);
 
@@ -238,10 +238,12 @@ namespace CoopPlay
         public Order Command;
         public int Target, OrderDrone, OrderRevision, TargetRevision, SourceSlot, TargetSlot;
         public Option Option;
+        public int[] Route;
+        public string RepairId;
         public bool RevisionCaptured;
 
         public bool NeedsDrone => Command != Order.None && Command != Order.Open && Command != Order.Close &&
-            Command != Order.Dock && Command != Order.Survey && Command != Order.ShipScan && Command != Order.Defense;
+            Command != Order.Dock && Command != Order.Survey && Command != Order.ShipScan && Command != Order.Defense && Command < Order.Remote;
         public void Write(BinaryWriter w)
         {
             w.Write(Sequence);
@@ -259,6 +261,12 @@ namespace CoopPlay
             w.Write((byte)SourceSlot);
             w.Write((byte)TargetSlot);
             w.Write((byte)Option);
+            if (Command == Order.Repair) w.Text(RepairId);
+            if (Command == Order.Reroute)
+            {
+                w.Size(Route.Length, 32);
+                foreach (int room in Route) w.Write(checked((short)room));
+            }
         }
 
         public static PilotInput Read(BinaryReader r)
@@ -273,11 +281,22 @@ namespace CoopPlay
             };
             if (input.Sequence < 1 || input.Epoch < 0 || input.Revision < 0 || input.OrderRevision < 0 ||
                 input.Drone > PilotTable.Drones || input.OrderDrone > PilotTable.Drones ||
-                input.Buttons > 15 || input.Command > Order.Defense || input.Request > PilotRequest.Drive ||
+                input.Buttons > 15 || input.Command > Order.Flag || input.Request > PilotRequest.Drive ||
                 input.Option > Option.Confirm || input.SourceSlot > 4 || input.TargetSlot > 4 ||
                 (input.Drone == 0) != (input.Request == PilotRequest.Schematic) ||
                 input.Buttons != 0 && input.Request != PilotRequest.Drive)
                 throw new InvalidDataException("Invalid controls.");
+            if (input.Command == Order.Repair) input.RepairId = r.GameName(32);
+            if (input.Command == Order.Reroute)
+            {
+                input.Route = new int[r.Size(32)];
+                for (int i = 0; i < input.Route.Length; i++)
+                {
+                    int room = r.ReadInt16();
+                    if (room == 0 || room < -256 || room > 256) throw new InvalidDataException("Invalid grid room.");
+                    input.Route[i] = room;
+                }
+            }
             return input;
         }
     }
@@ -286,7 +305,8 @@ namespace CoopPlay
     {
         None, Navigate, NavigateDoor, Stop, Open, Close, Dock, Gather, Tow, TowEquipment, Loot, Swap,
         Generator, Scan, Motion, Shield, Stealth, Sonic, Interface, Turret, Pry, Teleport, Repair,
-        Sensor, Lure, Trap, Stun, Mine, Probe, Survey, ShipScan, Defense
+        Sensor, Lure, Trap, Stun, Mine, Probe, Survey, ShipScan, Defense, Transport, Destruct, Pickup,
+        Remote, Reroute, Cannon, Decontaminate, Overload, Solder, Flag
     }
     internal enum Option : byte { Default, On, Off, All, List, Pickup, Detonate, Safety, Confirm }
     internal enum Stage : byte { Loading, Map, Boarding, Mission, Exiting, Ended }
