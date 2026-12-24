@@ -17,9 +17,18 @@ if (privateBuild && Environment.GetEnvironmentVariable("GITHUB_ACTIONS") == "tru
 string[] client;
 try { client = EosConfig.Parse(File.ReadAllText(clientFile)); }
 catch (InvalidDataException error) { return Fail(error.Message); }
-catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException)
+catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException)
 {
-    return Fail("Cannot read the EOS game client file.");
+    return Fail("EOS game client file not found. Pass the path to an existing INI file. " +
+        "Relative paths start at the CoopPlay repository root. See native/README.md for the [EOS] template.");
+}
+catch (UnauthorizedAccessException)
+{
+    return Fail("Access denied to the EOS game client file. Check that the path names a readable file.");
+}
+catch (Exception error) when (error is IOException or ArgumentException or NotSupportedException)
+{
+    return Fail("Cannot read the EOS game client file. Check the path and whether another program has locked the file.");
 }
 
 string version = XDocument.Load("CoopPlay.csproj").Root!.Elements("PropertyGroup").Elements("Version").Single().Value;

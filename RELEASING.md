@@ -41,7 +41,10 @@ The workflow passes the INI to the packager through a temporary file. A missing 
 
 On 64-bit Windows, use the .NET 10 SDK with Duskers, BepInEx 5 x86 and a sibling DuskersAPI checkout. Set `DUSKERS_GAME_DIR` to your game directory and `EosSdkRoot` to the EOS C# SDK directory containing `Source` and `Bin`. Alternatively, point `EosBindingsDir` at the prepared EOS build files.
 
-For the same public package as GitHub Actions, run
+The command below expects a [public game client INI](native/README.md#game-client-for-windows-releases)
+beside `CoopPlay.csproj`. Git ignores this file. If you keep it one folder
+above CoopPlay, use `..\game-client.ini` instead. You can also pass an
+absolute path. The ZIP includes all five values.
 
 ```powershell
 dotnet run --project tools/PackageWindows -c Release -- --public-game-client .\game-client.ini
