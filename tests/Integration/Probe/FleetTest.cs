@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using CoopPlay;
 using HarmonyLib;
@@ -7,6 +8,35 @@ using UnityEngine;
 
 public sealed partial class Probe
 {
+    [HarmonyPatch]
+    static class BoardingKeys
+    {
+        static KeyCode pressed;
+
+        static IEnumerable<System.Reflection.MethodBase> TargetMethods()
+        {
+            yield return AccessTools.Method(typeof(BoardingConfigUi), "Update");
+            yield return AccessTools.Method(typeof(BoardingConfigUi), "ProcessKeyPressesForBoardSection");
+            yield return AccessTools.Method(typeof(BoardingConfigShipUpgradeUi), "Update");
+        }
+
+        static bool Pressed(KeyCode key) => key == pressed;
+
+        static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions) =>
+            Transpilers.MethodReplacer(instructions,
+                AccessTools.Method(typeof(Input), "GetKeyDown", new[] { typeof(KeyCode) }),
+                AccessTools.Method(typeof(BoardingKeys), nameof(Pressed)));
+
+        internal static void Press(KeyCode key)
+        {
+            object panel = BoardingConfigShipUpgradeUi.Instance.IsVisible ?
+                (object)BoardingConfigShipUpgradeUi.Instance : BoardingConfigUi.Instance;
+            pressed = key;
+            try { AccessTools.Method(panel.GetType(), "Update").Invoke(panel, null); }
+            finally { pressed = KeyCode.None; }
+        }
+    }
+
     static string FleetKey()
     {
         var player = GlobalSettings.GameState.ThePlayer;
@@ -84,27 +114,40 @@ public sealed partial class Probe
                 Check(Cargo.Items.Length == int.Parse(ReadMarker("items")) + 1, "Duplicate purchase");
                 Check(CrewNavigation.Current == Panel, "Edit moved another player");
                 if (!Together("purchase", FleetKey())) return;
+                new Harmony("test.coopplay.boarding").PatchAll(typeof(BoardingKeys));
                 if (Host) Ok(Boarding.Open());
                 Next();
                 break;
             case 7:
-                if (!Boarding.Preparing || Session.Stage != Stage.Boarding || !Session.AllReady) return;
-                if (!Host)
+                var panel = index % 2 == 0 ? CrewView.Ship : CrewView.Modifications;
+                if (!Seen("opened", index))
                 {
-                    AccessTools.Method(typeof(GalaxyMapManager), "CancelButtonPressed").Invoke(GalaxyMapManager.Instance, null);
-                    BoardingConfigUi.Instance.IsVisible = false;
-                    Check(Boarding.Preparing && BoardingConfigUi.Instance.IsVisible, "Guest dismissed boarding");
+                    if (!Boarding.Preparing || Session.Stage != Stage.Boarding || !Session.AllReady) return;
+                    if (!Host)
+                    {
+                        AccessTools.Method(typeof(GalaxyMapManager), "CancelButtonPressed").Invoke(GalaxyMapManager.Instance, null);
+                        BoardingKeys.Press(KeyCode.Escape);
+                        CrewNavigation.BoardingPanels(Session);
+                        Check(Boarding.Preparing && BoardingConfigUi.Instance.IsVisible && !SystemOverlayUI.Instance.IsVisible,
+                            "Guest dismissed boarding or exposed the map");
+                    }
+                    CrewNavigation.Toggle(panel);
+                    Mark("opened");
+                    frames = 0;
+                    return;
                 }
                 if (!Seen("boarding-panels", index))
                 {
-                    var panel = index % 2 == 0 ? CrewView.Ship : CrewView.Modifications;
-                    CrewNavigation.Toggle(panel);
                     Check(CrewNavigation.Current == panel && Boarding.Preparing, "Boarding panel " + panel);
-                    CrewNavigation.Toggle(panel);
-                    Check(CrewNavigation.Current == CrewView.Boarding && BoardingConfigUi.Instance.IsVisible,
-                        "Boarding panel did not return");
+                    if (panel == CrewView.Ship) BoardingKeys.Press(KeyCode.Escape);
+                    else CrewNavigation.Toggle(panel);
                     Mark("boarding-panels");
+                    frames = 0;
+                    return;
                 }
+                Check(CrewNavigation.Current == CrewView.Boarding && BoardingConfigUi.Instance.IsVisible &&
+                    !SystemOverlayUI.Instance.IsVisible && GalaxyMapManager.ShowingUI,
+                    "Boarding panel did not return");
                 if (!Together("forced")) return;
                 if (index == 1) AccessTools.Method(typeof(BoardingConfigUi), "SwapDroneSlots")
                     .Invoke(BoardingConfigUi.Instance, new object[] { 2, 4 });
@@ -123,8 +166,11 @@ public sealed partial class Probe
                 if (Host)
                 {
                     Ok(Boarding.Assign(Member(5), 3));
-                    AccessTools.Method(typeof(GalaxyMapManager), "CancelButtonPressed").Invoke(GalaxyMapManager.Instance, null);
-                    CrewNavigation.Dismiss();
+                    BoardingKeys.Press(KeyCode.Escape);
+                    // Run co-op before the map gets its next update.
+                    CrewNavigation.BoardingPanels(Session);
+                    Check(!BoardingConfigUi.Instance.IsVisible && SystemOverlayUI.Instance.IsVisible,
+                        "Escape reopened boarding over the map");
                 }
                 Next();
                 break;
@@ -133,7 +179,11 @@ public sealed partial class Probe
                     CrewNavigation.Current != Panel || !Together("restored")) return;
                 Check(!Session.FollowHost, "Lost follow preference");
                 Log("Independent panels, concurrent crafting, forced loadout, rejoin and cancellation passed");
-                if (Host) Ok(Boarding.Open());
+                if (Host)
+                {
+                    Check(!Boarding.Preparing && !GalaxyMapManager.ShowingUI, "Map still blocked after Escape");
+                    Ok(Boarding.Open());
+                }
                 Next();
                 break;
             case 11:
@@ -163,7 +213,16 @@ public sealed partial class Probe
                 if (Host)
                 {
                     Member(1).OverrideCurrentHitpoints(Member(1).TotalHitpoints);
-                    Ok(Boarding.Ready(true));
+                    GameSaveFile.Save("WS_LOAD_NOTFULL", count == 2);
+                    BoardingKeys.Press(KeyCode.Return);
+                    if (count == 4)
+                    {
+                        Check(Dialogs.Visible && !Session.Finalizing, "Skipped the reserve drone warning");
+                        AccessTools.Method(typeof(DialogUI), "CloseDialogWithResult")
+                            .Invoke(DialogUI.Instance, new object[] { ModalWindowResult.Yes });
+                    }
+                    Check(Boarding.Preparing && BoardingConfigUi.Instance.IsVisible && !BoardingConfigUi.Instance.ReadyToBoard,
+                        "Native confirmation tore down the map before launch");
                     Check(Session.Finalizing && !Session.CanLaunch, "Launch did not wait for final acknowledgements");
                 }
                 Log("Matching ships, resources, cargo, reserve, repairs and loadouts");

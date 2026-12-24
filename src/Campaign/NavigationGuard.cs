@@ -1,4 +1,9 @@
+using System;
+using System.Collections.Generic;
+using System.Reflection;
+using System.Reflection.Emit;
 using DuskersAPI;
+using HarmonyLib;
 
 namespace CoopPlay
 {
@@ -13,11 +18,50 @@ namespace CoopPlay
 
         internal static void Install(ModContext mod)
         {
+            mod.Patch(typeof(CrewNavigation.BoardingWindow));
+            mod.Patch(typeof(BoardConfirmation));
             NativeActions.EditingFleet.Subscribe(mod, FleetMenus.Before);
             NativeActions.Navigating.Subscribe(mod, request =>
             {
                 if (!request.IsCancelled && !Allow(request)) request.Cancel("Waiting for host approval.");
             });
+        }
+
+        // Keep the game's loadout checks and warning dialogs. On success vanilla
+        // latches ReadyToBoard and destroys the map before calling ReadyButtonPressed
+        // on the next frame. Co-op needs that map until the crew confirms the fleet.
+        [HarmonyPatch]
+        static class BoardConfirmation
+        {
+            static IEnumerable<MethodBase> TargetMethods()
+            {
+                yield return AccessTools.Method(typeof(BoardingConfigUi), "BoardShip", new[] { typeof(bool) });
+                foreach (var method in AccessTools.GetDeclaredMethods(typeof(BoardingConfigUi)))
+                    if (method.Name.StartsWith("<BoardShip>", StringComparison.Ordinal) && method.ReturnType == typeof(void))
+                        yield return method;
+            }
+
+            static bool RequestLaunch()
+            {
+                if (Game == null) return false;
+                if (Game.Hosting && HostAction && Boarding.Preparing && Game.Stage == Stage.Boarding && !Game.Finalizing)
+                    AccessTools.Method(typeof(GalaxyMapManager), "ReadyButtonPressed").Invoke(GalaxyMapManager.Instance, null);
+                return true;
+            }
+
+            static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions, ILGenerator generator)
+            {
+                var code = new List<CodeInstruction>(instructions);
+                var ready = AccessTools.PropertySetter(typeof(BoardingConfigUi), nameof(BoardingConfigUi.ReadyToBoard));
+                int start = code.FindIndex(i => i.Calls(ready)) - 2;
+                if (start < 0 || code[start].opcode != OpCodes.Ldarg_0 || !code[start + 1].LoadsConstant(1))
+                    throw new InvalidOperationException("Cannot locate boarding confirmation.");
+                var offline = generator.DefineLabel();
+                var request = CodeInstruction.Call(typeof(BoardConfirmation), nameof(RequestLaunch)).MoveLabelsFrom(code[start]);
+                code[start].labels.Add(offline);
+                code.InsertRange(start, new[] { request, new CodeInstruction(OpCodes.Brfalse, offline), new CodeInstruction(OpCodes.Ret) });
+                return code;
+            }
         }
 
         internal static bool Browse => Game != null && !Game.Hosting && Game.AllReady &&

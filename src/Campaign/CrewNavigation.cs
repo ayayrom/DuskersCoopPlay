@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using DuskersAPI;
 using HarmonyLib;
 using UnityEngine;
@@ -29,21 +30,53 @@ namespace CoopPlay
         }
 
         internal static bool Switching { get; private set; }
+        static BoardingConfigUi covered;
+
+        // The map treats an invisible loadout as Escape. F7/F8 temporarily cover
+        // it with a different window, which can stay open for many frames.
+        [HarmonyPatch(typeof(GalaxyMapManager), "DoUpdate")]
+        internal static class BoardingWindow
+        {
+            // Don't let the map consume the same Escape and open its pause menu.
+            static bool Open(BoardingConfigUi ui) => ui.IsVisible || NativePiloting.Game != null &&
+                Boarding.Preparing && (ui == covered || Input.GetKeyDown(KeyCode.Escape));
+
+            static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions) =>
+                Transpilers.MethodReplacer(instructions,
+                    AccessTools.PropertyGetter(typeof(BoardingConfigUi), nameof(BoardingConfigUi.IsVisible)),
+                    AccessTools.Method(typeof(BoardingWindow), nameof(Open)));
+
+            // Let the map retire a closed ship window before restoring the
+            // loadout. The same Escape must not also close the loadout.
+            static void Postfix()
+            {
+                if (covered != null && NativePiloting.Game != null && !Input.GetKeyDown(KeyCode.Escape))
+                    RestoreBoarding();
+            }
+        }
 
         internal static void BoardingPanels(Session game)
         {
-            if (!Boarding.Preparing || game.Stage != Stage.Boarding || BoardingConfigUi.Instance == null ||
-                !game.AllReady || Dialogs.Visible || game.Finalizing) return;
+            if (!Boarding.Preparing)
+            {
+                covered = null;
+                return;
+            }
+            var ui = BoardingConfigUi.Instance;
+            if (ui == null || !ui.IsVisible && covered != ui) return;
+            // Native Escape also enables the map when a guest's close was vetoed.
+            if (SystemOverlayUI.Instance.IsVisible) SystemOverlayUI.Instance.IsVisible = false;
+            if (game.Stage != Stage.Boarding || !game.AllReady || Dialogs.Visible || game.Finalizing) return;
             if (Input.GetKeyDown(KeyCode.F7)) Toggle(CrewView.Modifications);
             else if (Input.GetKeyDown(KeyCode.F8)) Toggle(CrewView.Ship);
-            else if (Current == CrewView.Boarding && !BoardingConfigUi.Instance.IsVisible) RestoreBoarding();
         }
 
         static void RestoreBoarding()
         {
-            if (!Boarding.Preparing || BoardingConfigUi.Instance == null || Current != CrewView.Boarding) return;
-            BoardingConfigUi.Instance.SetLatestData(true);
-            BoardingConfigUi.Instance.IsVisible = true;
+            if (covered == null || covered != BoardingConfigUi.Instance || !Boarding.Preparing || Current != CrewView.Boarding) return;
+            covered = null;
+            AccessTools.Method(typeof(GalaxyMapManager), "ShowDroneBoardingConfigWindow", new[] { typeof(bool), typeof(bool) })
+                .Invoke(GalaxyMapManager.Instance, new object[] { true, true });
         }
 
         internal static void Toggle(CrewView view)
@@ -55,7 +88,11 @@ namespace CoopPlay
             Switching = true;
             try
             {
-                if (boarding && Current == CrewView.Boarding) BoardingConfigUi.Instance.IsVisible = false;
+                if (boarding && Current == CrewView.Boarding)
+                {
+                    covered = BoardingConfigUi.Instance;
+                    covered.IsVisible = false;
+                }
                 AccessTools.Method(typeof(GalaxyMapManager), method).Invoke(GalaxyMapManager.Instance, null);
                 if (boarding) RestoreBoarding();
             }

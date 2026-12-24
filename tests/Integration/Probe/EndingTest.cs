@@ -115,7 +115,10 @@ public sealed partial class Probe
                 break;
             case 16:
                 if (!Boarding.Preparing) return;
-                Ok(Boarding.Ready(true));
+                new Harmony("test.coopplay.boarding").PatchAll(typeof(BoardingKeys));
+                BoardingKeys.Press(KeyCode.Return);
+                Check(BoardingConfigUi.Instance.ReadyToBoard && !BoardingConfigUi.Instance.IsVisible,
+                    "Co-op intercepted solo boarding");
                 Next();
                 break;
             case 17:
