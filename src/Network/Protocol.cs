@@ -9,7 +9,7 @@ namespace CoopPlay
 
     internal static class Protocol
     {
-        public const int Version = 19;
+        public const int Version = 20;
         public const int MaxMissionData = 128 * 1024;
         public const int MaxExitData = 256 * 1024;
         public const int MaxWorld = 1024 * 1024;
@@ -356,10 +356,11 @@ namespace CoopPlay
         public Option Option;
         public int[] Route;
         public string RepairId;
-        public bool RevisionCaptured;
+        public bool RevisionCaptured, Chained;
 
         public bool NeedsDrone => Command != Order.None && Command != Order.Open && Command != Order.Close &&
-            Command != Order.Dock && Command != Order.Survey && Command != Order.ShipScan && Command != Order.Defense && Command < Order.Remote;
+            Command != Order.Toggle && Command != Order.Dock && Command != Order.Survey &&
+            Command != Order.ShipScan && Command != Order.Defense && Command < Order.Remote;
         public void Write(BinaryWriter w)
         {
             w.Write(Sequence);
@@ -377,6 +378,7 @@ namespace CoopPlay
             w.Write((byte)SourceSlot);
             w.Write((byte)TargetSlot);
             w.Write((byte)Option);
+            if (NeedsDrone) w.Write(Chained);
             if (Command == Order.Repair) w.Text(RepairId);
             if (Command == Order.Reroute)
             {
@@ -402,6 +404,7 @@ namespace CoopPlay
                 (input.Drone == 0) != (input.Request == PilotRequest.Schematic) ||
                 input.Buttons != 0 && input.Request != PilotRequest.Drive)
                 throw new InvalidDataException("Invalid controls.");
+            if (input.NeedsDrone) input.Chained = r.ReadBoolean();
             if (input.Command == Order.Repair) input.RepairId = r.GameName(32);
             if (input.Command == Order.Reroute)
             {
@@ -419,7 +422,7 @@ namespace CoopPlay
 
     internal enum Order : byte
     {
-        None, Navigate, NavigateDoor, Stop, Open, Close, Dock, Gather, Tow, TowEquipment, Loot, Swap,
+        None, Navigate, NavigateDoor, Stop, Open, Close, Toggle, Dock, Gather, Tow, TowEquipment, Loot, Swap,
         Generator, Scan, Motion, Shield, Stealth, Sonic, Interface, Turret, Pry, Teleport, Repair,
         Sensor, Lure, Trap, Stun, Mine, Probe, Survey, ShipScan, Defense, Transport, Destruct, Pickup,
         Remote, Reroute, Cannon, Decontaminate, Overload, Solder, Flag

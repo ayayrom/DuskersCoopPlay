@@ -1,0 +1,56 @@
+using System.Collections.Generic;
+using DuskersAPI;
+using HarmonyLib;
+
+namespace CoopPlay
+{
+    // Let vanilla own the queue, including arrival, approach, manual override
+    // and stop. Only the validated order travels with the drone, never alias text.
+    [HarmonyPatch(typeof(Drone), nameof(Drone.ExecuteCommand), typeof(ExecutedCommand), typeof(bool))]
+    internal sealed class QueuedOrder : ExecutedCommand
+    {
+        static readonly AccessTools.FieldRef<Drone, bool> busy =
+            AccessTools.FieldRefAccess<Drone, bool>("currentlyProcessingACommand");
+        static readonly AccessTools.FieldRef<Drone, List<ExecutedCommand>> queue =
+            AccessTools.FieldRefAccess<Drone, List<ExecutedCommand>>("queuedCommands");
+
+        readonly Session game;
+        readonly int slot;
+        readonly PilotInput input;
+
+        QueuedOrder(Session game, int slot, PilotInput input)
+            : base(new CommandDefinition("coop", ""), new List<string>(), new List<int>(), "coop")
+        {
+            this.game = game;
+            this.slot = slot;
+            this.input = input;
+        }
+
+        internal static bool Defer(Session game, int slot, PilotInput input)
+        {
+            if (!input.NeedsDrone) return false;
+            var drone = World.FindDrone(input.OrderDrone)?.Native;
+            if (drone == null || drone.IsDead || drone.IsInSpace) return false;
+            var pending = queue(drone);
+            if (!input.Chained)
+            {
+                pending.RemoveAll(command => command is QueuedOrder);
+                return false;
+            }
+            if (!busy(drone)) return false;
+            if (pending.Count < 16) pending.Add(new QueuedOrder(game, slot, input));
+            else game.Notify(slot, new WorldEvent(EventKind.CommandResult, slot: slot, position: 1,
+                message: "Too many pending orders for this drone."));
+            return true;
+        }
+
+        static bool Prefix(Drone __instance, ExecutedCommand __0)
+        {
+            if (!(__0 is QueuedOrder next)) return true;
+            if (next.game == NativePiloting.Game && __instance.DroneNumber == next.input.OrderDrone &&
+                next.game.CanApplyOrder(next.slot, next.input))
+                OrderExecution.Apply(next.game, next.slot, next.input);
+            return false;
+        }
+    }
+}

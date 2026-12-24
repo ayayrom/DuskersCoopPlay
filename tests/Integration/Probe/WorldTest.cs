@@ -10,6 +10,7 @@ public sealed partial class Probe
     DeviceHandle terminal, gun;
     FuelAccess pump;
     DoorHandle inner, outer;
+    DoorHandle[] toggleDoors;
     int salvageCount, scanner;
 
     void ConfigureDevices()
@@ -210,8 +211,49 @@ public sealed partial class Probe
                     World.DockedAirlock == null || outer.IsDocked) return;
                 if (!Together("dock", World.DockedAirlock.Label + "/" + World.BoardingRoom.Center)) return;
                 Log("Fuel, scrap and salvage matched, scanner " + scanner + " moved, redocked at " + World.DockedAirlock.Label);
+                ListenForResults();
+                toggleDoors = Array.ConvertAll(new[] { "d2", "d3", "d4" }, World.FindDoor);
+                if (Host)
+                    foreach (var door in toggleDoors)
+                    {
+                        Ok(door.Rooms[0].Discover());
+                        if (door.Native.IsDead || door.IsWelded) Ok(door.Repair(door.MaxHealth));
+                        if (door.IsDisconnected) Ok(door.Reconnect());
+                        Ok(door.SetPower(true));
+                        Ok(door.Label == "d3" ? door.Open() : door.Close());
+                    }
+                Next();
+                break;
+            case 17:
+                if (!AllObserved("doors-ready", DoorPattern(false))) return;
+                if (index == 1)
+                {
+                    Issue("d2 d9999 d4", false);
+                    Issue("d2 d3 d4");
+                }
+                Next();
+                break;
+            case 18:
+                Check(denied == 0, "Guest door toggle failed");
+                if (!AllObserved("toggled", results.Count == 3 && DoorPattern(true))) return;
+                if (Host) Issue("toggle D2 D3 D4");
+                Next();
+                break;
+            case 19:
+                Check(denied == 0, "Host door toggle failed");
+                if (!AllObserved("untoggled", results.Count == 6 && DoorPattern(false))) return;
+                // The sender sees the same snapshot for both halves of this line.
+                if (index == 1) Issue("d2 d3; d2 d3");
+                Next();
+                break;
+            case 20:
+                Check(denied == 0, "Chained door toggle failed");
+                if (results.Count != 10 || !DoorPattern(false) || !Together("doors-restored")) return;
                 Finish("PASS");
                 break;
         }
     }
+
+    bool DoorPattern(bool reversed) => Array.TrueForAll(toggleDoors, d => d.IsPowered &&
+        (d.State == DoorState.Open) == ((d.Label == "d3") != reversed));
 }

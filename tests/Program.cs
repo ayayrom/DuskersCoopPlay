@@ -73,12 +73,12 @@ foreach (var order in Enum.GetValues<Order>())
 {
     using var buffer = new MemoryStream();
     var original = new PilotInput { Sequence = 1, Ship = 22, Command = order, Target = 7,
-        Route = new[] { 1, -2, 256 }, RepairId = "d3" };
+        Route = new[] { 1, -2, 256 }, RepairId = "d3", Chained = true };
     original.Write(new BinaryWriter(buffer));
     buffer.Position = 0;
     var copy = PilotInput.Read(new BinaryReader(buffer));
     Check(copy.Command == order && copy.Target == 7 && buffer.Position == buffer.Length &&
-        (order != Order.Reroute || copy.Route.SequenceEqual(original.Route)) &&
+        copy.Chained == original.NeedsDrone && (order != Order.Reroute || copy.Route.SequenceEqual(original.Route)) &&
         (order != Order.Repair || copy.RepairId == original.RepairId), "Order wire mismatch " + order);
     buffer.Position = 0;
     buffer.SetLength(buffer.Length - 1);
@@ -342,13 +342,20 @@ Check(host.Buttons(2, now + 1) == 0 && host.Pilots.Owner(2) == 1, "Stale input o
 controls[1].Command = Order.Navigate;
 controls[1].OrderDrone = 2;
 controls[1].Target = 17;
+controls[1].Chained = true;
+PilotInput followUp = default;
 int orders = 0;
 Pump(() => {
     host.ApplyOrders((slot, input) => {
-        if (slot == 1 && input.Command == Order.Navigate && input.Target == 17 && input.Ship == 42) orders++;
+        if (slot == 1 && input.Command == Order.Navigate && input.Target == 17 && input.Ship == 42)
+        {
+            followUp = input;
+            orders++;
+        }
     });
     return orders == 1;
 });
+Check(followUp.Chained && host.CanApplyOrder(1, followUp), "Chained order lost pilot permission");
 host.ApplyOrders((_, _) => throw new Exception("Replayed order"));
 Check(events[1].Count(e => e.Kind == EventKind.Acquired) == 1 &&
     events[1].Count(e => e.Kind == EventKind.Queued) == 1, "Event spam");
@@ -393,6 +400,7 @@ Check(owner.Chat.Count(line => line == "Ada > hello; exit") == 1, "Chat replay")
 Check(!host.AllReady && owner.Slot == 1, "Reconnected guest bypassed loading barrier");
 owner.Ready();
 Pump(() => guests.All(g => g.AllReady && g.Pilots.Owner(2) == 2));
+Check(!host.CanApplyOrder(1, followUp), "Queued order survived a pilot handoff");
 Check(guests.All(g => events[g.Slot].Count(e => e.Message == "Delayed result") == 1),
     "Missing or duplicated delayed response after reconnect");
 int ticks = host.TickNumber;
@@ -475,7 +483,7 @@ for (int i = 0; i < 300 && !join.Joined; i++)
 Check(join.Joined && !join.Locked && join.Count == 2, "Open lobby failed");
 Console.WriteLine("Open lobby passed.");
 
-foreach (int version in new[] { 9, 15, 16, 17, 18 })
+foreach (int version in new[] { 9, 15, 16, 17, 18, 19 })
 {
     using var legacy = new TcpListener(IPAddress.Loopback, 0);
     legacy.Start();

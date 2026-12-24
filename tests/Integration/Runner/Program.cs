@@ -40,7 +40,9 @@ void InstallProbe(string plugins, string build)
         File.Copy(Path.Combine(build, file), Path.Combine(plugins, file), true);
 }
 
-string VanillaAliases(string root) => $"vanilla{Path.GetFileName(root)}=info\nsharedcheck=info\nbegin=status\n";
+string VanillaAliases(string root) => $"vanilla{Path.GetFileName(root)}=info\nsharedcheck=info\ncheckstatus=status\n" +
+    "begin=open a1;navigate 1 2 a1; generator 2; status\n" +
+    "roundtrip=navigate $x r1; navigate $x $r; gather $x list\n";
 
 void Prepare(string scratch)
 {

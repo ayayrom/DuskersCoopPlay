@@ -1,19 +1,21 @@
 # Duskers 1.205 command and upgrade coverage
 
-The development build uses protocol 19 and requires DuskersAPI 1.1.0. The
+The development build uses protocol 20 and requires DuskersAPI 1.1.0. The
 command coverage below identifies the builds on which it was recorded.
 
 Type `alias` in a mission to edit your local shortcuts. When a co-op campaign has no `alias.txt`, CoopPlay imports your vanilla and modded aliases. If names overlap, custom modded aliases take priority, followed by vanilla aliases and then unchanged modded defaults. Edits stay in your local campaign folder. Resuming keeps that file intact.
 
-The lobby probe enumerates all 38 groups in the native command library, including providers that are absent from a starting fleet. Names below are case insensitive. The host resolves every shared reference in the current ship and checks the pilot revision. The network suite round-trips each order and rejects truncated requests. The abilities test also sent all 41 nonempty orders from a guest with an invalid drone selector. Only the sender saw the rejections. This checks authorization and input shape separately from the successful commands listed below.
+The game expands aliases and semicolon sequences locally. In `begin=open a1;navigate 1 2 a1; generator 2; status`, the host opens the airlock and routes both drones. Drone 2 queues its generator order until arrival. The player who typed the alias sees `status` locally. A separate `stop 2` interrupts the trip and clears that drone’s pending commands.
+
+The lobby probe enumerates all 38 groups in the native command library, including providers that are absent from a starting fleet. Names below are case insensitive. The host resolves every shared reference in the current ship and checks the pilot revision. The network suite round-trips each order and rejects truncated requests. The abilities test also sent all 42 nonempty orders from a guest with an invalid drone selector. Only the sender saw the rejections. This checks authorization and input shape separately from the successful commands listed below.
 
 | Native name or shortcut | Authority and form | Local game evidence |
 |---|---|---|
 | say | Session chat, plain text before alias expansion | Four-player message with a command separator |
 | help, clear, alias, info, status, time, degauss | Local display, alias editor and diagnostics | Private output checks |
-| a, d, toggle, open/close all, open/close r[x], open, close, openall, closeall | Shared for numbered doors, airlocks, room labels, multiple doors and all ordinary doors. Bare internal toggle stays host-only | Terminal door, airlock and rejection |
+| a, d, toggle, open/close all, open/close r[x], open, close, openall, closeall | The host toggles each label in `d2 d3 d4` or `toggle d2 d3 d4` using its current state. Open and close also accept a room label or all ordinary doors. | World mixed door states, Terminal door and airlock |
 | flag | Shared room list or clear | Systems |
-| navigate, nav, stop | Shared drone numbers or all, room, door or home | Terminal movement and stop |
+| navigate, nav, stop | Shared drone numbers or all, room, door or home | Terminal interrupted sequence, Aliases guest `begin` and host parameterized round trip |
 | dock | Shared airlock | Security redock |
 | generator, gather, pickup | Shared drone number, power on/off, gather list/all, pickup all | Terminal power and gathering, Abilities pickup |
 | scan, motion, stealth, shield, sonic | Shared drone number and toggles where applicable | Abilities scan, activation and deactivation |

@@ -69,6 +69,7 @@ namespace CoopPlay
             {
                 var input = request;
                 input.Ship = Ship;
+                input.Chained = command.IsPartOfSequence;
                 input.RevisionCaptured = true;
                 input.OrderRevision = game.Pilots.Revision(input.OrderDrone);
                 if (input.Target > 0 && input.Target <= PilotTable.Drones)

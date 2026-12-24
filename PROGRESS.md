@@ -1,6 +1,16 @@
 # CoopPlay — Multiplayer Progression Checklist
 
-### Development build (protocol 19)
+### Development build (protocol 20)
+
+Use CoopPlay 0.13.3 on every PC. Protocol 20 carries drone sequence information
+and a door toggle order. Clients using protocol 19 or earlier cannot join.
+
+- Commands from aliases and semicolon sequences use each drone’s native queue.
+  The host checks pilot ownership again when a queued command runs.
+- Door and airlock shortcuts accept lists such as `d2 d3 d4`. The host checks
+  each door’s state at execution time and keeps vacuum and corruption checks.
+
+### Historical 0.13.2 development build (protocol 19)
 
 Use the same build on every PC. Protocol 19 changes checkpoint acknowledgements,
 chat history and gathering state. Clients using protocol 18 or earlier cannot join.

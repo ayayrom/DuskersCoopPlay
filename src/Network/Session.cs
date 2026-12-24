@@ -576,20 +576,25 @@ namespace CoopPlay
             while (orders.Count > 0)
             {
                 var next = orders.Dequeue();
-                var input = next.Input;
-                if (Players[next.Slot] == null || !AllReady || input.Epoch != Epoch ||
-                    input.Ship != Ship || Stage != Stage.Mission) continue;
-                if (input.NeedsDrone && !Pilots.PermitsOrder(next.Slot, input.OrderDrone, input.OrderRevision) ||
-                    (input.Command == Order.Swap || input.Command == Order.Loot) && input.Target >= 1 &&
-                    input.Target <= PilotTable.Drones && !Pilots.PermitsOrder(next.Slot, input.Target, input.TargetRevision))
-                {
-                    RejectedInputs++;
-                    Notify(next.Slot, new WorldEvent(EventKind.CommandResult, slot: next.Slot, position: 1,
-                        message: "Another pilot controls that drone."));
-                    continue;
-                }
-                apply(next.Slot, input);
+                if (CanApplyOrder(next.Slot, next.Input)) apply(next.Slot, next.Input);
             }
+        }
+
+        // A queued follow-up can outlive the pilot who issued it.
+        internal bool CanApplyOrder(int slot, PilotInput input)
+        {
+            if (!Hosting || Players[slot] == null || !AllReady || Synchronizing || input.Epoch != Epoch ||
+                input.Ship != Ship || Stage != Stage.Mission) return false;
+            if (input.NeedsDrone && !Pilots.PermitsOrder(slot, input.OrderDrone, input.OrderRevision) ||
+                (input.Command == Order.Swap || input.Command == Order.Loot) && input.Target >= 1 &&
+                input.Target <= PilotTable.Drones && !Pilots.PermitsOrder(slot, input.Target, input.TargetRevision))
+            {
+                RejectedInputs++;
+                Notify(slot, new WorldEvent(EventKind.CommandResult, slot: slot, position: 1,
+                    message: "Another pilot controls that drone."));
+                return false;
+            }
+            return true;
         }
 
         static bool SocketFailure(Exception e) => e is SocketException || e is IOException;

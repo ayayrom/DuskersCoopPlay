@@ -54,7 +54,7 @@ public sealed partial class Probe
                 Check(field.text.Contains("vanillaplayer" + index + "=info") &&
                     field.text.Contains("moddedplayer" + index + "=status") &&
                     field.text.Contains("sharedcheck=time") && !field.text.Contains("sharedcheck=info") &&
-                    field.text.Contains("begin=status"), "Local aliases or override precedence missing: " + field.text);
+                    field.text.Contains("begin=open a1;navigate 1 2 a1; generator 2; status"), "Local aliases or override precedence missing: " + field.text);
                 Check(Array.Exists(Aliases.Player, a => a.CommandName == "vanillaplayer" + index),
                     "Imported alias missing from the command cache");
                 Check(!field.text.Contains(alias), "Another player's alias leaked");
@@ -77,10 +77,48 @@ public sealed partial class Probe
                 if (!Seen("aliases", index))
                 {
                     int uses = Terminal.Uses("status");
-                    Ok(Terminal.Execute("begin"));
+                    Ok(Terminal.Execute("checkstatus"));
                     Check(Terminal.Uses("status") > uses, "Imported vanilla alias did not execute");
+                    Focus(0);
+                    ListenForResults();
                 }
-                if (Together("aliases")) Finish("PASS");
+                if (!Together("aliases")) return;
+                bay = World.DockedAirlock;
+                entry = Array.Find(bay.Rooms, r => !r.IsBoardingVessel);
+                if (Host)
+                {
+                    Ok(bay.SetPower(true));
+                    if (World.FindDrone(2).Upgrade(DroneUpgradeType.Generator) == null)
+                        Install(World.FindDrone(2).Native, 1, DroneUpgradeType.Generator);
+                }
+                Next();
+                break;
+            case 11:
+                if (Session.Pilots.Owner(1) != -1 || World.FindDrone(2).Upgrade(DroneUpgradeType.Generator) == null ||
+                    !Together("ready-begin")) return;
+                if (index == 1)
+                {
+                    int uses = Terminal.Uses("status");
+                    Issue("begin");
+                    Check(Terminal.Uses("status") == uses + 1, "begin lost local status");
+                }
+                Next();
+                break;
+            case 12:
+                Check(denied == 0, "An order from begin failed");
+                if (!AllObserved("begin", results.Count == 4 && bay.State == DoorState.Open &&
+                    World.FindDrone(1).Room?.Native == entry.Native && World.FindDrone(2).Room?.Native == entry.Native &&
+                    entry.Inlet.IsPowered && World.FindDrone(2).Upgrade(DroneUpgradeType.Generator).IsActivated)) return;
+                if (Host) Issue("roundtrip 1 " + entry.Label);
+                Next();
+                break;
+            case 13:
+                Check(denied == 0, "An order from roundtrip failed");
+                if (results.Count < 7 || World.FindDrone(1).Room?.Native != entry.Native) return;
+                Check(results.Count == 7 && results[4].Contains("navigate 1  to r1") &&
+                    results[5].Contains("navigate 1  to " + entry.Label) && results[6].Contains("gather 1 list"),
+                    "Parameterized alias ran out of order");
+                if (Together("roundtrip")) Finish("PASS");
                 break;
         }
     }
@@ -303,7 +341,7 @@ public sealed partial class Probe
                 break;
             case 25:
                 if (results.Count < 12 || !Together("stopped")) return;
-                if (index == count - 1) Issue("close " + bay.Label);
+                if (index == count - 1) Issue(bay.Label);
                 Next();
                 break;
             case 26:
@@ -320,7 +358,7 @@ public sealed partial class Probe
                 break;
             case 28:
                 if (results.Count < 14 || inner.State != DoorState.Open || !Together("door-open")) return;
-                if (pilot) Issue("nav 1 " + inner.Label);
+                if (pilot) Issue("nav 1 " + inner.Label + "; gather 1 list");
                 Next();
                 break;
             case 29:

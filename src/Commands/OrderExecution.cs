@@ -41,7 +41,7 @@ namespace CoopPlay
 
         public static void Apply(Session game, int slot, PilotInput input)
         {
-            if (!game.Hosting) return;
+            if (!game.Hosting || QueuedOrder.Defer(game, slot, input)) return;
             response = null;
             ActionResult result;
             var replies = new List<WorldEvent>();
@@ -87,11 +87,18 @@ namespace CoopPlay
 
         static ActionResult DoorOrder(PilotInput input)
         {
+            var selected = input.Option == Option.All ? null : Door(input.Target);
+            // Evaluate each toggle against the host's current state, even for
+            // mixed open/closed lists and consecutive commands in one alias.
+            if (input.Command == Order.Toggle)
+            {
+                if (selected == null || input.Option != Option.Default) return invalid;
+                input.Command = selected.State == DoorState.Open ? Order.Close : Order.Open;
+            }
             bool open = input.Command == Order.Open;
             // The native command parser exempts the airlock attached to our ship.
             // Shared orders call the door API directly, including room and label shortcuts.
-            if (input.Command == Order.Close && HazardFrame.CloseDisabled &&
-                (input.Option == Option.All || Door(input.Target)?.IsDocked != true))
+            if (input.Command == Order.Close && HazardFrame.CloseDisabled && selected?.IsDocked != true)
                 return ActionResult.Reject("'close' is a corrupted command.");
             if (input.Option == Option.All && input.Command != Order.Dock)
             {
@@ -105,7 +112,6 @@ namespace CoopPlay
                 response = changed + " doors changed";
                 return ActionResult.Success;
             }
-            var selected = Door(input.Target);
             if (selected == null || input.Option != Option.Default && !(open && input.Option == Option.Confirm)) return invalid;
             response = selected.Label;
             if (input.Command == Order.Dock) return selected.Dock();
@@ -224,7 +230,7 @@ namespace CoopPlay
             if (!input.NeedsDrone)
             {
                 if (input.OrderDrone != 0 || input.Command == Order.None) return invalid;
-                if (input.Command == Order.Open || input.Command == Order.Close || input.Command == Order.Dock)
+                if (input.Command == Order.Open || input.Command == Order.Close || input.Command == Order.Toggle || input.Command == Order.Dock)
                     return DoorOrder(input);
                 return input.Command >= Order.Remote ? SystemOrder(input) : Security(input);
             }
@@ -241,16 +247,22 @@ namespace CoopPlay
             {
                 if (action != Option.Default) return invalid;
                 RoomHandle target;
+                string destination;
                 if (input.Command == Order.NavigateDoor)
                 {
                     var door = Door(input.Target);
                     if (door == null || drone.Room == null ||
                         !Array.Exists(door.Rooms, r => r.Native == drone.Room.Native)) return invalid;
                     target = Array.Find(door.Rooms, r => r.Native != drone.Room.Native);
+                    destination = door.Label;
                 }
-                else target = Room(input.Target);
+                else
+                {
+                    target = Room(input.Target);
+                    destination = target?.Label;
+                }
                 if (target == null) return invalid;
-                response = "to " + target.Label;
+                response = "to " + destination;
                 return drone.Navigate(target);
             }
             if (input.Command == Order.Swap || input.Command == Order.Loot) return Transfer(input, drone.Native);

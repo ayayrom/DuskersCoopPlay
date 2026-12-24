@@ -10,7 +10,7 @@ namespace CoopPlay
     {
         static readonly Dictionary<string, Order> names = new Dictionary<string, Order> {
             { "navigate", Order.Navigate }, { "nav", Order.Navigate }, { "stop", Order.Stop },
-            { "open", Order.Open }, { "close", Order.Close }, { "dock", Order.Dock },
+            { "open", Order.Open }, { "close", Order.Close }, { "toggle", Order.Toggle }, { "dock", Order.Dock },
             { "gather", Order.Gather }, { "tow", Order.Tow }, { "loot", Order.Loot },
             { "salvage", Order.Loot }, { "swap", Order.Swap }, { "generator", Order.Generator },
             { "scan", Order.Scan }, { "motion", Order.Motion }, { "shield", Order.Shield },
@@ -82,14 +82,14 @@ namespace CoopPlay
                 verb = verb.Substring(0, verb.Length - 3);
                 words = new[] { verb, "all" };
             }
+            int firstDoor = 1;
             if (!names.TryGetValue(verb, out var order))
             {
-                var shortcut = World.FindDoor(verb);
-                if (shortcut == null)
+                if (World.FindDoor(verb) == null)
                     return session.Hosting ? null : "Unknown or host-only command. Type coop for shared controls.";
-                order = shortcut.State == DoorState.Open ? Order.Close : Order.Open;
-                words = words.Length == 2 && words[1] == "confirm" ? new[] { "open", verb, "confirm" } :
-                    words.Length == 1 ? new[] { "door", verb } : new string[0];
+                // Vanilla treats a list of door and airlock labels as one toggle command.
+                order = Order.Toggle;
+                firstDoor = 0;
             }
             if (order == Order.Reroute)
             {
@@ -128,20 +128,22 @@ namespace CoopPlay
                 }
                 return null;
             }
-            if (order == Order.Open || order == Order.Close || order == Order.Dock)
+            if (order == Order.Open || order == Order.Close || order == Order.Toggle || order == Order.Dock)
             {
-                if (words.Length < 2) return "Specify a door or airlock.";
+                if (words.Length <= firstDoor) return "Specify a door or airlock.";
                 bool confirm = words[words.Length - 1] == "confirm";
-                if (words.Length == 2 && words[1] == "all" && order != Order.Dock)
+                bool group = order == Order.Open || order == Order.Close;
+                if (words.Length == 2 && words[1] == "all" && group)
                 {
                     requests.Add(new PilotInput { Command = order, Option = Option.All });
                     return null;
                 }
-                if (confirm && (words.Length != 3 || order != Order.Open)) return "Confirm one door at a time.";
-                for (int i = 1; i < words.Length - (confirm ? 1 : 0); i++)
+                if (confirm && order == Order.Toggle) order = Order.Open;
+                if (confirm && (words.Length != firstDoor + 2 || order != Order.Open)) return "Confirm one door at a time.";
+                for (int i = firstDoor; i < words.Length - (confirm ? 1 : 0); i++)
                 {
                     var room = World.FindRoom(words[i]);
-                    if (room != null && order != Order.Dock && words.Length == 2)
+                    if (room != null && group && words.Length == 2)
                     {
                         foreach (var adjacent in room.Doors)
                             if (!adjacent.IsAirlock && (order != Order.Open || !adjacent.ExposesVacuum))
@@ -152,7 +154,8 @@ namespace CoopPlay
                     if (door == null || order == Order.Dock && (!door.IsAirlock || words.Length != 2)) return "Invalid door.";
                     int id = DoorIndex(door);
                     if (id < 0 || requests.Exists(v => v.Target == id)) return "Unknown or repeated door.";
-                    if (order == Order.Open && door.ExposesVacuum && !confirm)
+                    if ((order == Order.Open || order == Order.Toggle && door.State != DoorState.Open) &&
+                        door.ExposesVacuum && !confirm)
                         return "Vacuum risk. To confirm, type open " + door.Label + " confirm";
                     requests.Add(new PilotInput { Command = order, Target = id,
                         Option = confirm ? Option.Confirm : Option.Default });
