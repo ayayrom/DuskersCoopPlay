@@ -40,12 +40,15 @@ void InstallProbe(string plugins, string build)
         File.Copy(Path.Combine(build, file), Path.Combine(plugins, file), true);
 }
 
+string VanillaAliases(string root) => $"vanilla{Path.GetFileName(root)}=info\nsharedcheck=info\nbegin=status\n";
+
 void Prepare(string scratch)
 {
     string copy = Path.Combine(scratch, "game");
     string profile = Path.Combine(scratch, "Duskers");
     Directory.CreateDirectory(profile);
     File.WriteAllText(Path.Combine(profile, "gamesave.txt"), "sentinel");
+    if (args.Contains("--aliases")) File.WriteAllText(Path.Combine(profile, "alias.txt"), VanillaAliases(scratch));
 
     void Copy(string relative)
     {
@@ -203,8 +206,10 @@ void Play(string scenario, int seconds)
         foreach (string root in roots)
         {
             string profile = Path.Combine(root, "Duskers");
+            bool aliases = args.Contains("--aliases");
             if (File.ReadAllText(Path.Combine(profile, "gamesave.txt")) != "sentinel" ||
-                Directory.GetFileSystemEntries(profile).Length != 1)
+                Directory.GetFileSystemEntries(profile).Length != (aliases ? 2 : 1) ||
+                aliases && File.ReadAllText(Path.Combine(profile, "alias.txt")) != VanillaAliases(root))
                 throw new IOException("Unexpected vanilla write in " + root);
             string log = File.ReadAllText(Path.Combine(root, "game", "BepInEx", "LogOutput.log"));
             if (log.Contains("[Error") || log.Contains("[Warning:  CoopPlay") || log.Contains("[Fatal"))
@@ -254,7 +259,7 @@ else
 {
     string[] scenarios = { "lobby", "mission", "travel", "fleet", "campaign", "motion", "queue", "world", "hazards", "systems", "chat", "legacy", "abilities", "security", "solder", "decontaminate", "overload", "transport", "late", "migration", "transfers", "restart", "loss", "save-loss", "travel-loss", "combat",
         "equipment", "galaxy", "ending", "offline", "impaired", "recovery", "catchup", "soak", "terminal",
-        "cameras", "solo-cameras", "profile" };
+        "cameras", "solo-cameras", "profile", "aliases" };
     var chosen = scenarios.SingleOrDefault(name => args.Contains("--" + name)) ?? "lobby";
     Play(chosen, chosen == "soak" ? 3900 : chosen == "ending" ? 480 : chosen.EndsWith("cameras") ? 320 : 240);
 }

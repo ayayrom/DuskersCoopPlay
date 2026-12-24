@@ -34,6 +34,7 @@ namespace CoopPlay
             try
             {
                 profile = SessionProfile.Open(owner, "CoopPlay", slot);
+                CampaignAliases.Load();
                 generation = Determinism.Begin(owner, seed);
                 if (resume != null)
                 {
@@ -80,6 +81,8 @@ namespace CoopPlay
             generation?.Dispose();
             generation = null;
             previous?.Dispose();
+            // CommandHelper caches aliases across profile switches.
+            if (previous != null && !previous.IsActive) CommandHelper.ReloadAliasFile(false);
         }
     }
 }

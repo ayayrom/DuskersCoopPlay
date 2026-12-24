@@ -265,6 +265,7 @@ public sealed partial class Probe : BaseUnityPlugin
             else if (scenario == "catchup") CatchUpTest();
             else if (scenario == "impaired" || scenario == "recovery") Recovery();
             else if (scenario == "terminal") TerminalTest();
+            else if (scenario == "aliases") AliasTest();
             else if (scenario == "queue") QueueTest();
             else if (Together("finish")) Finish("PASS");
         }
@@ -299,6 +300,8 @@ public sealed partial class Probe : BaseUnityPlugin
                 InstallHooks();
                 new Harmony("test.coopplay.loading").PatchAll(typeof(Loading));
                 if (scenario == "ending") GameSaveFile.Save("COOP_VERIFY_PROFILE", 7351);
+                if (scenario == "aliases")
+                    File.AppendAllText(GameFileHelper.AliasFullPath(), "\nmoddedplayer" + index + "=status\nsharedcheck=time\n");
                 plugin = FindObjectOfType<CoopPlay.Plugin>();
                 Check(plugin != null && Simulation.Controller == "ayayrom.duskers.coopplay" && !Simulation.Faulted,
                     "CoopPlay simulation controller missing");

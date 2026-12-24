@@ -39,6 +39,10 @@ public sealed partial class Probe
             string actual = SaveKey();
             Check(actual == expected, "Resume differs from save " + actual + " expected " + expected);
             Check(CampaignSlot.List().Length == (Host ? 1 : 0), "Guest save advertised");
+            Check(File.Exists(GameFileHelper.AliasFullPath()), "Missing alias file after resume");
+            if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable("COOP_TEST_SAVE_BUILD")))
+                Check(CommandHelper.GetAliasCommands().Exists(a => a.CommandName == "savedcheck") == Host,
+                    "Resumed aliases did not match the local campaign");
             if (!Together("resumed", actual)) return;
             Log("Resumed " + actual);
             Finish("PASS");
@@ -95,6 +99,7 @@ public sealed partial class Probe
             case 8:
                 if (Campaign.DaysAlive <= 0 || Time.realtimeSinceStartup - started < 1) return;
                 if (!Together("state", SaveKey())) return;
+                if (Host) File.AppendAllText(GameFileHelper.AliasFullPath(), "\nsavedcheck=status\n");
                 Log("Saved " + SaveKey());
                 Finish("PASS");
                 break;

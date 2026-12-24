@@ -3,6 +3,8 @@
 The development build uses protocol 19 and requires DuskersAPI 1.1.0. The
 command coverage below identifies the builds on which it was recorded.
 
+Type `alias` in a mission to edit your local shortcuts. When a co-op campaign has no `alias.txt`, CoopPlay imports your vanilla and modded aliases. If names overlap, custom modded aliases take priority, followed by vanilla aliases and then unchanged modded defaults. Edits stay in your local campaign folder. Resuming keeps that file intact.
+
 The lobby probe enumerates all 38 groups in the native command library, including providers that are absent from a starting fleet. Names below are case insensitive. The host resolves every shared reference in the current ship and checks the pilot revision. The network suite round-trips each order and rejects truncated requests. The abilities test also sent all 41 nonempty orders from a guest with an invalid drone selector. Only the sender saw the rejections. This checks authorization and input shape separately from the successful commands listed below.
 
 | Native name or shortcut | Authority and form | Local game evidence |

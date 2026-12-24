@@ -72,6 +72,8 @@ namespace CoopPlay
             var words = (text ?? "").Trim().ToLowerInvariant().Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
             if (words.Length == 0) return null;
             string verb = words[0];
+            if (verb == "alias" && words.Length == 1 && !CampaignAliases.CanEdit())
+                return "Cannot edit the co-op alias.txt. Check that the file exists, is writable and is not locked.";
             if (verb == "help" || verb == "clear" || verb == "alias" || verb == "list" ||
                 verb == "info" || verb == "status" || verb == "time" || verb == "degauss") return null;
             if (verb == "openall" || verb == "closeall")

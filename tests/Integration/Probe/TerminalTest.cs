@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using CoopPlay;
 using DuskersAPI;
+using HarmonyLib;
 using UnityEngine;
 
 public sealed partial class Probe
@@ -12,6 +14,63 @@ public sealed partial class Probe
     int[] pickupIds;
     int denied;
     bool sawRoute;
+
+    void AliasTest()
+    {
+        Check(Session != null && !Session.Reconnecting, "Disconnected during alias edit");
+        const string alias = "mycheck=status";
+        switch (step)
+        {
+            case 7:
+                if (index > 0 && !Seen("aliases", index - 1))
+                {
+                    Check(!AliasUI.Instance.IsShowing, "Another player's editor opened here");
+                    return;
+                }
+                if (!Terminal.Available || Controls.Focus != InputLayer.Mission) return;
+                using (File.Open(GameFileHelper.AliasFullPath(), FileMode.Open, FileAccess.Read, FileShare.None))
+                    Check(Aliases.OpenEditor().Status == ActionStatus.Cancelled && !AliasUI.Instance.IsShowing &&
+                        Terminal.Available, "Locked alias file trapped the terminal");
+                Ok(Aliases.OpenEditor());
+                Next();
+                break;
+            case 8:
+                var field = AliasUI.Instance.inputField;
+                Check(AliasUI.Instance.IsShowing && Controls.Focus == InputLayer.Text && !Terminal.Available,
+                    "Alias editor did not capture input");
+                Check(field.text.Contains("vanillaplayer" + index + "=info") &&
+                    field.text.Contains("moddedplayer" + index + "=status") &&
+                    field.text.Contains("sharedcheck=time") && !field.text.Contains("sharedcheck=info") &&
+                    field.text.Contains("begin=status"), "Local aliases or override precedence missing: " + field.text);
+                Check(Array.Exists(Aliases.Player, a => a.CommandName == "vanillaplayer" + index),
+                    "Imported alias missing from the command cache");
+                Check(!field.text.Contains(alias), "Another player's alias leaked");
+                field.text += "\n" + alias;
+                AccessTools.Method(typeof(InputFieldFileEditor), "SaveAndClose").Invoke(field, new object[] { false });
+                Check(!AliasUI.Instance.IsShowing, "Alias editor did not close after saving");
+                Next();
+                break;
+            case 9:
+                if (!Terminal.Available || Controls.Focus != InputLayer.Mission) return;
+                Check(!File.ReadAllText(Path.Combine(ModdedRun.RootDirectory, "alias.txt")).Contains(alias),
+                    "Co-op edit changed the solo profile");
+                Ok(Aliases.OpenEditor());
+                Check(AliasUI.Instance.inputField.text.Contains(alias), "Saved alias missing");
+                DungeonManager.Instance.CloseAliasWindow();
+                Next();
+                break;
+            case 10:
+                if (!Terminal.Available || Controls.Focus != InputLayer.Mission) return;
+                if (!Seen("aliases", index))
+                {
+                    int uses = Terminal.Uses("status");
+                    Ok(Terminal.Execute("begin"));
+                    Check(Terminal.Uses("status") > uses, "Imported vanilla alias did not execute");
+                }
+                if (Together("aliases")) Finish("PASS");
+                break;
+        }
+    }
 
     static void Issue(string line, bool send = true)
     {
