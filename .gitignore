@@ -1,3 +1,5 @@
 bin/
 obj/
 *.user
+game-client.ini
+ayayrom.duskers.coopplay.cfg

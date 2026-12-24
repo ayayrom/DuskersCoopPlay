@@ -9,9 +9,16 @@ internal static class EosPreflight
         if (!ok) throw new InvalidDataException(message);
     }
 
-    internal static void Run(string root)
+    internal static void Run(string root, bool packaged = false)
     {
-        using (var relay = EosProcess.Preflight(root))
+        // Only the isolated Unity fixture may use a placeholder game client.
+        CheckEndpoint(root, true, packaged);
+        if (packaged) CheckEndpoint(root, false, true);
+    }
+
+    static void CheckEndpoint(string root, bool host, bool packaged)
+    {
+        using (var relay = EosProcess.Preflight(root, host, packaged))
         {
             // Cross the pipe buffer and batch boundaries. Reuse the same array
             // as RelayTransport does and verify that no frame gets overwritten.

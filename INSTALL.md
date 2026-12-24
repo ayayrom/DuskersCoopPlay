@@ -5,6 +5,10 @@
 3. Extract `BepInEx/` and `CoopPlayEOS/` beside `Duskers.exe`. Keep one copy each of CoopPlay, DuskersAPI and the matching profile patcher. The helper includes its own x64 runtime.
 4. Use the same CoopPlay build and gameplay mods on each machine. Open **Online Play** with **F9** at the main menu. Use **F10** if another mod has taken F9.
 
-LAN play works without an Epic account or a client configuration. For private sessions, obtain the correct EOS game client configuration from the deployment owner and save it as `BepInEx/config/ayayrom.duskers.coopplay.cfg`. Public releases omit this file. Keep it private. See [private play deployment](https://github.com/ayayrom/DuskersCoopPlay/blob/main/native/README.md).
+## Play online
+
+Private online is the default. No Epic account or separate configuration is required. The host presses **H**, then **P** to copy the lobby code. Guests press **J** and enter the code. Use **L** for LAN instead.
+
+If the game reports missing or damaged online files, extract the entire `CoopPlayEOS/` folder from this ZIP beside `Duskers.exe`. CoopPlay uses the included game client automatically, even if a previous version left an empty settings file.
 
 Use `coop net` for connection information. See `COMMANDS.md` for orders and permissions. Back up your modded profile before upgrading.

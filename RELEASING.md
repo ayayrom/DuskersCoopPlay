@@ -16,31 +16,35 @@ on `main` and leave the publish box unchecked. To publish the current
 untagged version, check the box. Existing releases are left alone.
 Review any existing tag or draft before retrying.
 
-## Build inputs
+## Release environment
 
-The commit pinned in the `release` job selects both the shared DuskersAPI
-workflow and the API source bundled with CoopPlay. Update the full commit
-hash there when upgrading the bundled API. Preview the change before
-bumping CoopPlay.
+The `package` job in [network-tests.yml](.github/workflows/network-tests.yml) pins both the DuskersAPI commit and the compiler inputs. The `release` environment allows only `main`. Pull requests run the headless tests without these inputs.
 
-The `release` environment allows only `main`. Its `DUSKERS_INPUTS_KEY`
-deploy key grants read-only access to a pinned private checkout of compiler
-references and EOS build files. Pull requests run the headless tests
-without access to that environment. Public builds include the self-contained
-Windows x64 helper and omit EOS client configuration. See [INSTALL.md](INSTALL.md).
+Set these two GitHub Actions secrets in the repository’s **release** environment.
+
+| Secret | Value |
+| --- | --- |
+| `DUSKERS_INPUTS_KEY` | Read-only deploy key for the pinned private compiler references and SDK files. Used only at checkout. |
+| `COOPPLAY_EOS_GAME_CLIENT` | The complete [game client INI](native/README.md#game-client-for-windows-releases), including the `[EOS]` header. The five client values ship to every player. |
+
+**Treat the game client as public.** Use an untrusted player client authorized for distribution. Never use trusted server credentials, administrative credentials or personal tokens. Check the policy in the Epic Developer Portal before provisioning or rotating the game client.
+
+To set the secret once from a reviewed, game-client-only file in PowerShell, run
+
+```powershell
+Get-Content -LiteralPath .\game-client.ini -Raw | gh secret set COOPPLAY_EOS_GAME_CLIENT --repo ayayrom/DuskersCoopPlay --env release
+```
+
+The workflow passes the INI to the packager through a temporary file. A missing or invalid client stops packaging. The ZIP contains `CoopPlayEOS/game-client.ini` and leaves player settings in `BepInEx/config/` alone. The extracted host and guest must initialize EOS and pass the offline relay check before publishing. This check skips device login and live lobbies.
 
 ## Package locally
 
-On 64-bit Windows, use the .NET 10 SDK with Duskers, BepInEx 5 x86 and a
-sibling DuskersAPI checkout. Set `DUSKERS_GAME_DIR` to your game directory
-and `EosSdkRoot` to the EOS C# SDK directory containing `Source` and `Bin`.
-Alternatively, point `EosBindingsDir` at the prepared EOS build files.
+On 64-bit Windows, use the .NET 10 SDK with Duskers, BepInEx 5 x86 and a sibling DuskersAPI checkout. Set `DUSKERS_GAME_DIR` to your game directory and `EosSdkRoot` to the EOS C# SDK directory containing `Source` and `Bin`. Alternatively, point `EosBindingsDir` at the prepared EOS build files.
 
-Run `dotnet run --project tools/PackageWindows -c Release` from the repository
-root. This replaces `Package-Windows.ps1`. Find the public ZIP and checksums
-in `bin/Release/Platforms/<version>/`.
+For the same public package as GitHub Actions, run
 
-For a private local build only, append `-- --client-config <path-to-config>`.
-The resulting archive contains credentials. Keep it under
-`bin/Release/Private/<version>/` and never upload it to GitHub. This option is
-disabled in GitHub Actions.
+```powershell
+dotnet run --project tools/PackageWindows -c Release -- --public-game-client .\game-client.ini
+```
+
+Find the ZIP and checksums in `bin/Release/Platforms/<version>/`. For a private deployment, use `--client-config <path-to-config>` in place of `--public-game-client .\game-client.ini`. Private builds stay in `bin/Release/Private/<version>/` and are disabled in GitHub Actions.

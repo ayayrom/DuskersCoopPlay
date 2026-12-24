@@ -26,11 +26,13 @@ namespace CoopPlay
         public IntPtr Owner { get; private set; }
 
         public EosProcess(string root, bool host, string code, Func<string, string> setting)
-            : this(root, host, code, EosConfig.Load(code, setting), false) { }
+            : this(root, host, code, setting, false) { }
 
-        EosProcess(string root, bool host, string code, string[] config, bool check)
+        EosProcess(string root, bool host, string code, Func<string, string> setting, bool check)
         {
-            string directory = Path.Combine(root, "CoopPlayEOS");
+            code = JoinCode.Require(code);
+            var config = EosConfig.Load(root, setting);
+            string directory = Path.Combine(root, EosConfig.DirectoryName);
             string path = Path.Combine(directory, "CoopPlay.EosHost.exe");
             if (!File.Exists(path)) throw new IOException("Install the CoopPlayEOS folder beside Duskers.exe.");
             string runtime = Path.Combine(Path.Combine(directory, "runtime"), "dotnet.exe");
@@ -44,8 +46,9 @@ namespace CoopPlay
             worker.Start();
         }
 
-        internal static EosProcess Preflight(string root) => new EosProcess(root, true, new string('A', 20),
-            Array.ConvertAll(EosConfig.Keys, key => new string('a', 32)), true);
+        internal static EosProcess Preflight(string root, bool host, bool packaged) =>
+            new EosProcess(root, host, new string('A', 20), _ => packaged
+                ? throw new InvalidDataException("Missing packaged EOS game client.") : new string('a', 32), true);
 
         void Run(bool host, string code, string[] config, bool check)
         {

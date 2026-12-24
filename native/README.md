@@ -22,11 +22,11 @@ The Windows helper now permits EOS lobby ownership transfers. It reports authent
 
 The plugin uses the C bridge in this directory on non-Windows systems. Use CMake with `-DEOS_SDK=/path/to/SDK` and a matching native C SDK with `Include`, `Lib` and `Bin`. Build for the game process architecture. Place the bridge and EOS shared library on the game's loader path. This legacy bridge lacks the new membership and migration features. Use matching Windows helpers for private sessions with this version.
 
-## Configure
+## Game client for Windows releases
 
-Use a dedicated EOS product, sandbox and deployment shared by the Steam and Epic installations. Configure a game client policy for Connect, lobbies and P2P. Use only credentials intended for distribution in a game client. Keep developer accounts and administrative service credentials out of the game and source control.
+The release maintainer sets up one dedicated EOS product, sandbox and deployment shared by Steam and Epic players. Use a player client with **User required** and the permissions needed for Connect device identity, lobbies and P2P. Check [Epic’s client policy guide](https://dev.epicgames.com/docs/epic-online-services/eos-fundamentals/client-and-client-policy/client-policy-guide). Never distribute a client with a trusted server policy.
 
-Start the plugin once to create `BepInEx/config/ayayrom.duskers.coopplay.cfg`. With the game closed, set the five values in the `[EOS]` section.
+Save the following as `game-client.ini` outside source control and supply it to the [release environment or local packager](../RELEASING.md#release-environment). All five fields are visible to anyone who downloads the build.
 
 ```ini
 [EOS]
@@ -36,6 +36,8 @@ DeploymentId =
 ClientId =
 ClientSecret =
 ```
+
+The plugin loads the complete deployment from `CoopPlayEOS/game-client.ini` for hosting and joining. An unpackaged developer build without this file can use the same section in `BepInEx/config/ayayrom.duskers.coopplay.cfg`. A malformed bundle stops the connection before the plugin starts the helper.
 
 The bridge uses [Connect device identity](https://dev.epicgames.com/docs/epic-online-services/eos-fundamentals/connect-interface/connect-reference), so use distinct devices for the live test. The code is an 80-bit random lobby ID. [Join via presence](https://dev.epicgames.com/docs/epic-online-services/multiplayer/lobbies-and-sessions/security-considerations) keeps it out of general searches. Presence publishing is disabled. Anyone with the code can occupy a lobby seat before the session password check. Share it privately.
 

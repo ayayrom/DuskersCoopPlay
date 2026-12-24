@@ -23,8 +23,8 @@ namespace CoopPlay
 
         void Awake()
         {
-            foreach (string name in EosConfig.Keys)
-                Setting(name);
+            if (!File.Exists(EosConfig.BundledPath(Paths.GameRootPath)))
+                foreach (string name in EosConfig.Keys) Setting(name);
             mod = Mods.Register(this, "ayayrom", "Online co-op", start: Initialize);
         }
 
@@ -117,8 +117,7 @@ namespace CoopPlay
                 }
                 else
                 {
-                    code = hosting ? JoinCode.Generate() : JoinCode.Parse(code) ??
-                        throw new ArgumentException("Enter the 20-character lobby code.");
+                    code = hosting ? JoinCode.Generate() : JoinCode.Require(code);
                     var relay = CreateRelay(hosting, code);
                     session = new Session(hosting, new RelayTransport(hosting, relay, now), playerName, password, now);
                 }

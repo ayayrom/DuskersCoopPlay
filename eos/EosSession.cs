@@ -56,7 +56,8 @@ namespace CoopPlay
             var init = new InitializeOptions { ProductName = "CoopPlay", ProductVersion = BuildVersion.Number };
             Require(PlatformInterface.Initialize(ref init), "Initialize EOS");
             initialized = true;
-            platform = PlatformInterface.Create(ref options) ?? throw new IOException("Check EOS product configuration.");
+            platform = PlatformInterface.Create(ref options) ??
+                throw new IOException("Online service failed to start. Reinstall CoopPlayEOS from the Windows ZIP.");
             p2p = platform.GetP2PInterface() ?? throw new IOException("EOS P2P unavailable.");
             lobby = platform.GetLobbyInterface() ?? throw new IOException("EOS lobbies unavailable.");
             connect = platform.GetConnectInterface() ?? throw new IOException("EOS Connect unavailable.");

@@ -36,8 +36,41 @@ internal static class RelayTests
         if (!condition) throw new Exception("Relay assertion failed.");
     }
 
+    static void GameClient()
+    {
+        var expected = EosConfig.Keys.Select((_, i) => "sample-" + i.ToString("D25")).ToArray();
+        var entries = EosConfig.Keys.Select((key, i) => $"{key} = {expected[i]}").Reverse().ToArray();
+        string ini = "[EOS]\r\n" + string.Join("\r\n", entries);
+        string anotherSection = "[Local]\nProductId = ignored\n";
+        Check(EosConfig.Parse(anotherSection + ini).SequenceEqual(expected));
+        foreach (var invalid in new[] { "", ini.Replace(expected[2], ""), ini + "\n" + entries[0],
+            ini + "\n[EOS]", ini.Replace("[EOS]", "[Local]"), ini.Replace(expected[3], "bad value"),
+            ini + "\nOtherSecret = unrelated" })
+        {
+            try { EosConfig.Parse(invalid); throw new Exception("Invalid game client accepted."); }
+            catch (InvalidDataException e) { Check(!e.Message.Contains("sample-") && !e.Message.Contains("unrelated")); }
+        }
+
+        var root = Directory.CreateTempSubdirectory("CoopPlay-client-");
+        try
+        {
+            root.CreateSubdirectory(EosConfig.DirectoryName);
+            string path = EosConfig.BundledPath(root.FullName);
+            Check(EosConfig.Load(root.FullName, key => "old-" + key)[0] == "old-ProductId");
+            File.WriteAllText(path, ini);
+            Check(EosConfig.Load(root.FullName, _ => throw new Exception("Consulted the player profile.")).SequenceEqual(expected));
+            Check(EosConfig.Load(root.FullName, _ => "stale").SequenceEqual(expected));
+            Check(!Directory.Exists(Path.Combine(root.FullName, "BepInEx")));
+            File.WriteAllText(path, ini.Replace(expected[4], ""));
+            try { EosConfig.Load(root.FullName, _ => "stale"); throw new Exception("Mixed two game clients."); }
+            catch (IOException e) { Check(e.Message.Contains("CoopPlayEOS") && !e.Message.Contains("ClientSecret")); }
+        }
+        finally { root.Delete(true); }
+    }
+
     public static void Run()
     {
+        GameClient();
         string code = JoinCode.Generate();
         Check(JoinCode.Parse(" " + code.ToLowerInvariant() + " ") == code);
         Check(JoinCode.Parse("127.0.0.1") == null);
@@ -46,8 +79,8 @@ internal static class RelayTests
         try { new EosNative(true, code, _ => ""); throw new Exception("Missing EOS configuration accepted."); }
         catch (IOException) { }
 
-        try { new EosProcess("", true, code, _ => ""); throw new Exception("Missing EOS configuration accepted."); }
-        catch (IOException e) { Check(e.Message.Contains("ProductId")); }
+        try { new EosProcess(Path.GetRandomFileName(), true, code, _ => ""); throw new Exception("Missing EOS configuration accepted."); }
+        catch (IOException e) { Check(e.Message.Contains("CoopPlayEOS")); }
         try { new EosProcess(Path.GetRandomFileName(), true, code, _ => "configured"); throw new Exception("Missing helper accepted."); }
         catch (IOException e) { Check(e.Message.Contains("CoopPlayEOS")); }
 

@@ -32,14 +32,185 @@ jobs:
       - name: Run the headless network checks
         run: dotnet run --project tests/NetworkTests.csproj --configuration Release
 
-  # Keep the release workflow and the bundled DuskersAPI at the same revision.
-  release:
-    if: github.repository == 'ayayrom/DuskersCoopPlay' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+  # The shared API workflow cannot supply the game client required by CoopPlay.
+  plan:
     needs: test
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
+      github.repository == 'ayayrom/DuskersCoopPlay'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      publish: ${{ steps.version.outputs.publish }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Compare versions across the entire push
+        id: version
+        shell: python3 {0}
+        env:
+          BEFORE: ${{ github.event.before }}
+          PUBLISH_CURRENT: ${{ inputs.publish_current }}
+        run: |
+          import os, re, subprocess, sys
+          from pathlib import Path
+          from xml.etree import ElementTree
+
+          def version(xml):
+              node, = ElementTree.fromstring(xml).findall("./PropertyGroup/Version")
+              value = (node.text or "").strip()
+              if not re.fullmatch(r"(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}", value):
+                  sys.exit("Expected a single major.minor.patch version")
+              return tuple(map(int, value.split(".")))
+
+          path = "CoopPlay.csproj"
+          current = version(Path(path).read_bytes())
+          push = os.environ["GITHUB_EVENT_NAME"] == "push"
+          if push:
+              previous = version(subprocess.check_output(["git", "show", os.environ["BEFORE"] + ":" + path]))
+              if current == previous:
+                  print("Version unchanged. Skipping release.")
+                  sys.exit(0)
+              if current < previous:
+                  sys.exit("Version decreased. Refusing to publish.")
+          tag = ".".join(map(str, current))
+          publish = push or os.environ["PUBLISH_CURRENT"] == "true"
+          print("Release" if publish else "Preview", tag, "at", os.environ["GITHUB_SHA"])
+          with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+              print(f"version={tag}", file=out)
+              print(f"publish={str(publish).lower()}", file=out)
+
+  package:
+    needs: plan
+    if: needs.plan.outputs.version != ''
+    runs-on: windows-latest
+    environment: release
+    timeout-minutes: 15
+    outputs:
+      artifact: ${{ steps.upload.outputs.artifact-id }}
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+      DUSKERS_GAME_DIR: ${{ github.workspace }}/BuildInputs/references
+      API_COMMIT: 6c42f3552aab17f133cb90bf31d8cf181a9bf101
+    steps:
+      - name: Require the release environment inputs
+        shell: bash
+        env:
+          HAS_INPUTS_KEY: ${{ secrets.DUSKERS_INPUTS_KEY != '' }}
+          HAS_GAME_CLIENT: ${{ secrets.COOPPLAY_EOS_GAME_CLIENT != '' }}
+        run: |
+          if [[ "$HAS_INPUTS_KEY" != true || "$HAS_GAME_CLIENT" != true ]]; then
+            echo "::error::Set DUSKERS_INPUTS_KEY and COOPPLAY_EOS_GAME_CLIENT in the release environment. See RELEASING.md."
+            exit 1
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ayayrom/DuskersAPI
+          ref: ${{ env.API_COMMIT }}
+          path: DuskersAPI
+          persist-credentials: false
+      - name: Check the API revision
+        shell: bash
+        run: |
+          [[ "$(git -C DuskersAPI rev-parse HEAD)" == "$API_COMMIT" ]]
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          path: CoopPlay
+          persist-credentials: false
+      - name: Fetch private compiler inputs
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ayayrom/DuskersBuildInputs
+          ref: eeb4cbdc5d4f0a15bb0398c840551bc92085e20b
+          ssh-key: ${{ secrets.DUSKERS_INPUTS_KEY }}
+          path: BuildInputs
+          persist-credentials: false
+          sparse-checkout: |
+            references
+            eos
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: '10.0.x'
+      - name: Package with the public game client and check both lobby roles offline
+        working-directory: CoopPlay
+        shell: pwsh
+        env:
+          EosBindingsDir: ${{ github.workspace }}/BuildInputs/eos
+          COOPPLAY_EOS_GAME_CLIENT: ${{ secrets.COOPPLAY_EOS_GAME_CLIENT }}
+        run: |
+          $client = New-TemporaryFile
+          try {
+            [IO.File]::WriteAllText($client.FullName, $env:COOPPLAY_EOS_GAME_CLIENT)
+            $env:COOPPLAY_EOS_GAME_CLIENT = $null
+            dotnet run --project tools/PackageWindows -c Release -- --public-game-client $client.FullName
+            if ($LASTEXITCODE -ne 0) { throw "CoopPlay packaging failed." }
+          } finally {
+            Remove-Item -LiteralPath $client.FullName
+          }
+      - name: Stage only the expected versioned downloads
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir dist
+          src="CoopPlay/bin/Release/Platforms/$VERSION"
+          cp "$src/CoopPlay-$VERSION-Windows.zip" "$src/SHA256SUMS.txt" dist/
+          cd dist
+          sha256sum --check --strict SHA256SUMS.txt
+          sha256sum *.zip >> "$GITHUB_STEP_SUMMARY"
+      - name: Pass verified packages to the publisher
+        id: upload
+        if: needs.plan.outputs.publish == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-${{ github.sha }}-${{ github.run_attempt }}
+          path: dist/
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 3
+
+  publish:
+    needs: [plan, package]
+    if: needs.plan.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: write
-    uses: ayayrom/DuskersAPI/.github/workflows/release.yml@6c42f3552aab17f133cb90bf31d8cf181a9bf101
-    secrets:
-      DUSKERS_INPUTS_KEY: ${{ secrets.DUSKERS_INPUTS_KEY }}
-    with:
-      publish_current: ${{ inputs.publish_current == true }}
+    concurrency: publish-${{ github.repository }}-${{ needs.plan.outputs.version }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.package.outputs.artifact }}
+          merge-multiple: true
+          path: dist
+      - name: Create the tag and release at the tested commit
+        shell: bash
+        working-directory: dist
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: |
+          set -euo pipefail
+          sha256sum --check --strict SHA256SUMS.txt
+          if draft=$(gh release view "$VERSION" --json isDraft --jq .isDraft 2>/dev/null); then
+            if [[ "$draft" == true ]]; then
+              echo "::error::A draft release exists for $VERSION. Review it before retrying."
+              exit 1
+            fi
+            echo "Release $VERSION already exists. Leaving it unchanged."
+            exit 0
+          fi
+          tags=$(gh api "repos/$GH_REPO/git/matching-refs/tags/$VERSION" --jq '.[].ref')
+          if grep -Fxq "refs/tags/$VERSION" <<< "$tags"; then
+            echo "::error::Tag $VERSION already exists. Review it before publishing."
+            exit 1
+          fi
+          title="CoopPlay $VERSION"
+          notes="Requires BepInEx 5 x86. Extract BepInEx and CoopPlayEOS beside Duskers.exe. Open Online Play, press H to host, P to copy the code, or J to join. No EOS setup required. LAN is also available."
+          gh release create "$VERSION" --target "$GITHUB_SHA" --title "$title" \
+            --notes "$notes" --generate-notes -- *.zip SHA256SUMS.txt

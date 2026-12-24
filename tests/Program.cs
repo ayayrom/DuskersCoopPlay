@@ -23,8 +23,8 @@ static int FreePort()
 
 if (args is ["--eos-check", var package])
 {
-    EosPreflight.Run(Path.GetFullPath(package));
-    Console.WriteLine("Extracted EOS helper passed the offline relay and pipe check.");
+    EosPreflight.Run(Path.GetFullPath(package), packaged: true);
+    Console.WriteLine("Packaged host and guest loaded the bundled client and passed the offline relay and pipe checks.");
     return;
 }
 

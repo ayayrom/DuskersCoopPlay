@@ -16,21 +16,9 @@ namespace CoopPlay
                 if (!(c >= '0' && c <= '9' || c >= 'A' && c <= 'F')) return null;
             return value;
         }
-    }
 
-    internal static class EosConfig
-    {
-        public static readonly string[] Keys = { "ProductId", "SandboxId", "DeploymentId", "ClientId", "ClientSecret" };
-
-        public static string[] Load(string code, Func<string, string> setting)
-        {
-            if (JoinCode.Parse(code) == null) throw new ArgumentException("Enter the 20-character lobby code.");
-            return Array.ConvertAll(Keys, key => {
-                var value = setting(key);
-                if (string.IsNullOrEmpty(value)) throw new IOException("Private online play requires EOS " + key + " in the CoopPlay configuration.");
-                return value;
-            });
-        }
+        internal static string Require(string value) =>
+            Parse(value) ?? throw new ArgumentException("Enter the 20-character lobby code.");
     }
 
     // Bind only the small C ABI in native/. EOS structs and callbacks stay
@@ -51,7 +39,8 @@ namespace CoopPlay
 
         public EosNative(bool host, string code, Func<string, string> setting)
         {
-            var config = EosConfig.Load(code, setting);
+            code = JoinCode.Require(code);
+            var config = EosConfig.Load(null, setting);
             try
             {
                 if (CoopOpen(host ? 1 : 0, code, config[0], config[1], config[2], config[3], config[4]) != 1)

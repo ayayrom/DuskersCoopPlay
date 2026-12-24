@@ -14,22 +14,22 @@ Upgrading? Back up your saves and follow the [upgrade instructions](INSTALL.md).
 
 ## Connect
 
-Press **N** to set your name. If you want a password, everyone enters the same one with **W** before connecting.
+### Private online
+
+The Windows ZIP for 0.12.1 and later includes everything needed for lobby codes. Open **Online Play** on each PC. Private online is selected by default. You can leave your name and password unchanged.
+
+- **Host** — Press **H** to create the lobby, then **P** to copy the code. Share it privately with your crew.
+- **Guests** — Press **J** and enter the 20-character code.
+
+CoopPlay signs in automatically on each device. There’s no Epic account, configuration file or port forwarding to set up. **N** changes your name. For a password, everyone enters the same one with **W** before connecting.
 
 ### LAN or private VPN
 
-LAN works with the public ZIP. Use a trusted network because the connection is unencrypted.
+LAN works independently of the online service. Use a trusted network because the connection is unencrypted.
 
 1. Press **L** to switch to **LAN / Direct**.
 2. On every PC, press **A** and enter the host's LAN or VPN IPv4 address. Leave the port at `27835`. The default address `127.0.0.1` only works on the same computer.
 3. The host presses **F5**. Guests press **F6**.
-
-### Private online
-
-Each player needs a private [Epic Online Services configuration file](INSTALL.md). The public ZIP doesn't include it.
-
-- **Host** — Press **H** to create the lobby, then **P** to copy the code. Share it privately with your crew.
-- **Guests** — Press **J** and enter the 20-character code.
 
 ## Start playing
 
