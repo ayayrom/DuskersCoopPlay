@@ -17,6 +17,10 @@ public sealed partial class Probe
     {
         var result = Terminal.Execute(line);
         Log("Console " + line + " -> " + result.Reason);
+        if (result.Status == ActionStatus.Unavailable)
+            Log("Input " + Controls.Focus + " available " + Terminal.Available + " pending characters " +
+                Terminal.InputText.Length + " dialog " + Dialogs.Visible + " overlay " +
+                GlobalSettings.ShowingGameOverlayWindow + " paused " + MissionControl.IsPaused);
         Check(result.Status == ActionStatus.Cancelled && (result.Reason == "Order sent to host." ||
             result.Reason == "Order queued.") == send, "Unexpected console result " + result.Status + " " + result.Reason);
     }
@@ -158,7 +162,12 @@ public sealed partial class Probe
             case 15:
                 if (!Seen("pile", index) && !PilesReady(one)) return;
                 if (!Together("pile")) return;
-                if (pilot) Issue("gather 1");
+                if (pilot)
+                {
+                    Check(!Dialogs.Visible && !GameSaveFile.Get("WS_DIS_GEN", false),
+                        "Replica replayed the generator disconnect tutorial");
+                    Issue("gather 1");
+                }
                 Next();
                 break;
             case 16:
@@ -166,7 +175,8 @@ public sealed partial class Probe
                 var stored = ((GathererUpgrade)one.Upgrade(DroneUpgradeType.Gatherer)).LootItems;
                 var items = DungeonManager.Instance.LootItems;
                 Check(one.Scrap == pickupIds.Length && stored.Count == pickupIds.Length &&
-                    Array.TrueForAll(pickupIds, i => items[i].collected && stored.Contains(items[i])),
+                    Array.TrueForAll(pickupIds, i => items[i] != null && items[i].collected &&
+                        items[i].roomLocation == null && !entry.Native.roomItems.Contains(items[i]) && stored.Contains(items[i])),
                     "Missing or duplicate scrap after gathering");
                 if (!Together("scrap", one.Scrap.ToString())) return;
                 Log("Collected " + one.Scrap + " distinct piles with one gather command");

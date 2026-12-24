@@ -6,8 +6,8 @@ using UnityEngine;
 
 namespace CoopPlay
 {
-    [BepInPlugin("ayayrom.duskers.coopplay", "CoopPlay", "0.11.0")]
-    [BepInDependency(DuskersAPI.Plugin.PluginId, "1.0.0")]
+    [BepInPlugin("ayayrom.duskers.coopplay", "CoopPlay", "0.12.0")]
+    [BepInDependency(DuskersAPI.Plugin.PluginId, "1.1.0")]
     public sealed partial class Plugin : BaseUnityPlugin
     {
         ModContext mod;
@@ -26,20 +26,27 @@ namespace CoopPlay
         {
             foreach (string name in EosConfig.Keys)
                 Setting(name);
-            mod = Mods.Register(this, "ayayrom", "Online co-op");
-            Api.Ready.Subscribe(mod, version =>
-            {
-                OnlineRun.Install(mod);
-                mod.Patch(typeof(NativePiloting));
-                mod.Patch(typeof(RemoteSteering));
-                NavigationGuard.Install(mod);
-                Departure.Install(mod);
-                MissionLog.Install(mod);
-                CampaignJournal.Install(mod);
-                Authority.Install(mod);
-                CombatSync.Install(mod);
-                MissionMessages.Install(mod);
-            });
+            mod = Mods.Register(this, "ayayrom", "Online co-op", start: Initialize);
+        }
+
+        // A failed hook invalidates the entire session. ModContext rolls back every
+        // subscription and patch on initialization failure, including Online Play.
+        void Initialize(ModContext owner)
+        {
+            mod = owner;
+            foreach (var feature in new[] { "menus", "console", "mission-control", "generation", "replays",
+                "travel", "weapons", "drones", "session-profiles", "native-actions", "presentation",
+                "guidance", "terminal-output", "boards", "determinism", "multiplayer", "checkpoints" })
+                if (!Api.Supports(feature)) throw new InvalidOperationException("Missing DuskersAPI feature " + feature);
+            Multiplayer.Register(mod);
+            OnlineRun.Install(mod);
+            NavigationGuard.Install(mod);
+            Departure.Install(mod);
+            MissionLog.Install(mod);
+            CampaignJournal.Install(mod);
+            Authority.Install(mod);
+            CombatSync.Install(mod);
+            MissionMessages.Install(mod);
             Terminal.Sending.Subscribe(mod, line =>
             {
                 if (session == null || !World.IsLoaded) return;
@@ -218,8 +225,11 @@ namespace CoopPlay
 
         void Update()
         {
+            if (mod == null || mod.IsDisposed || !mod.IsStarted) return;
             try
             {
+                if (session != null && Simulation.Faulted)
+                    throw new InvalidOperationException("Co-op simulation control failed. See the plugin log.");
                 if (session == null && !launched && GameMenus.Kind == MenuKind.Main && steam.Pending != null &&
                     !Dialogs.Visible)
                 {

@@ -10,6 +10,10 @@ public sealed partial class Probe
     string SaveKey()
     {
         var player = GlobalSettings.GameState.ThePlayer;
+        var ship = player.MyShip.Definition;
+        Check(ship.Key != null && ship.Value != null &&
+            ship.Key.name == UniverseSaveFile.Get("PLAYER", "DEFINITION", "") &&
+            ship.Value.name == UniverseSaveFile.Get("PLAYER", "CLASS", ""), "Wrong saved ship model");
         string state = Session.Seed + "/" + Maps.Galaxy.InternalID + "/" + Maps.CurrentSystem.InternalId + "/" +
             player.CurrentDockedDungeon.InternalId + "/" + player.MyShip.Name + "/" + Balances();
         foreach (var d in Fleet.Members.OrderBy(member => member.DroneNumber))
@@ -65,8 +69,11 @@ public sealed partial class Probe
                 Next();
                 break;
             case 6:
-                if (Session.Editing || Member(1).CurrentHitPoints <= 45 || Cargo.Get(Supply.Scrap) != 22 ||
-                    !Together("guest-repair", FleetKey())) return;
+                // Wait for everyone to verify the repair before the scanner edit can
+                // change the fleet underneath a slower observer.
+                if (!Seen("repair-confirmed", index) && (Session.Editing || Member(1).CurrentHitPoints <= 45 ||
+                    Cargo.Get(Supply.Scrap) != 22 || !Together("guest-repair", FleetKey()))) return;
+                if (!Together("repair-confirmed")) return;
                 if (index == 1)
                 {
                     var scanner = Cargo.Items.OfType<ScannerUpgrade>().First();

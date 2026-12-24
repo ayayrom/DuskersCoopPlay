@@ -175,7 +175,6 @@ namespace CoopPlay
             navigation = null;
             nextHistory = nextFleet = fleetEpoch = 0;
             CampaignJournal.Clear();
-            ModHazards.Clear();
             nextTransition = 0;
             MissionLog.Clear();
             Checks.Clear();
@@ -513,6 +512,11 @@ namespace CoopPlay
                 frame.Dock != 0 && player.CurrentDockedDungeon.InternalId != frame.Dock || frame.Gate ||
                 game.Views[game.HostSlot] == CrewView.Travel;
             navigation.Override(board, moving);
+            // A fresh guest can skip the normal departure from the nursery.
+            // Restore this before travel, or the next system jump copies ordinary
+            // ships into the nursery save and breaks the return gate.
+            if (frame.NurseryComplete && !GameSaveFile.Get("NC", false))
+                GameSaveFile.Save("NC", true);
             if (Maps.Galaxy.InternalID != frame.Galaxy)
             {
                 nextTransition = Time.realtimeSinceStartup + 0.5f;
@@ -525,6 +529,7 @@ namespace CoopPlay
             {
                 if (!moving && !board && appliedRevision == game.FleetRevision)
                     Checks.CheckMap(game, player, true);
+                var applyMods = Multiplayer.PrepareState(pendingFleet.ModState);
                 pendingFleet.Chart.Apply();
                 if (appliedRevision != game.FleetRevision || !Protocol.Matches(FleetFrame.Capture(player), appliedFleet))
                 {
@@ -535,6 +540,7 @@ namespace CoopPlay
                     CrewNavigation.Refresh(game, game.FleetEditor);
                 }
                 pendingFleet.Journal.Apply();
+                applyMods();
                 pendingFleet = null;
                 game.ApplyingSnapshot = false;
                 Checks.CaptureMap(player);
@@ -658,6 +664,7 @@ namespace CoopPlay
 
         void ApplyState(WorldFrame frame, MissionSnapshot mission, int slot)
         {
+            var continuation = Rebuilding ? null : frame.PrepareContinuation(mission.Id);
             var rooms = World.Rooms;
             var doors = World.Doors;
             if (mission.Id != appliedMission)
@@ -688,8 +695,8 @@ namespace CoopPlay
             frame.Resources.Apply(GlobalSettings.GameState.ThePlayer);
             ApplyCrew(frame, snap || !mission.HasStarted || frame.Paused);
             Enemies.Apply(frame.Enemies);
-            frame.Weapons.Apply(Enemies);
-            if (Guest) Effects.Render(Enemies, frame.Flights);
+            continuation?.Invoke();
+            if (Guest) Effects.Render(Enemies);
         }
 
         void ApplyMission(WorldFrame frame, MissionSnapshot mission, int slot)
@@ -697,7 +704,8 @@ namespace CoopPlay
             if (ConsoleWindow3.Instance == null) return;
             if (frame.Restoring)
             {
-                if (!MissionLog.Reading && !GlobalSettings.ShowingGameOverlayWindow) game.Ready();
+                if (!MissionLog.Reading && (!GlobalSettings.ShowingGameOverlayWindow ||
+                    MissionControl.CompleteBriefing().Succeeded)) game.Ready();
                 return;
             }
             ApplyState(frame, mission, slot);
@@ -717,7 +725,7 @@ namespace CoopPlay
                 memory.Apply();
             }
             frame.Equipment.Apply();
-            frame.Hazards.Apply(game.Stage == Stage.Mission && frame.Started ? memory : null);
+            frame.Hazards.Apply();
             frame.Systems.Apply();
             RememberMission(frame);
             game.AppliedWorld();

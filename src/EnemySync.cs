@@ -161,6 +161,7 @@ namespace CoopPlay
                 var enemy = Find(state.Id);
                 if (enemy == null) replicas[state.Id] = enemy = Spawn(state);
                 if (!used.Add(enemy)) throw new InvalidDataException("Conflicting enemy identity.");
+                MissionEntities.Bind(new EntityKey(EntityKind.Enemy, state.Id), enemy);
                 state.Apply(enemy);
             }
             foreach (var candidate in local)

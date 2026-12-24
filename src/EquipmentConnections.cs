@@ -108,6 +108,14 @@ namespace CoopPlay
             throw new InvalidDataException("Unknown upgrade connection.");
         }
 
+        // PowerDown(null) otherwise cancels the last local generator and recursively
+        // fires the disconnect tutorial. The incoming crew frame owns that connection.
+        internal static void DisconnectInlet(DungeonPowerInlet inlet)
+        {
+            source.SetValue(inlet, null);
+            inlet.PowerDown(null);
+        }
+
         void ApplyConnection(BaseDroneUpgrade item)
         {
             switch (DroneType)

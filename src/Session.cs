@@ -148,7 +148,7 @@ namespace CoopPlay
             Ship = ship;
             Epoch++;
             MissionData = null;
-            foreach (var peer in peers) peer.MissionData = null;
+            foreach (var peer in peers) peer.MissionData = peer.World = null;
             Finalizing = Launching = false;
             readyMask = 0;
             ready = false;
@@ -197,7 +197,7 @@ namespace CoopPlay
         void ResetStream(Peer p)
         {
             p.Snapshot = 0;
-            p.MissionData = null;
+            p.MissionData = p.World = null;
             p.Full = true;
             if (Stage == Stage.Mission) pauseRequested = true;
         }
@@ -394,7 +394,7 @@ namespace CoopPlay
             if (seed <= 0 || Started && seed != Seed || tick <= TickNumber || epoch < Epoch || stage > Stage.Ended)
                 throw new InvalidDataException("Invalid world sequence.");
             if (Reconnecting) { Reconnects++; retryUntil = 0; }
-            if (epoch != Epoch) { ready = false; ResetPause(); MissionData = null; }
+            if (epoch != Epoch) { ready = false; ResetPause(); MissionData = p.World = null; }
             Epoch = epoch;
             Seed = seed;
             TickNumber = tick;
@@ -406,7 +406,11 @@ namespace CoopPlay
             if (checkpoint != 0 && pauseTick != checkpoint) SyncPauses++;
             pauseTick = checkpoint;
             RoundTrip = r.Real(0, 3600);
-            if (r.ReadBoolean()) FullUpdates++;
+            if (r.ReadBoolean())
+            {
+                FullUpdates++;
+                MissionData = p.World = null;
+            }
             int discarded = r.Range(0);
             if (discarded > lastEvent)
             {
@@ -440,7 +444,15 @@ namespace CoopPlay
             }
             if (stage == Stage.Mission || stage == Stage.Exiting)
                 MissionData = r.ReadRevision(MissionData, stage == Stage.Mission ? Protocol.MaxMissionData : Protocol.MaxExitData);
-            receive(r);
+            if (stage != Stage.Mission) { receive(r); return; }
+            var world = r.ReadRevision(p.World, Protocol.MaxWorld);
+            if (world == null) throw new InvalidDataException("Missing mission frame.");
+            using (var frame = new BinaryReader(new MemoryStream(world, false)))
+            {
+                receive(frame);
+                if (frame.BaseStream.Position != world.Length) throw new InvalidDataException("Unexpected mission data.");
+            }
+            p.World = world;
         }
 
         void Publish(Peer p, BinaryWriter w, byte[] world)
@@ -497,7 +509,14 @@ namespace CoopPlay
                 w.WriteRevision(p.MissionData, MissionData);
                 p.MissionData = MissionData;
             }
-            w.Write(world);
+            // Checkpoints end with RNG and registered mod state, often identical
+            // for many ticks. Delta against this connection's last queued frame.
+            if (Stage == Stage.Mission)
+            {
+                w.WriteRevision(p.World, world);
+                p.World = world;
+            }
+            else w.Write(world);
         }
 
         PilotInput Capture(Func<PilotInput> controls)

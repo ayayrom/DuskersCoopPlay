@@ -57,6 +57,60 @@ foreach (var order in Enum.GetValues<Order>())
     buffer.SetLength(buffer.Length - 1);
     Reject<EndOfStreamException>(() => PilotInput.Read(new BinaryReader(buffer)));
 }
+using (var delta = new MemoryStream())
+{
+    var before = Enumerable.Range(0, 400).Select(n => (byte)n).ToArray();
+    var after = before[..133].Concat(new byte[] { 21, 37 }).Concat(before[200..]).ToArray();
+    var writer = new BinaryWriter(delta);
+    writer.WriteRevision(before, after);
+    Check(delta.Length == 14, "Changed range should be two bytes");
+    writer.WriteRevision(after, after.ToArray());
+    Check(delta.Length == 18, "Identical frames should reuse the last revision");
+    var reader = new BinaryReader(delta);
+    delta.Position = 0;
+    Reject<InvalidDataException>(() => reader.ReadRevision(null, 1024));
+    delta.Position = 0;
+    Reject<InvalidDataException>(() => reader.ReadRevision(before, 128));
+    delta.Position = 0;
+    Reject<InvalidDataException>(() => reader.ReadRevision(before[..200], 1024));
+    delta.Position = 0;
+    var restored = reader.ReadRevision(before, 1024);
+    Check(restored.SequenceEqual(after) && ReferenceEquals(restored, reader.ReadRevision(restored, 1024)) &&
+        before[133] == 133, "Mission revision damaged existing checkpoint");
+    delta.SetLength(13);
+    delta.Position = 0;
+    Reject<EndOfStreamException>(() => reader.ReadRevision(before, 1024));
+}
+using (var delta = new MemoryStream())
+{
+    var before = new byte[16387];
+    var after = before.ToArray();
+    after[0] = 1;
+    after[8191] = 2;
+    after[8192] = 3;
+    after[^1] = 4;
+    var writer = new BinaryWriter(delta);
+    var reader = new BinaryReader(delta);
+    writer.WriteRevision(before, after);
+    Check(delta.Length < 256, "Sparse updates resent the whole checkpoint");
+    delta.Position = 0;
+    Check(reader.ReadRevision(before, before.Length).SequenceEqual(after) && delta.Position == delta.Length,
+        "Lost sparse update or partial last block");
+    delta.Position = 0;
+    Reject<InvalidDataException>(() => reader.ReadRevision(null, before.Length));
+    delta.Position = 0;
+    Reject<InvalidDataException>(() => reader.ReadRevision(before[..^1], before.Length));
+    delta.Position = 0;
+    Reject<InvalidDataException>(() => reader.ReadRevision(before, 1024));
+    delta.SetLength(delta.Length - 1);
+    delta.Position = 0;
+    Reject<EndOfStreamException>(() => reader.ReadRevision(before, before.Length));
+    delta.Position = 8 + 128;
+    writer.Write((byte)0x80);
+    delta.Position = 0;
+    Reject<InvalidDataException>(() => reader.ReadRevision(before, before.Length));
+    Check(before.All(b => b == 0), "Failed sparse update damaged the prior checkpoint");
+}
 RelayTests.Run();
 RecoveryTests.Run();
 SteamTests.Run();
@@ -82,6 +136,8 @@ for (int i = 0; i < events.Length; i++) events[i] = new List<WorldEvent>();
 int snapshots = 0;
 var seen = new HashSet<int>();
 var guests = new List<Session>();
+var steadyState = new byte[16 * 1024];
+new Random(64).NextBytes(steadyState);
 int stall = -1;
 bool manualPause = false;
 using var host = new Session(true, ip, port, "Host", "private", now);
@@ -103,7 +159,14 @@ void Pump(Func<bool> until)
     {
         now += 0.01f;
         host.UpdatePause(now, host.AllReady && !manualPause);
-        host.Tick(now, () => controls[0], w => w.Write(7788), null);
+        host.Tick(now, () => controls[0], w =>
+        {
+            w.Write(7788);
+            if (host.Stage != Stage.Mission) return;
+            w.Write(host.TickNumber);
+            w.Write(steadyState);
+            w.Write(~host.TickNumber);
+        }, null);
         foreach (var guest in guests)
             guest.Tick(now, () => {
                 var next = controls[guest.Slot];
@@ -111,6 +174,10 @@ void Pump(Func<bool> until)
                 return next;
             }, null, r => {
                 Check(r.ReadInt32() == 7788, "Bad world frame");
+                if (guest.Stage == Stage.Mission)
+                    Check(r.ReadInt32() == guest.TickNumber && r.ReadBytes(steadyState.Length).SequenceEqual(steadyState) &&
+                        r.ReadInt32() == ~guest.TickNumber,
+                        "Incorrect mission revision");
                 if (guest.Slot != stall) guest.AppliedWorld();
                 seen.Add(guest.Slot);
             });
@@ -310,6 +377,7 @@ Check(guests.All(g => host.TickNumber - g.TickNumber < 5), "World stream stalled
 Check(guests.All(g => events[g.Slot].Count(e => e.Source != 0) == burst), "Replayed combat event");
 Check(host.EventOverflows == 0 && guests.All(g => g.ReceiveRate > 0 && g.SendRate > 0 &&
     g.UpdatesPerSecond >= 30 && g.EventOverflows == 0), "Invalid network measurements");
+Check(host.SendRate < steadyState.Length * 10, "Unchanged checkpoint bytes resent every tick");
 float clearAt = now;
 Pump(() => now > clearAt + 5.2f);
 int priorPauses = host.SyncPauses;
@@ -381,7 +449,7 @@ for (int i = 0; i < 300 && !join.Joined; i++)
 Check(join.Joined && !join.Locked && join.Count == 2, "Open lobby failed");
 Console.WriteLine("Open lobby passed.");
 
-foreach (int version in new[] { 9, 15, 16 })
+foreach (int version in new[] { 9, 15, 16, 17 })
 {
     using var legacy = new TcpListener(IPAddress.Loopback, 0);
     legacy.Start();

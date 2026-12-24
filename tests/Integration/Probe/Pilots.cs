@@ -105,6 +105,7 @@ public sealed partial class Probe
         switch (step)
         {
             case 4:
+                if (scenario == "equipment" && !PrepareSharedItem()) return;
                 if (UpgradeScenario && !InstallShipSystems()) return;
                 if (scenario == "systems")
                 {
@@ -138,6 +139,9 @@ public sealed partial class Probe
                 if (!World.IsLoaded || !GlobalSettings.MissionStarted || !Session.AllReady || frames < 120 ||
                     MissionControl.IsPaused || Controls.Focus != InputLayer.Mission) return;
                 Check(!Session.Reconnecting, "Disconnected while loading mission");
+                Check(!Simulation.Faulted && (Host ? Simulation.Suspended == SimulationSystem.None :
+                    Simulation.Suspended == SimulationSystem.All && sharedMarker == 93), "Mission authority or mod state");
+                Check(MissionEntities.Resolve(World.Drones[0].Key) == World.Drones[0].Native, "Missing shared drone identity");
                 Check(loadingSeen, "Native loading progress not displayed");
                 Check(!string.IsNullOrEmpty(MissionLog.Briefing), "Ship briefing missing");
                 if (!Together("briefing", MissionLog.Briefing)) return;

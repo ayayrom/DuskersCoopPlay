@@ -89,7 +89,9 @@ public sealed partial class Probe
                 break;
             case 14:
                 if (Session != null || Controls.Focus != InputLayer.MainMenu || frames < 100) return;
-                Check(!OnlineRun.Active && !NavigationGuard.Applying && !Authority.Replica, "Online guard left active");
+                Check(!OnlineRun.Active && !NavigationGuard.Applying && !Authority.Replica &&
+                    SessionProfile.Current == null && !Determinism.Seed.HasValue, "Online guard left active");
+                Check(probeMod.Storage(SaveScope.Profile).Read("probe") == "offline", "Solo mod storage not restored");
                 if (scenario == "ending")
                 {
                     Check(GameSaveFile.Get("COOP_VERIFY_PROFILE", 0) == 7351, "Original profile missing");

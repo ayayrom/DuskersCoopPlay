@@ -16,7 +16,7 @@ namespace CoopPlay
         public float Angle, Health, Maximum, MaxSpeed, Stun, Time, Veer, PermanentVeer;
         public bool Dead, Disabled, Salvage, Repairable, Towable, Space, Disconnected, Hidden, LostSignal;
         public bool Pumping, Gathering, Moving;
-        bool manual, traveling, pulled, visible, ignored, microphone, micWaiting;
+        bool traveling, pulled, visible, ignored, microphone, micWaiting;
         float micTimer;
         static readonly System.Reflection.FieldInfo micDelay = AccessTools.Field(typeof(Drone), "timerDelayUntilNextMicSound");
         static readonly System.Reflection.FieldInfo micWait = AccessTools.Field(typeof(Drone), "isDelayUntilNextMicSound");
@@ -29,7 +29,6 @@ namespace CoopPlay
         static readonly System.Reflection.FieldInfo step = AccessTools.Field(typeof(Drone), "distPerFrame");
         static readonly System.Reflection.FieldInfo distance = AccessTools.Field(typeof(Drone), "remainingDistToDestPoint");
         public RouteFrame Route;
-        ApiRoute itinerary;
         public bool Automatic => Route != null;
         public EquipmentState[] Gear;
 
@@ -91,10 +90,8 @@ namespace CoopPlay
             w.Write(d.isPumpingFuel);
             w.Write(d.isGatheringLoot);
             w.Write(d.isMoving);
-            w.Write(d.IsUnderPlayerControl);
             w.Write(d.IsUnderShipControl);
             RouteFrame.Write(w, d.brain);
-            ApiRoute.Write(w, d);
             w.Write((d.ItemBeingTowed as Drone)?.DroneNumber ?? 0);
             w.Write((d.ItemBeingTowed as ShipUpgradeInGameObject)?.ThisUpgrade?.Id ?? -1);
             w.Write(d.NumberOfUpgradeSlots);
@@ -129,8 +126,8 @@ namespace CoopPlay
                 Time = r.Real(-1, 100000000), Veer = r.Real(), PermanentVeer = r.Real(),
                 Stun = r.Real(), Fuse = r.Real(0, 60), Snare = r.Real(0), SlimeDamage = r.Real(),
                 Pumping = r.ReadBoolean(), Gathering = r.ReadBoolean(),
-                Moving = r.ReadBoolean(), manual = r.ReadBoolean(), traveling = r.ReadBoolean(),
-                Route = RouteFrame.Read(r), itinerary = ApiRoute.Read(r), TowDrone = r.Range(0, 1024),
+                Moving = r.ReadBoolean(), traveling = r.ReadBoolean(),
+                Route = RouteFrame.Read(r), TowDrone = r.Range(0, 1024),
                 TowDevice = r.Range(-1), Slots = r.Range(0, 4), Gear = EquipmentState.ReadSlots(r, true)
             };
             frame.pulled = r.ReadBoolean();
@@ -242,13 +239,6 @@ namespace CoopPlay
             d.NumberOfUpgradeSlots = Slots;
             ApplyEquipment(d);
             if (!NativePiloting.Predicting(d)) ApplyVelocity(d);
-        }
-
-        internal void Resume(Drone d)
-        {
-            AccessTools.Field(typeof(Drone), "_underPlayerControl").SetValue(d, manual);
-            var marker = itinerary?.Resume(d);
-            Route?.Resume(d, marker);
         }
 
         public void ApplyVelocity(Drone d)

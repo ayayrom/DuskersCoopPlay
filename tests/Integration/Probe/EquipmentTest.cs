@@ -26,6 +26,28 @@ public sealed partial class Probe
         pickup.UpdateCameraView();
     }
 
+    bool PrepareSharedItem()
+    {
+        var bag = Equipment.Current;
+        string id = probeMod.ContentIdFor("relay");
+        var item = bag.First(id);
+        if (Host && item == null)
+        {
+            Ok(bag.Grant(id));
+            item = bag.First(id);
+            Ok(bag.Install(item, Member(1).InternalID, 0));
+            Ok(bag.SetData(item, "local-only"));
+            Ok(bag.Activate(item));
+        }
+        if (item == null || item.Charges != 3 || item.Cooldown <= 0) return false;
+        Check(Host ? Simulation.Suspended == SimulationSystem.None :
+            Simulation.Suspended == SimulationSystem.Equipment && string.IsNullOrEmpty(item.Data),
+            "Guest advanced a map clock or received private item data");
+        if (!Host && !Seen("item", index))
+            Check(!bag.Activate(item).Succeeded && !bag.Grant(id).Succeeded, "Guest edited shared API inventory");
+        return Together("item", item.Key + "/" + item.HostId);
+    }
+
     void EquipmentTest()
     {
         Check(Session != null, "Device session ended");
@@ -46,6 +68,10 @@ public sealed partial class Probe
         {
             case 7:
                 if (!Terminal.Available || Controls.Focus != InputLayer.Mission) return;
+                var relay = Equipment.Current.First(probeMod.ContentIdFor("relay"));
+                Check(relay != null && relay.HostId == one.Native.InternalID &&
+                    relay.Charges == 3 && relay.Cooldown > 0 && (Host ? relay.Data == "local-only" : string.IsNullOrEmpty(relay.Data)),
+                    "Lost shared equipment across boarding");
                 ListenForResults();
                 Session.Notification += value =>
                 {

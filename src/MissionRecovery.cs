@@ -67,7 +67,7 @@ namespace CoopPlay
 
         void ResumeMission(MissionSnapshot mission)
         {
-            if (GlobalSettings.ShowingGameOverlayWindow || MissionLog.Reading ||
+            if (MissionLog.Reading ||
                 GameEventManager.Instance == null || EnemyManager.Instance == null) return;
             var frame = resuming.Frame;
             var player = GlobalSettings.GameState.ThePlayer;
@@ -78,6 +78,8 @@ namespace CoopPlay
             following = true;
             try
             {
+                // No log is generated when replaying a stored boarding scene.
+                if (GlobalSettings.ShowingGameOverlayWindow && !MissionControl.CompleteBriefing().Succeeded) return;
                 if (!primed)
                 {
                     // Validate layout and create missing drops, drones and enemies.
@@ -97,6 +99,7 @@ namespace CoopPlay
                 MissionLog.Restore(resuming.Title, resuming.Briefing);
                 if (resuming.Exit != null)
                 {
+                    frame.PrepareContinuation(mission.Id)?.Invoke();
                     resuming.Exit.Apply();
                     game.Begin(Stage.Exiting, frame.Dock);
                     resuming = null;
@@ -105,20 +108,22 @@ namespace CoopPlay
                 }
                 resuming.Memory.Apply();
                 frame.Equipment.Apply();
-                frame.Hazards.Apply(resuming.Memory);
-                frame.Timers.Resume();
+                frame.Hazards.Apply();
                 frame.Systems.Apply();
-                foreach (var state in frame.Drones)
-                {
-                    var drone = OrderSyntax.Find(state.Number);
-                    if (drone == null || state.Salvage) continue;
-                    state.Resume(drone);
-                }
                 Drops.Promote(mission.Id);
                 frame.BoardingShip?.ResumePassengers(this);
                 Enemies.Promote(frame.Enemies);
-                Effects.ResumeFlights(frame.Flights, Enemies);
-                resuming.Memory.Streams.Resume(Drops);
+                // Bind actors and let native state entry finish consuming its initial
+                // rolls before restoring the authority's random streams and shots.
+                frame.PrepareContinuation(mission.Id, promote: true)?.Invoke();
+                // The API never restores pending commands. Rebuild only the supported
+                // approaches after route restoration has discarded stale orders.
+                foreach (var state in frame.Drones)
+                {
+                    if (state.Salvage || state.Route?.State != "MoveAndExecuteCommand") continue;
+                    var drone = OrderSyntax.Find(state.Number);
+                    if (drone != null) state.Route.ResumeCommand(drone);
+                }
                 resuming = null;
                 primed = false;
             }

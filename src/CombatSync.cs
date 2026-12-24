@@ -6,7 +6,7 @@ using UnityEngine;
 
 namespace CoopPlay
 {
-    internal sealed partial class CombatSync
+    internal sealed class CombatSync
     {
         // Enemy IDs are positive. Fleet and salvage numbers, corridor slots and
         // fixed installations and deployed devices occupy disjoint negative ranges.
@@ -19,11 +19,11 @@ namespace CoopPlay
 
         internal static int Id(object actor)
         {
-            if (actor is BaseEnemy enemy) return enemy.Id;
+            if (actor is BaseEnemy enemy) return MissionEntities.Identify(enemy)?.Number ?? 0;
             if (actor is Drone drone) return -drone.DroneNumber;
             if (actor is Door door)
             {
-                int index = Array.IndexOf(DungeonManager.Instance.corridors, door.corridor);
+                int index = (MissionEntities.Identify(door)?.Number ?? 0) - 1;
                 if (index >= 0) return -Doors - index;
             }
             if (actor is DropableItem drop && drop != null)
@@ -48,8 +48,7 @@ namespace CoopPlay
             }
             if (-id < Fixed)
             {
-                var list = DungeonManager.Instance.corridors;
-                return -id - Doors < list.Length ? list[-id - Doors]?.door : null;
+                return MissionEntities.Resolve(new EntityKey(EntityKind.Door, -id - Doors + 1)) as Door;
             }
             if (-id >= Drops) return GameSync.Active.Drops.Find(-id - Drops) as ICombatTarget;
             return DeviceFrame.At(-id - Fixed) as ICombatTarget;
@@ -57,8 +56,15 @@ namespace CoopPlay
 
         public static void Install(ModContext mod)
         {
-            mod.Patch(typeof(Shoot));
-            mod.Patch(typeof(FlightUpdate));
+            Combat.ProjectileLaunched.Subscribe(mod, shot =>
+            {
+                var game = NativePiloting.Game;
+                if (game?.Hosting != true || game.Stage != Stage.Mission || GameSync.Rebuilding) return;
+                int source = Id(shot.Source), target = Id(shot.Target);
+                if (source != 0 && target != 0) game.Broadcast(new WorldEvent(EventKind.Projectile) {
+                    Source = source, Target = target, Variant = (int)shot.Type, Amount = Mathf.Clamp(shot.Speed, 0.01f, 100)
+                });
+            });
             Presentation.Install(mod);
             Combat.AfterDamage.Subscribe(mod, hit =>
             {
@@ -74,33 +80,9 @@ namespace CoopPlay
             });
         }
 
-        [HarmonyPatch(typeof(ProjectileManager), "LaunchProjectile", new[] { typeof(ProjectileTypeEnum),
-            typeof(ICombatTarget), typeof(ICombatTarget), typeof(float), typeof(DamageType), typeof(float), typeof(int), typeof(bool) })]
-        static class Shoot
-        {
-            static void Prefix(ProjectileTypeEnum __0, ICombatTarget __1, ICombatTarget __2, float __5)
-            {
-                var game = NativePiloting.Game;
-                if (game?.Hosting != true || game.Stage != Stage.Mission || GameSync.Rebuilding) return;
-                int source = Id(__1), target = Id(__2);
-                if (source != 0 && target != 0) game.Broadcast(new WorldEvent(EventKind.Projectile) {
-                    Source = source, Target = target, Variant = (int)__0, Amount = Mathf.Clamp(__5, 0.01f, 100)
-                });
-            }
-
-            static void Postfix(Projectile __result, ProjectileTypeEnum __0, ICombatTarget __1, ICombatTarget __2,
-                float __3, DamageType __4, float __5, int __6, bool __7)
-            {
-                var game = NativePiloting.Game;
-                if (game?.Hosting != true || game.Stage != Stage.Mission || GameSync.Rebuilding || __result == null) return;
-                GameSync.Active.Effects.Track(__result, __0, __1, __2, __3, __4, __5, __6, __7);
-            }
-        }
-
         public void Clear()
         {
             pending.Clear();
-            ClearFlights();
             Hits = Shots = 0;
         }
 
@@ -108,9 +90,8 @@ namespace CoopPlay
 
         // Notices carry one-shot cues. The world snapshot owns the projectile
         // lifetime, including a shot launched before a reconnect.
-        public void Render(EnemySync enemies, Flight[] shots)
+        public void Render(EnemySync enemies)
         {
-            FollowFlights(shots, enemies);
             foreach (var effect in pending)
             {
                 if (effect.Kind == EventKind.Effect)

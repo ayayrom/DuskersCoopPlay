@@ -29,8 +29,6 @@ namespace CoopPlay
         static readonly FieldInfo cleanup = AccessTools.Field(typeof(Room), "timerDecontaminateEvents");
         static readonly FieldInfo filling = AccessTools.Field(typeof(Room), "destructionTimer");
         static readonly FieldInfo fillDuration = AccessTools.Field(typeof(Room), "destructionTime");
-        EventSchedule schedule;
-        float[] clocks;
         static readonly ActiveHazard[] empty = new ActiveHazard[0];
         internal static ActiveHazard[] Active { get; private set; } = empty;
         internal static void Clear() => Active = empty;
@@ -85,8 +83,7 @@ namespace CoopPlay
         internal static void Write(BinaryWriter w, DungeonInfo ship, RoomHandle[] rooms)
         {
             var warnings = new List<ActiveHazard>();
-            EventSchedule.Write(w, warnings);
-            ModHazards.WriteClocks(w);
+            foreach (var e in Hazards.NativeEvents) PendingHazards.Describe(e, warnings, MissionControl.Seconds);
             w.Write(ship.TimeInMission);
             w.Write(ship.TimeOfNextVideoLoss);
             w.Write(ship.TimeOfNextWarningVideoLoss);
@@ -112,7 +109,6 @@ namespace CoopPlay
         internal static HazardFrame Read(BinaryReader r)
         {
             var frame = new HazardFrame {
-                schedule = EventSchedule.Read(r), clocks = ModHazards.ReadClocks(r),
                 elapsed = r.Real(-1, 100000000), loss = r.Real(-100000, 100000000), warnAt = r.Real(-100000, 100000000),
                 minimum = r.Real(), maximum = r.Real(),
                 lost = r.ReadBoolean(), pending = r.ReadBoolean(), shown = r.ReadBoolean(), temporary = r.ReadBoolean(),
@@ -128,10 +124,8 @@ namespace CoopPlay
             return frame;
         }
 
-        internal void Apply(MissionMemory memory)
+        internal void Apply()
         {
-            schedule.Apply();
-            memory?.Timers.Apply(clocks, GameSync.Rebuilding);
             var ship = GlobalSettings.GameState.ThePlayer.MyShip;
             ship.TimeInMission = elapsed;
             ship.TimeOfNextVideoLoss = loss;

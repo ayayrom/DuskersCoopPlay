@@ -179,6 +179,7 @@ public sealed partial class Probe
                 Check(state == original, "Mission recovery changed dock");
                 if (Session.Hosting)
                 {
+                    if (Session.Synchronizing || MissionControl.IsPaused || BoardingShip.Instance.IsRedockingShip) return;
                     GameSaveFile.Save("MSG_DJ", true);
                     GameSaveFile.Save("HNT_DISABLE", true);
                     var result = MissionControl.Extract();
@@ -203,6 +204,27 @@ public sealed partial class Probe
         }
     }
 
+    string transferWeapon;
+    HazardTimer transferTimer;
+    int transferredHits;
+
+    void InstallTransferChecks()
+    {
+        transferWeapon = probeMod.ContentIdFor("transfer");
+        Combat.Weapons.Register(probeMod, "transfer", new WeaponSpec(3, 50, 1, 20));
+        Combat.Ended.Subscribe(probeMod, shot =>
+        {
+            if (shot.WeaponId == transferWeapon && shot.Result == ShotResult.Hit) transferredHits++;
+        });
+        // A different initial delay on the replacement machine proves the host's
+        // remaining time was restored when the local schedule was recreated.
+        Api.MissionLoaded.Subscribe(probeMod, _ =>
+            transferTimer = Hazards.Schedule(probeMod, "transfer", timer => { }, Host ? 120 : 240));
+    }
+
+    Shot TransferShot() => Combat.InFlight.Select(flight => Combat.TrackedShot(flight.Projectile))
+        .FirstOrDefault(shot => shot?.WeaponId == transferWeapon);
+
     string original;
     void Migration()
     {
@@ -221,7 +243,26 @@ public sealed partial class Probe
                     Ok(Enemies.Spawn(EnemyKind.PatrolBot, room, out patrol));
                 }
             }
-            else if (Host && scenario == "migration") Mark("change");
+            else if (scenario == "migration")
+            {
+                var courier = World.FindDrone(1);
+                if (Host && !Seen("ordered"))
+                {
+                    // Hold the first waypoint long enough to observe it on every client.
+                    Ok(MissionControl.SetSpeed(0.05f));
+                    var home = courier.Room;
+                    var next = Array.Find(World.Rooms, r => !r.IsBoardingVessel);
+                    Ok(courier.Follow(new RouteStop(home, home.Center, 17), new RouteStop(next)));
+                    Ok(Combat.Fire(transferWeapon, World.FindDrone(2).Native, World.FindDrone(3).Native, out _));
+                    Mark("ordered");
+                }
+                var route = Motion.Route(courier.Native);
+                var shot = TransferShot();
+                initialHealth = World.FindDrone(3).Health;
+                if (route?.State != "NavigatingPath" || route.Points == null || route.Points.Length == 0 || shot == null ||
+                    !Together("path", route.Room + "/" + MissionEntities.Identify(shot.Native) + "/" + initialHealth)) return;
+                if (Host) Mark("change");
+            }
             else if (Host) Mark("terminate");
             Next();
             return;
@@ -260,10 +301,33 @@ public sealed partial class Probe
         Check(Session.Hosting == (index == 1) && Session.Players[Session.HostSlot] == "Player 1", "Incorrect owner");
         var restored = Campaign.UniverseSeed + "/" + Session.Ship + "/" + World.Rooms.Length + "/" + World.Doors.Length;
         Check(original == restored, "Different regenerated ship " + restored + " vs " + original);
+        Check(sharedMarker == 93 && Simulation.Suspended == (Session.Hosting ? SimulationSystem.None : SimulationSystem.All),
+            "Promotion lost mod state or simulation control");
         Check(File.Exists(Path.Combine(GameFileHelper.GetBaseGameFileLocation(), "hosted.txt")) == Session.Hosting,
             "Wrong save owner");
         if (scenario == "loss")
             Check(World.FindDrone(1).Health == initialHealth - 7, "Host transfer lost or repeated the patrol hit");
+        if (scenario == "migration" && Session.Hosting && !Seen("continued", index))
+        {
+            var courier = World.FindDrone(1);
+            var queue = DuskersAPI.Navigation.QueueFor(courier);
+            Check(courier.MovementState == "NavigatingPath" && queue?.Stops.Length == 2 &&
+                queue.Stops[0].Point == (Vector2)courier.Room.Center && queue.Stops[0].DoorTimeout == 17 &&
+                !queue.Stops[1].Room.IsBoardingVessel, "Host transfer lost a point, deadline or subsequent stop");
+            Check(TransferShot() != null && Combat.Cooldown(transferWeapon, World.FindDrone(2).Native) > 0,
+                "Host transfer lost shot or cooldown");
+            Check(transferTimer != null && transferTimer.Remaining > 0 && transferTimer.Remaining <= 120,
+                "Host transfer lost the scheduled hazard");
+            Ok(MissionControl.SetSpeed(1));
+            Mark("continued");
+            Log("Promoted host resumed the active waypoint, queued room, shot, cooldown and hazard timer");
+        }
+        if (scenario == "migration")
+        {
+            if (!Seen("continued", 1) || World.FindDrone(3).Health == initialHealth || TransferShot() != null) return;
+            Check(World.FindDrone(3).Health == initialHealth - 3 && transferredHits == (Session.Hosting ? 1 : 0),
+                "Transferred projectile did not hit exactly once on the new host");
+        }
         Mark("restored", restored);
         for (int i = scenario == "loss" ? 1 : 0; i < count; i++)
             if (!Seen("restored", i)) return;

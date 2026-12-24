@@ -1,6 +1,57 @@
 # CoopPlay — Multiplayer Progression Checklist
 
-### 0.11.0 development build (protocol 17)
+### 0.12.0 development build (protocol 18)
+
+Install DuskersAPI 1.1.0 and its matching profile patcher on every machine.
+All operators must use the same CoopPlay build. Protocol 18 changes the
+campaign and mission frames. Older clients are rejected at login.
+
+- CoopPlay registers one simulation controller. The host supplies per-drone
+  inputs and guests retain local camera, menus and pilot prediction.
+- A session slot contains the native campaign and API storage. Leaving
+  restores the original modded profile. Each machine chooses its own slot.
+- The lobby checks declared gameplay settings and state schemas. Mods
+  without an API declaration retain the legacy `CoopPlayCompatibility`
+  behavior. A mod can opt in to sharing a bounded payload of gameplay state.
+- Mission frames carry versioned API checkpoints for hazard schedules,
+  random streams, routes, projectiles, cooldowns, timers and mod state. The new
+  host binds live entities and resumes the checkpoint after rebuilding.
+  Each connection reuses unchanged ranges or 16-byte blocks from its last mission frame.
+  Rejoining or resynchronizing starts with a full update.
+- Transport, pilot permissions, the boarding barrier, host selection and
+  recovery policy remain in CoopPlay. A rejected checkpoint must use the
+  existing recovery path. Native save files never cross the connection.
+- The local save upgrade test creates a campaign with CoopPlay 0.11.0 and
+  DuskersAPI 1.0.0, then resumes with the new pair and checks the ship,
+  roster, inventory and resources. Back up existing saves before switching.
+
+#### Verification with isolated Windows game copies
+
+- Host migration restored the active waypoint, queued stop, upgrade
+  cooldown, hazard timer and a projectile that dealt damage exactly once.
+- A fresh guest joining beyond a gate now receives the nursery completion
+  flag before travel. This keeps ordinary ships out of the starting system's
+  save data. Both two and four players completed ten generated derelicts
+  with matching reports, survivors and supplies, including a return through
+  the gate after the eighth ship.
+- The Windows EOS helper passed the offline preflight from 32-bit Unity.
+  Steam invitations, lobby migration and impaired connections use test
+  transports. Live cross-machine play still needs separate verification.
+
+To reproduce the return trip in PowerShell, set the seed for a fresh test host.
+The second launch reads the saved host campaign. Omit `--four` for two players.
+
+```powershell
+$previousSeed = $env:COOP_TEST_SEED
+try {
+    $env:COOP_TEST_SEED = '610260618'
+    dotnet run --project tests/Integration/Runner -c Release -- --four --ten --fast
+} finally {
+    $env:COOP_TEST_SEED = $previousSeed
+}
+```
+
+### Historical 0.11.0 development build (protocol 17)
 
 Every operator needs the same build. DuskersAPI remains at 1.0.0. This section describes implementation changes. Gameplay and network results further down apply to the older versions named there.
 

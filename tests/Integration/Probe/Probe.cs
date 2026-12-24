@@ -49,9 +49,34 @@ public sealed partial class Probe : BaseUnityPlugin
         }
     }
 
+    ModContext probeMod;
+    ModStorage soloStorage;
+    byte sharedMarker;
+
     void InstallHooks()
     {
+        probeMod = Mods.Register(this);
+        if (scenario == "migration") InstallTransferChecks();
+        if (scenario == "equipment")
+            Equipment.Items.Register(probeMod, "relay", new ItemSpec("Relay", ItemKind.DroneUpgrade,
+                upgrade: new UpgradeSpec(capacity: 4, duration: 1, cooldown: 60)));
+        soloStorage = probeMod.Storage(SaveScope.Profile);
+        soloStorage.Write("probe", "offline");
+        sharedMarker = Host ? (byte)37 : (byte)1;
+        Multiplayer.Register(probeMod, configuration: () => "shared-test-settings", stateVersion: 1,
+            capture: () => new[] { Host && World.IsLoaded ? (byte)93 : sharedMarker },
+            prepare: data =>
+            {
+                if (data.Length != 1 || data[0] != 1 && data[0] != 37 && data[0] != 93)
+                    throw new InvalidDataException("Invalid shared test marker.");
+                return () => sharedMarker = data[0];
+            });
         var hooks = new Harmony("test.coopplay.probe");
+        if (Host && !Resume && int.TryParse(Environment.GetEnvironmentVariable("COOP_TEST_SEED"), out int seed) && seed > 0)
+        {
+            Reproduce.Seed = seed;
+            hooks.PatchAll(typeof(Reproduce));
+        }
         hooks.PatchAll(typeof(Steering));
         hooks.PatchAll(typeof(ReadLog));
         hooks.PatchAll(typeof(SlowLoad));
@@ -78,6 +103,13 @@ public sealed partial class Probe : BaseUnityPlugin
     {
         static void Prefix(Exception error) => Log("Connection error " + error);
     }
+    [HarmonyPatch(typeof(Session), nameof(CoopPlay.Session.Start))]
+    static class Reproduce
+    {
+        internal static int Seed;
+        static void Prefix(ref int __0) => __0 = Seed;
+    }
+
     static void Check(bool pass, string reason) { if (!pass) throw new Exception(reason); }
     static void Log(string message) => File.AppendAllText(Path.Combine(Paths.GameRootPath, "probe.log"), message + Environment.NewLine);
     static bool loadingSeen;
@@ -276,7 +308,8 @@ public sealed partial class Probe : BaseUnityPlugin
                 new Harmony("test.coopplay.loading").PatchAll(typeof(Loading));
                 if (scenario == "ending") GameSaveFile.Save("COOP_VERIFY_PROFILE", 7351);
                 plugin = FindObjectOfType<CoopPlay.Plugin>();
-                Check(plugin != null, "Plugin missing");
+                Check(plugin != null && Simulation.Controller == "ayayrom.duskers.coopplay" && !Simulation.Faulted,
+                    "CoopPlay simulation controller missing");
                 if (Environment.GetEnvironmentVariable("COOP_EOS_CHECK") == "1")
                 {
                     CheckEos();
@@ -341,8 +374,14 @@ public sealed partial class Probe : BaseUnityPlugin
                 if (Resume && !Host && Session != null) Session.FollowHost = true;
                 if (Maps.SelectedShip == null || frames < 100 || Session == null || !Session.AllReady) return;
                 Check(AccessTools.Field(typeof(CoopPlay.Plugin), "session").GetValue(plugin) != null, "Connection closed");
-                Check(GameFileHelper.GetBaseGameFileLocation().StartsWith(
-                    Path.Combine(ModdedRun.ProfileDirectory, "CoopPlay") + Path.DirectorySeparatorChar), "Profile escaped");
+                Check(SessionProfile.Current?.IsActive == true && !soloStorage.IsCurrent &&
+                    GameFileHelper.GetBaseGameFileLocation() == ModdedRun.ProfileDirectory &&
+                    ModdedRun.ProfileDirectory.StartsWith(Path.Combine(ModdedRun.RootDirectory, "CoopPlay") +
+                    Path.DirectorySeparatorChar), "Profile escaped");
+                Check(Determinism.Seed == Session.Seed && sharedMarker == 37, "Campaign seed or mod state not replicated");
+                var online = probeMod.Storage(SaveScope.Profile);
+                Check(online.Read("probe") != "offline", "Solo data visible online");
+                if (online.Read("probe") == null) online.Write("probe", "online");
                 string ship = Campaign.UniverseSeed + "/" + Maps.CurrentSystem.InternalId + "/" + Maps.SelectedShip.InternalId;
                 if (scenario == "late" && Host && Session.StableMap) Mark("admit");
                 if (Session.Count != count || !Together("map", ship)) return;

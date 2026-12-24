@@ -9,7 +9,7 @@ namespace CoopPlay
     {
         public Stage Stage;
         public int Galaxy, SelectedGalaxy, SystemId, Dock, Selected, SelectedSystem;
-        public bool Preview, Gate;
+        public bool Preview, Gate, NurseryComplete;
         public ResourcesFrame Resources;
         public GalaxyMapState View;
         public MapManifest Locations;
@@ -28,12 +28,29 @@ namespace CoopPlay
         public DroneFrame[] Drones;
         public RoomFrame[] Rooms;
         public DoorFrame[] Doors;
-        public ApiTimers Timers;
-        public ApiInventory.Timers Equipment;
+        public ApiInventory Equipment;
         public DeviceFrame[] Devices;
         public EnemyFrame[] Enemies;
-        public CombatSync.Flight[] Flights;
-        public ApiWeapons Weapons;
+        const CheckpointParts Runtime = CheckpointParts.Mods | CheckpointParts.Timers |
+            CheckpointParts.Events | CheckpointParts.Random | CheckpointParts.Projectiles;
+        const CheckpointParts Recovery = Runtime | CheckpointParts.Routes;
+        internal MissionCheckpoint Continuation;
+        string appliedMission;
+
+        internal Action PrepareContinuation(string mission, bool promote = false)
+        {
+            if (appliedMission == mission) return null;
+            if (Continuation == null || Continuation.Parts != Recovery)
+                throw new InvalidDataException("Missing mission continuation.");
+            return () =>
+            {
+                // Newly created drones, probes and enemies now have host IDs.
+                // Only a new host should take over native route execution.
+                // Guests display the route without interrupting local input prediction.
+                Continuation.Prepare(promote ? Recovery : Runtime)();
+                appliedMission = mission;
+            };
+        }
 
         // During an animated jump the game charges fuel immediately but keeps the
         // old system and dock until arrival. Send the destination once and let the
@@ -61,8 +78,9 @@ namespace CoopPlay
             w.Write(mission == null ? Destination(player).InternalId : player.CurrentStarSystem.InternalId);
             w.Write(mission == null ? DockedAt(player) : ship.InternalId);
             w.Write(GalaxySaveFile.CurrentGalaxyID);
+            w.Write(GameSaveFile.Get("NC", false));
             ResourcesFrame.Write(w, player);
-            ApiInventory.Timers.Write(w);
+            ApiInventory.Write(w, true);
             if (mission == null)
             {
                 var map = Maps.Universe;
@@ -114,11 +132,12 @@ namespace CoopPlay
             var doors = World.Doors;
             w.Size(doors.Length, 512);
             foreach (var door in doors) DoorFrame.Write(w, door);
-            ApiTimers.Write(w, doors);
             DeviceFrame.WriteAll(w);
             EnemyFrame.WriteAll(w);
-            GameSync.Active.Effects.WriteFlights(w);
-            ApiWeapons.Write(w);
+            var state = MissionCheckpoint.Capture(Recovery).ToBytes();
+            if (state.Length > Protocol.MaxWorld) throw new InvalidDataException("Mission continuation is too large.");
+            w.Write(state.Length);
+            w.Write(state);
         }
 
         public static WorldFrame Read(BinaryReader r)
@@ -129,8 +148,9 @@ namespace CoopPlay
             state.SystemId = r.ReadInt32();
             state.Dock = r.ReadInt32();
             state.Galaxy = r.ReadInt32();
+            state.NurseryComplete = r.ReadBoolean();
             state.Resources = ResourcesFrame.Read(r);
-            state.Equipment = ApiInventory.Timers.Read(r);
+            state.Equipment = ApiInventory.Read(r, true);
             if (state.Stage == Stage.Mission)
             {
                 state.Restoring = r.ReadBoolean();
@@ -171,13 +191,17 @@ namespace CoopPlay
             for (int i = 0; i < state.Rooms.Length; i++) state.Rooms[i] = RoomFrame.Read(r);
             state.Doors = new DoorFrame[r.Size(512)];
             for (int i = 0; i < state.Doors.Length; i++) state.Doors[i] = DoorFrame.Read(r);
-            state.Timers = ApiTimers.Read(r, state.Doors.Length);
             state.Devices = new DeviceFrame[r.Size(4096)];
             for (int i = 0; i < state.Devices.Length; i++) state.Devices[i] = DeviceFrame.Read(r);
             state.Enemies = new EnemyFrame[r.Size(4096)];
             for (int i = 0; i < state.Enemies.Length; i++) state.Enemies[i] = EnemyFrame.Read(r);
-            state.Flights = CombatSync.ReadFlights(r);
-            state.Weapons = ApiWeapons.Read(r);
+            int size = r.Range(1, Protocol.MaxWorld);
+            var bytes = r.ReadBytes(size);
+            if (bytes.Length != size) throw new EndOfStreamException();
+            state.Continuation = MissionCheckpoint.FromBytes(bytes);
+            if (state.Continuation.Parts != Recovery || state.Continuation.SystemId != state.SystemId ||
+                state.Continuation.ShipId != state.Dock || state.Continuation.Galaxy != state.Galaxy)
+                throw new InvalidDataException("Mission continuation belongs to another location.");
             return state;
         }
     }

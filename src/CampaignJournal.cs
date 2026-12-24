@@ -37,7 +37,6 @@ namespace CoopPlay
         bool[] completed;
         StoryHistory history;
         ApiInventory equipment;
-        ApiStories stories;
         DroneUpgradeType[] known, exploring;
         Page[] logs, notes;
         public static int LogCount => current?.logs.Length ?? 0;
@@ -55,7 +54,6 @@ namespace CoopPlay
             archived = latestPage = 0;
             recent = null;
             keys.Clear();
-            ApiStories.Clear();
             displayCache = null;
             inherited.Clear();
             displayed = null;
@@ -98,7 +96,6 @@ namespace CoopPlay
             }
             StoryHistory.Write(w);
             ApiInventory.Write(w);
-            ApiStories.Write(w);
         }
 
         static List<Page> Pages()
@@ -257,7 +254,6 @@ namespace CoopPlay
             journal.completed = finished.ToArray();
             journal.history = StoryHistory.Read(r);
             journal.equipment = ApiInventory.Read(r);
-            journal.stories = ApiStories.Read(r);
             return journal;
         }
 
@@ -282,8 +278,7 @@ namespace CoopPlay
         // next map snapshot. Keep the existing log archive and UI intact.
         internal bool ApplyProgress()
         {
-            equipment.Apply();
-            bool changed = stories.Apply();
+            bool changed = equipment.Apply();
             if (GameSaveFile.Get("MISSIONS", 0) != missions) GameSaveFile.Save("MISSIONS", missions);
             // A replayed trip or a discarded attempt can leave a guest ahead
             // of the shared progression. Rebuild the stock unlock order.

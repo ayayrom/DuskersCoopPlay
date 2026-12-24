@@ -11,7 +11,7 @@ namespace CoopPlay
     {
         const string Marker = "hosted.txt";
         const string Completed = "completed.txt";
-        public static string Root => Path.Combine(ModdedRun.ProfileDirectory, "CoopPlay");
+        public static string Root => Path.Combine(ModdedRun.RootDirectory, "CoopPlay");
         public string Folder { get; private set; }
         public int Seed { get; private set; }
         public DateTime Saved { get; private set; }

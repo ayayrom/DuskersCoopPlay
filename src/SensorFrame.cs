@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Reflection;
-using System.Reflection.Emit;
 using DuskersAPI;
 using HarmonyLib;
 using UnityEngine;
@@ -90,41 +89,6 @@ namespace CoopPlay
             {
                 distance.SetValue(sensor, radius);
                 origin.SetValue(sensor, center);
-            }
-        }
-
-        [HarmonyPatch(typeof(AreaSensorVisual), "AttemptToDetectEnemies")]
-        internal static class RoomDetection
-        {
-            static bool Prefix() => !Authority.Replica;
-        }
-
-        // The portable sensor animates and hides while redocking in the same
-        // method that scans local enemies. Skip just the scan and notification.
-        [HarmonyPatch(typeof(SensorItem), "Update")]
-        internal static class DropDetection
-        {
-            static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions, ILGenerator generator)
-            {
-                var code = new List<CodeInstruction>(instructions);
-                var flag = AccessTools.Field(typeof(SensorItem), "enemiesDetected");
-                var disabled = AccessTools.PropertyGetter(typeof(DropableItem), "Deactivated");
-                int start = code.FindIndex(i => i.LoadsField(flag)) - 1;
-                int end = code.FindIndex(i => i.Calls(disabled)) - 1;
-                if (start < 0 || end <= start || code[start].opcode != OpCodes.Ldarg_0 || code[end].opcode != OpCodes.Ldarg_0)
-                    throw new MissingMethodException("Unknown sensor update.");
-                var done = generator.DefineLabel();
-                code[end].labels.Add(done);
-                for (int i = 0; i < code.Count; i++)
-                {
-                    if (i == start)
-                    {
-                        yield return new CodeInstruction(OpCodes.Call, AccessTools.PropertyGetter(typeof(Authority), "Replica"))
-                            .MoveLabelsFrom(code[i]);
-                        yield return new CodeInstruction(OpCodes.Brtrue, done);
-                    }
-                    yield return code[i];
-                }
             }
         }
     }

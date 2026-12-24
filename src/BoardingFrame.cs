@@ -3,7 +3,6 @@ using System.Collections;
 using System.Collections.Generic;
 using System.IO;
 using System.Reflection;
-using System.Reflection.Emit;
 using HarmonyLib;
 using UnityEngine;
 
@@ -49,27 +48,6 @@ namespace CoopPlay
         float alpha, time, remaining, angle;
         Vector3 position;
         Passenger[][] passengers;
-
-        // The native Update also animates the room. Keep presentation local,
-        // but let only the host advance a voyage or complete an objective.
-        [HarmonyPatch(typeof(BoardingShip), "Update")]
-        internal static class Advance
-        {
-            static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions)
-            {
-                var dock = AccessTools.PropertyGetter(typeof(BoardingShip), "IsRedockingShip");
-                var scan = AccessTools.PropertyGetter(typeof(BoardingShip), "isExecutingPandemicQuarantineObjective");
-                foreach (var instruction in instructions)
-                {
-                    yield return instruction;
-                    if (!instruction.Calls(dock) && !instruction.Calls(scan)) continue;
-                    yield return new CodeInstruction(OpCodes.Call, AccessTools.PropertyGetter(typeof(Authority), "Replica"));
-                    yield return new CodeInstruction(OpCodes.Ldc_I4_0);
-                    yield return new CodeInstruction(OpCodes.Ceq);
-                    yield return new CodeInstruction(OpCodes.And);
-                }
-            }
-        }
 
         internal static void Write(BinaryWriter w, DropSync drops)
         {

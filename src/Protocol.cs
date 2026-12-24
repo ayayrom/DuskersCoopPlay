@@ -9,7 +9,7 @@ namespace CoopPlay
 
     internal static class Protocol
     {
-        public const int Version = 17;
+        public const int Version = 18;
         public const int MaxMissionData = 128 * 1024;
         public const int MaxExitData = 256 * 1024;
         public const int MaxWorld = 1024 * 1024;
@@ -106,6 +106,59 @@ namespace CoopPlay
             return value;
         }
 
+        // A world can change in several small, widely separated places. Keep
+        // the unchanged blocks between the clock, moving actors and timers.
+        const int SparseRevision = int.MinValue;
+        const int BlockSize = 16;
+
+        static bool WriteChanges(BinaryWriter w, byte[] previous, byte[] data, int prefix, int suffix)
+        {
+            int end = data.Length - suffix;
+            if (data.Length != previous.Length || end - prefix < 64) return false;
+            int budget = Math.Min(data.Length + 4, end - prefix + 12);
+            var mask = new byte[(data.Length + 8 * BlockSize - 1) / (8 * BlockSize)];
+            int size = 8 + mask.Length;
+            for (int i = prefix; i < end; i++)
+            {
+                if (previous[i] == data[i]) continue;
+                int block = i / BlockSize;
+                mask[block / 8] |= (byte)(1 << (block % 8));
+                size += Math.Min(BlockSize, data.Length - block * BlockSize);
+                if (size >= budget) return false;
+                i = (block + 1) * BlockSize - 1;
+            }
+            w.Write(SparseRevision);
+            w.Write(data.Length);
+            w.Write(mask);
+            for (int block = 0; block * BlockSize < data.Length; block++)
+            {
+                if ((mask[block / 8] & (1 << (block % 8))) == 0) continue;
+                int offset = block * BlockSize;
+                w.Write(data, offset, Math.Min(BlockSize, data.Length - offset));
+            }
+            return true;
+        }
+
+        static byte[] ReadChanges(BinaryReader r, byte[] previous, int maximum)
+        {
+            int length = r.Range(1, maximum);
+            if (previous == null || length != previous.Length)
+                throw new InvalidDataException("Missing matching mission revision.");
+            int count = (length + 8 * BlockSize - 1) / (8 * BlockSize);
+            var mask = r.ReadBytes(count);
+            if (mask.Length != count) throw new EndOfStreamException();
+            var data = (byte[])previous.Clone();
+            for (int block = 0; block < count * 8; block++)
+            {
+                if ((mask[block / 8] & (1 << (block % 8))) == 0) continue;
+                int offset = block * BlockSize;
+                if (offset >= length) throw new InvalidDataException("Invalid revision block.");
+                int bytes = Math.Min(BlockSize, length - offset);
+                if (r.Read(data, offset, bytes) != bytes) throw new EndOfStreamException();
+            }
+            return data;
+        }
+
         // This transport delivers ordered, reliable messages. A positive
         // length replaces the entire revision, zero retains it, and a negative
         // length keeps an unchanged prefix and suffix from this peer's copy.
@@ -116,8 +169,10 @@ namespace CoopPlay
             {
                 int prefix = 0, suffix = 0, limit = Math.Min(previous.Length, data.Length);
                 while (prefix < limit && previous[prefix] == data[prefix]) prefix++;
+                if (prefix == data.Length && prefix == previous.Length) { w.Write(0); return; }
                 while (suffix < limit - prefix &&
                     previous[previous.Length - 1 - suffix] == data[data.Length - 1 - suffix]) suffix++;
+                if (WriteChanges(w, previous, data, prefix, suffix)) return;
                 if (prefix + suffix > 8)
                 {
                     w.Write(-data.Length);
@@ -133,7 +188,9 @@ namespace CoopPlay
 
         internal static byte[] ReadRevision(this BinaryReader r, byte[] previous, int maximum)
         {
-            int length = r.Range(-maximum, maximum);
+            int length = r.ReadInt32();
+            if (length == SparseRevision) return ReadChanges(r, previous, maximum);
+            if (length < -maximum || length > maximum) throw new InvalidDataException("Invalid revision size.");
             if (length == 0) return previous;
             int prefix = 0, suffix = 0;
             if (length < 0)
@@ -208,7 +265,7 @@ namespace CoopPlay
         public bool Rejected, Welcomed, Full;
         public int Slot;
         public int SentEvent, Snapshot, ChatId;
-        public byte[] MissionData;
+        public byte[] MissionData, World;
         public long BytesSent, BytesReceived;
 
         public Peer(ILink link, float now, bool guest = false)

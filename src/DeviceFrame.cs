@@ -12,7 +12,7 @@ namespace CoopPlay
     {
         enum Kind { None, Inlet, Pump, Terminal, Defense, Receiver, Vent }
         Kind kind;
-        int room, ordinal, propulsion, jump;
+        int room, socket, propulsion, jump;
         int[] grid;
         TerminalFeatures features;
         bool dead, active, stunned;
@@ -43,36 +43,15 @@ namespace CoopPlay
             return Kind.None;
         }
 
-        // Same traversal as WriteAll, ignoring loose pickups and moving drones.
-        internal static int Index(RoomItem target) => target == null ? -1 : Find(target, -1, out _);
-
-        internal static RoomItem At(int index)
+        // The API indexes fixed sockets separately from loose drops and salvage.
+        internal static int Index(RoomItem target)
         {
-            if (index < 0) return null;
-            Find(null, index, out var item);
-            return item;
+            var key = MissionEntities.Identify(target);
+            return key?.Kind == EntityKind.Device ? key.Number - 1 : -1;
         }
 
-        static int Find(RoomItem target, int index, out RoomItem found)
-        {
-            found = null;
-            int slot = 0;
-            foreach (var room in DungeonManager.Instance.rooms)
-            {
-                if (room == null || room.roomItems == null) continue;
-                foreach (var item in room.roomItems)
-                {
-                    if (item == null || TypeOf(item) == Kind.None) continue;
-                    if (index < 0 ? item == target : slot == index)
-                    {
-                        found = item;
-                        return slot;
-                    }
-                    slot++;
-                }
-            }
-            return -1;
-        }
+        internal static RoomItem At(int index) => index < 0 || index >= 4096 ? null :
+            MissionEntities.Resolve(new EntityKey(EntityKind.Device, index + 1)) as RoomItem;
 
         public static void WriteAll(BinaryWriter w)
         {
@@ -86,7 +65,6 @@ namespace CoopPlay
             for (int i = 0; i < rooms.Length; i++)
             {
                 if (rooms[i] == null || rooms[i].roomItems == null) continue;
-                int socket = 0;
                 foreach (var item in rooms[i].roomItems)
                 {
                     if (item == null) continue;
@@ -94,7 +72,7 @@ namespace CoopPlay
                     if (type == Kind.None) continue;
                     w.Write((int)type);
                     w.Size(i, 255);
-                    w.Size(socket++, 4095);
+                    w.Size(Index(item), 4095);
                     w.Write(item.IsDead);
                     Discovery.Write(w, item.Found, item.WasScanned);
                     if (item is ICombatTarget target)
@@ -152,7 +130,7 @@ namespace CoopPlay
         public static DeviceFrame Read(BinaryReader r)
         {
             var device = new DeviceFrame {
-                kind = r.Kind<Kind>(), room = r.Size(255), ordinal = r.Size(4095),
+                kind = r.Kind<Kind>(), room = r.Size(255), socket = r.Size(4095),
                 dead = r.ReadBoolean(), discovery = Discovery.Read(r)
             };
             if (device.kind == Kind.None) throw new InvalidDataException("Invalid installation.");
@@ -198,11 +176,9 @@ namespace CoopPlay
         RoomItem Find()
         {
             var rooms = DungeonManager.Instance.rooms;
-            int socket = 0;
-            if (room < rooms.Length && rooms[room] != null && rooms[room].roomItems != null)
-                foreach (var item in rooms[room].roomItems)
-                    if (item != null && TypeOf(item) != Kind.None && socket++ == ordinal && TypeOf(item) == kind)
-                        return item;
+            var item = At(socket);
+            if (item != null && TypeOf(item) == kind && room < rooms.Length && rooms[room]?.roomItems?.Contains(item) == true)
+                return item;
             throw new InvalidDataException("Device layout differs from host in room " + room + ".");
         }
 
@@ -217,13 +193,13 @@ namespace CoopPlay
             }
             if (changed)
             {
-                if (inlet.powered) inlet.PowerDown(null);
+                if (inlet.powered) EquipmentState.DisconnectInlet(inlet);
                 inlet.rooms.Clear();
                 foreach (int i in grid) if (i >= 0) inlet.rooms.Add(rooms[i]);
             }
             if (inlet.powered == active) return;
             if (active) inlet.PowerUp(null);
-            else inlet.PowerDown(null);
+            else EquipmentState.DisconnectInlet(inlet);
         }
 
         public void Apply(bool powerPass)

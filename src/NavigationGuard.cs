@@ -1,7 +1,3 @@
-using System;
-using System.Collections.Generic;
-using System.Reflection;
-using HarmonyLib;
 using DuskersAPI;
 
 namespace CoopPlay
@@ -15,97 +11,37 @@ namespace CoopPlay
         static Session Game => NativePiloting.Game;
         internal static bool HostAction => Applying || Game == null || Game.Hosting && Game.AllReady && !GameSync.Rebuilding;
 
-        internal static void Install(DuskersAPI.ModContext mod)
+        internal static void Install(ModContext mod)
         {
-            FleetMenus.Install(mod);
-            mod.Patch(typeof(Actions));
-            mod.Patch(typeof(Selection));
-            mod.Patch(typeof(Launch));
-            mod.Patch(typeof(StartMission));
-            mod.Patch(typeof(LeaveMission));
-        }
-
-        static IEnumerable<MethodBase> Methods(Type type, params string[] names)
-        {
-            foreach (string name in names)
+            NativeActions.EditingFleet.Subscribe(mod, FleetMenus.Before);
+            NativeActions.Navigating.Subscribe(mod, request =>
             {
-                bool found = false;
-                foreach (var method in AccessTools.GetDeclaredMethods(type))
-                    if (method.Name == name) { found = true; yield return method; }
-                if (!found) throw new MissingMethodException(type.Name, name);
-            }
-        }
-
-        [HarmonyPatch]
-        static class Actions
-        {
-            static IEnumerable<MethodBase> TargetMethods()
-            {
-                foreach (var method in Methods(typeof(GalaxyMapManager), "BoardOrTravelButtonPressed",
-                    "ExecuteBoardOrTravel", "ReadyButtonPressed", "BoardCurrentDungeon", "TravelToDungeon", "TravelToStarSystem",
-                    "JumpButtonPressed", "StarGateJumpResult", "ExternalConfirmJump", "CancelButtonPressed", "ChoosePrevPreset", "ChooseNextPreset",
-                    "PauseMenuReset", "PauseMenuFullReset")) yield return method;
-                foreach (var method in Methods(typeof(GameplayManager), "PauseMenuResetVerify", "PauseMenuReset",
-                    "PauseMenuFullReset", "PauseMenuSoftResetVerify", "PauseMenuSoftReset", "PauseMessageResetPressed"))
-                    yield return method;
-                foreach (var method in Methods(typeof(BoardingConfigUi), "BoardShip")) yield return method;
-                foreach (var method in Methods(typeof(UniverseMapManager), "BeginJumpToGalaxy",
-                    "BeginTravelMode", "JumpToHighlightedNode", "AttemptViewGalaxy")) yield return method;
-            }
-
-            [HarmonyPriority(Priority.First)]
-            static bool Prefix() => HostAction;
-        }
-
-        [HarmonyPatch(typeof(GalaxyMapManager), "ReadyButtonPressed")]
-        static class Launch
-        {
-            [HarmonyPriority(Priority.Last)]
-            static bool Prefix()
-            {
-                if (Game == null || Applying || Game.Launching) return true;
-                if (Game.Hosting && Game.Stage == Stage.Boarding && Game.AllReady && !Game.Finalizing)
-                    Game.PrepareLaunch();
-                return false;
-            }
+                if (!request.IsCancelled && !Allow(request)) request.Cancel("Waiting for host approval.");
+            });
         }
 
         internal static bool Browse => Game != null && !Game.Hosting && Game.AllReady &&
             Game.Stage == Stage.Map && !Travel.IsMoving && !Boarding.Preparing && !Game.FollowHost &&
             Game.Views[Game.HostSlot] != CrewView.Travel;
 
-        [HarmonyPatch]
-        static class Selection
+        static bool Allow(NavigationRequest request)
         {
-            static IEnumerable<MethodBase> TargetMethods()
+            if (Game == null) return true;
+            if (request.Action == NavigationAction.StartMission)
+                return Applying && Game.Stage == Stage.Exiting ||
+                    Game.AllReady && (Applying || Game.Hosting && !GameSync.Rebuilding);
+            if (request.IsSelection)
+                return HostAction || Browse || Map == null || Map != GalaxyMapManager.Instance ||
+                    Boarding.Preparing && Game.AllReady && (request.Action == NavigationAction.ShipUpgrades ||
+                    request.Action == NavigationAction.Modifications);
+            if (!HostAction) return false;
+            if (request.Action != NavigationAction.Launch || Applying || Game.Launching) return true;
+            if (Game.Hosting && Game.Stage == Stage.Boarding && Game.AllReady && !Game.Finalizing)
             {
-                foreach (var method in Methods(typeof(GalaxyMapManager), "SetSelectedDungeon",
-                    "SetSelectedStarSystem", "SetMapState", "ShowStarSystemView",
-                    "UpgradesButtonPressed", "ShipUpgradesButtonPressed", "ModificationsButtonPressed")) yield return method;
-                foreach (var method in Methods(typeof(UniverseMapManager), "set_selectedViewNode",
-                    "set_selectedTravelNode", "MoveToNodeTravelMode")) yield return method;
+                request.DeferLaunch(() => Game.PrepareLaunch());
+                return true;
             }
-
-            static bool Prefix(MethodBase __originalMethod) => HostAction || Browse || Map == null ||
-                Map != GalaxyMapManager.Instance || Boarding.Preparing && Game.AllReady &&
-                (__originalMethod.Name == "ShipUpgradesButtonPressed" || __originalMethod.Name == "ModificationsButtonPressed");
-        }
-
-        [HarmonyPatch(typeof(DungeonManager), "StartMission")]
-        static class StartMission
-        {
-            static bool Prefix() => Game == null || Applying && Game.Stage == Stage.Exiting ||
-                Game.AllReady && (Applying || Game.Hosting && !GameSync.Rebuilding);
-        }
-
-        [HarmonyPatch]
-        static class LeaveMission
-        {
-            static IEnumerable<MethodBase> TargetMethods() =>
-                Methods(typeof(DungeonManager), "ProcessCommandToLeaveDungeon", "BeginExit");
-
-            [HarmonyPriority(Priority.First)]
-            static bool Prefix() => HostAction;
+            return false;
         }
     }
 }

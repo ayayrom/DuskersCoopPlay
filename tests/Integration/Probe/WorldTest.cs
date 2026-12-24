@@ -14,7 +14,7 @@ public sealed partial class Probe
 
     void ConfigureDevices()
     {
-        ShipGeneration.Configuring.Subscribe(Mods.Register(this), rules =>
+        ShipGeneration.Configuring.Subscribe(probeMod, rules =>
         {
             rules.Size(30, 22);
             rules.LayoutSeed = 761241;

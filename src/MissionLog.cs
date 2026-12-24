@@ -30,7 +30,12 @@ namespace CoopPlay
 
         public static void Install(ModContext mod)
         {
-            mod.Patch(typeof(Generate));
+            MissionControl.GeneratingBriefing.Subscribe(mod, request =>
+            {
+                if (Game == null) return;
+                Clear();
+                if (!Game.Hosting || GameSync.Rebuilding) request.Cancel("The host supplied the briefing.");
+            });
             mod.Patch(typeof(Statistics));
             mod.Patch(typeof(Show));
             mod.Patch(typeof(ReadReport));
@@ -42,17 +47,6 @@ namespace CoopPlay
         {
             intro = text = report = null;
             leaving = read = false;
-        }
-
-        [HarmonyPatch(typeof(ShipsLogsWindow), "LoadShipsLogsForCurrentDungeon")]
-        static class Generate
-        {
-            static bool Prefix()
-            {
-                if (Game == null) return true;
-                Clear();
-                return Game.Hosting && !GameSync.Rebuilding;
-            }
         }
 
         [HarmonyPatch(typeof(GameOverWindow), "ShowWindow")]

@@ -23,6 +23,15 @@ namespace CoopPlay
             {
                 var info = pair.Value;
                 if (info.Instance == null || info.Instance is Plugin || info.Instance is DuskersAPI.Plugin) continue;
+                var contract = Multiplayer.Find(pair.Key);
+                if (contract != null)
+                {
+                    if (contract.Role == MultiplayerRole.Gameplay)
+                        manifest.Add(contract.Id, contract.Version.ToString(), Digest(File.OpenRead(info.Location)),
+                            contract.ConfigurationHash, false);
+                    continue;
+                }
+                // Preserve the convention used by mods predating DuskersAPI 1.1.
                 var type = info.Instance.GetType();
                 var declaration = type.GetProperty("CoopPlayCompatibility", BindingFlags.Public | BindingFlags.Static);
                 string value = declaration?.PropertyType == typeof(string) ? (string)declaration.GetValue(null, null) : null;

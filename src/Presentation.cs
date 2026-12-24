@@ -1,5 +1,4 @@
 using DuskersAPI;
-using HarmonyLib;
 using UnityEngine;
 using Sound = GameAudio.SoundEnum;
 
@@ -14,9 +13,17 @@ namespace CoopPlay
 
         public static void Install(ModContext mod)
         {
-            mod.Patch(typeof(Spatial));
-            mod.Patch(typeof(Alert));
-            mod.Patch(typeof(Explosion));
+            PresentationEvents.Playing.Subscribe(mod, sound =>
+            {
+                if (!sound.IsCancelled && Shared(sound.Sound) &&
+                    !Send((sound.Positional ? 0 : 128) + (int)sound.Sound, sound.Position))
+                    sound.Cancel("Waiting for the host effect.");
+            });
+            PresentationEvents.Exploding.Subscribe(mod, blast =>
+            {
+                if (!blast.IsCancelled && !Send(Blast, blast.Room.transform.position))
+                    blast.Cancel("The host owns explosion damage.");
+            });
             Hazards.Impact.Subscribe(mod, room => Send(Impact, room.Center));
         }
 
@@ -33,25 +40,6 @@ namespace CoopPlay
             if (Authority.Replica) return false;
             game.Broadcast(new WorldEvent(EventKind.Effect) { Variant = variant, X = point.x, Y = point.y, Z = point.z });
             return true;
-        }
-
-        [HarmonyPatch(typeof(GameAudio), "PlaySFX", typeof(Sound), typeof(Vector3), typeof(float))]
-        static class Spatial
-        {
-            static bool Prefix(Sound __0, Vector3 __1) =>
-                !Shared(__0) || Send((int)__0, __1);
-        }
-
-        [HarmonyPatch(typeof(GameAudio), "Play2DSFX", typeof(Sound), typeof(GameObject), typeof(float), typeof(bool))]
-        static class Alert
-        {
-            static bool Prefix(Sound __0) => !Shared(__0) || Send(128 + (int)__0, Vector3.zero);
-        }
-
-        [HarmonyPatch(typeof(Room), "ExplosionInRoom", typeof(float), typeof(DamageType), typeof(Vector3))]
-        static class Explosion
-        {
-            static bool Prefix(Room __instance) => Send(Blast, __instance.transform.position);
         }
 
         internal static void Play(WorldEvent effect)

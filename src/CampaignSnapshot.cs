@@ -13,6 +13,7 @@ namespace CoopPlay
         public FleetFrame Fleet;
         public StarChart Chart;
         public CampaignJournal Journal;
+        public byte[] ModState;
 
         public static byte[] Archive()
         {
@@ -45,6 +46,9 @@ namespace CoopPlay
             using (var w = new BinaryWriter(stream))
             {
                 w.Write(FleetFrame.Capture(player));
+                var mods = Multiplayer.CaptureState();
+                w.Write(mods.Length);
+                w.Write(mods);
                 w.Write(history);
                 return stream.ToArray();
             }
@@ -53,6 +57,9 @@ namespace CoopPlay
         public static CampaignSnapshot Read(BinaryReader reader)
         {
             var snapshot = new CampaignSnapshot { Fleet = FleetFrame.Read(reader) };
+            int size = reader.Range(4, Multiplayer.MaxStateBytes);
+            snapshot.ModState = reader.ReadBytes(size);
+            if (snapshot.ModState.Length != size) throw new EndOfStreamException();
             int length = reader.Range(0, MaxArchive);
             if (length == 0)
             {

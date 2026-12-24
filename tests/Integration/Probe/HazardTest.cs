@@ -51,7 +51,7 @@ public sealed partial class Probe
                 if (!Together("hazard-ready")) return;
                 foreach (var type in typeof(BaseGameEvent).Assembly.GetTypes())
                     if (!type.IsAbstract && type.IsSubclassOf(typeof(BaseGameEvent)))
-                        Check(Array.IndexOf(EventSchedule.Types, type) >= 0, "Unmapped native event " + type.Name);
+                        Check(Hazards.SupportsCheckpoint(type), "Unmapped native event " + type.Name);
                 ListenForResults();
                 Terminal.Execute("coop net");
                 MissionMessages.Local("Probe private " + index, ConsoleMessageType.Info);

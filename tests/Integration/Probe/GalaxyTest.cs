@@ -29,6 +29,7 @@ public sealed partial class Probe
         string expected = File.ReadAllText(Path.Combine(prior, "far-side-0"));
         string actual = SaveKey();
         Check(actual == expected, "Saved arrival " + expected + " resumed as " + actual);
+        Check(GameSaveFile.Get("NC", false), "Resumed at a gate without completing the nursery");
         Check(StorylineManager.Instance.Pandemic.ReadStatus().StepA == ObjectiveManual.StepStateEnum.CompletedExisting,
             "Saved objective lost at gate");
         if (!Together("gate-resumed", actual) || !Together("gate-chart", ChartKey())) return;

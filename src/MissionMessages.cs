@@ -1,8 +1,6 @@
 using System;
 using System.Collections.Generic;
-using System.Reflection;
 using DuskersAPI;
-using HarmonyLib;
 
 namespace CoopPlay
 {
@@ -10,15 +8,19 @@ namespace CoopPlay
     // Only native display calls cross the wire. Never feed output back into the parser.
     internal static class MissionMessages
     {
-        static int local, submission, system, epoch;
+        static int local, epoch;
         static readonly Queue<WorldEvent> waiting = new Queue<WorldEvent>();
         internal static List<WorldEvent> Order;
 
         internal static void Install(ModContext mod)
         {
-            mod.Patch(typeof(Submission));
-            mod.Patch(typeof(SystemNotice));
-            mod.Patch(typeof(ConsoleNotice));
+            Terminal.Output.Subscribe(mod, message =>
+            {
+                if (message.IsCancelled || message.DuringCommand) return;
+                var kind = message.IsBanner ? EventKind.SystemMessage : EventKind.Console;
+                if (!Capture(kind, message.Text, message.Severity, message.Icon))
+                    message.Cancel("Waiting for the authoritative message.");
+            });
         }
 
         internal static void Clear()
@@ -27,47 +29,10 @@ namespace CoopPlay
             epoch = 0;
         }
 
-        [HarmonyPatch]
-        static class Submission
-        {
-            static IEnumerable<MethodBase> TargetMethods()
-            {
-                foreach (var method in AccessTools.GetDeclaredMethods(typeof(ConsoleWindow3)))
-                    if (method.Name == "AttemptExecuteCommand" || method.Name == "ProcessCommandText")
-                        yield return method;
-            }
-
-            // Run before DuskersAPI can reject an alias or command in its own prefix.
-            [HarmonyPriority(Priority.First)]
-            static void Prefix() => submission++;
-            static void Finalizer() => submission--;
-        }
-
-        [HarmonyPatch(typeof(SystemMessageManager), "ShowSystemMessageInternal")]
-        static class SystemNotice
-        {
-            static bool Prefix(string __0, ConsoleMessageType __1, SystemMessageImageType __2, out bool __state)
-            {
-                __state = Capture(EventKind.SystemMessage, __0, __1, __2);
-                if (__state) system++;
-                return __state;
-            }
-
-            static void Finalizer(bool __state) { if (__state) system--; }
-        }
-
-        [HarmonyPatch(typeof(ConsoleWindow3), "SendConsoleResponse")]
-        static class ConsoleNotice
-        {
-            // The native system banner also prints to the terminal.
-            static bool Prefix(string __0, ConsoleMessageType __1) =>
-                system > 0 || Capture(EventKind.Console, __0, __1, SystemMessageImageType.None);
-        }
-
         static bool Capture(EventKind kind, string text, ConsoleMessageType severity, SystemMessageImageType icon)
         {
             var game = NativePiloting.Game;
-            if (local > 0 || submission > 0 || game == null || game.Stage != Stage.Mission ||
+            if (local > 0 || game == null || game.Stage != Stage.Mission ||
                 !World.IsLoaded || string.IsNullOrEmpty(text)) return true;
             if (Authority.Replica) return false;
             if (text.Length > 10922 || text.IndexOf('\0') >= 0 ||

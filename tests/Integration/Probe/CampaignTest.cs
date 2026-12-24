@@ -14,23 +14,69 @@ public sealed partial class Probe
     bool SyncTrip(string tag, string state = "") => Together(tag + trip, state);
 
     readonly HashSet<int> searched = new HashSet<int>();
+    readonly HashSet<int> exhausted = new HashSet<int>();
+    StarSystemInfo outbound;
+    int departingGalaxy;
+
+    // A small galaxy can contain fewer than ten unvisited, boardable derelicts.
+    // Fly to a gate using the same navigation and travel costs as the first crossing.
+    void LeaveGalaxy()
+    {
+        if (Maps.Galaxy.InternalID != departingGalaxy)
+        {
+            outbound = null;
+            searched.Clear();
+            return;
+        }
+        if (Maps.View == GalaxyMapState.StarSystems)
+        {
+            if (Maps.CurrentSystem.InternalId == outbound.InternalId) Ok(Maps.SwitchTo(GalaxyMapState.Dungeons));
+            else Ok(Travel.Jump(outbound));
+            return;
+        }
+        if (Maps.View != GalaxyMapState.Dungeons || Maps.SelectedShip == null || Maps.Locations.Length == 0) return;
+        var gate = Maps.Locations.First(d => d.DungeonType == DungeonTypeEnum.Stargate);
+        if (GlobalSettings.GameState.ThePlayer.CurrentDockedDungeon != gate) Ok(Travel.Visit(gate));
+        else Ok(Travel.RequestGate());
+    }
 
     // Exercise normal procedural ships after leaving the starting galaxy.
     // Keep the game's original generation settings and travel costs.
     bool AtDerelict()
     {
         string key = "destination" + trip;
-        if (Travel.IsMoving || !Session.AllReady || Maps.CurrentSystem == null) return false;
+        if (Travel.IsMoving || !Session.AllReady || Maps.CurrentSystem == null || Maps.Galaxy == null ||
+            Maps.Universe.IsJumpingToGalaxy) return false;
+        if (Maps.Universe.IsInTravelMode)
+        {
+            if (Maps.View == GalaxyMapState.Universe && Together("crossing" + Maps.Galaxy.InternalID) && Host)
+            {
+                Log("Continuing expedition through gate after " + (trip - 1) + " derelicts");
+                GalaxyMapManager.Instance.ExternalConfirmJump();
+                Maps.Universe.BeginJumpToGalaxy(Maps.CurrentSystem);
+                Maps.Universe.EndTravelMode();
+            }
+            return false;
+        }
         if (Seen(key)) return Maps.SelectedShip?.InternalId == int.Parse(ReadMarker(key));
         if (!Host) return false;
+        if (outbound != null) { LeaveGalaxy(); return false; }
         if (Maps.View == GalaxyMapState.StarSystems)
         {
             if (!searched.Contains(Maps.CurrentSystem.InternalId)) Ok(Maps.SwitchTo(GalaxyMapState.Dungeons));
             else
             {
-                var system = Travel.Routes(true, true).Where(r => !searched.Contains(r.System.InternalId) &&
-                    !r.System.IsNursery).OrderBy(r => r.Days).First().System;
-                Ok(Travel.Jump(system));
+                var routes = Travel.Routes(true, true).OrderBy(r => r.Days).ToArray();
+                var next = routes.FirstOrDefault(r => !searched.Contains(r.System.InternalId) && !r.System.IsNursery);
+                if (next != null) Ok(Travel.Jump(next.System));
+                else
+                {
+                    departingGalaxy = Maps.Galaxy.InternalID;
+                    exhausted.Add(departingGalaxy);
+                    outbound = new[] { Maps.CurrentSystem }.Concat(routes.Select(r => r.System))
+                        .FirstOrDefault(s => Maps.GateDestination(s) is UniverseNode other && !exhausted.Contains(other.InternalID));
+                    Check(outbound != null, "No reachable system or unexplored gate for derelict " + trip);
+                }
             }
             return false;
         }
@@ -100,6 +146,10 @@ public sealed partial class Probe
                 {
                     Check(!player.CurrentDockedDungeon.IsDesignedShip && !player.CurrentStarSystem.IsNursery,
                         "Expected a normal generated derelict");
+                    var nursery = UniverseSaveFile.GetAllGroups("OBJN_", "P", "SYS_NURSERY")
+                        .Select(key => UniverseSaveFile.Get(key, "EPIDX", -1)).OrderBy(n => n).ToArray();
+                    Check(nursery.Length > 0 && nursery.SequenceEqual(Enumerable.Range(0, nursery.Length)),
+                        "Invalid starting ship order after travelling");
                     Log("Boarded " + Session.Ship + " with " + World.Rooms.Length + " rooms, " +
                         World.Doors.Length + " doors, " + Enemies.All.Length + " enemies");
                 }

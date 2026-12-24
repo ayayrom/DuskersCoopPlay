@@ -1,9 +1,6 @@
 using System;
 using DuskersAPI;
-using HarmonyLib;
 using UnityEngine;
-using UnityEngine.EventSystems;
-using UnityEngine.UI;
 
 namespace CoopPlay
 {
@@ -297,49 +294,20 @@ namespace CoopPlay
 
         void Prompt(string prompt, string initial, int limit, KeyCode key, Action<string> save)
         {
-            var dialog = DialogUI.Instance;
-            if (dialog == null || dialog.IsShowing) return;
-            var field = dialog.inputBox.GetComponent<InputField>();
-            var oldLimit = field.characterLimit;
-            var oldType = field.inputType;
-            var oldContent = field.contentType;
-            var oldValidate = field.onValidateInput;
-            GameObject temporaryEvents = null;
-            dialog.ShowDialog("Online Play", prompt, ModalWindowType.OKCancelInput, Complete, 0, initial, DialogUI.Options.None);
-            // The stock focus routine expects the mission's SystemEvents singleton
-            // and installs a letters/digits-only validator. Focus this dialog directly.
-            AccessTools.Field(typeof(DialogUI), "initialFocusOnInput").SetValue(dialog, false);
-            if (EventSystem.current == null)
-                temporaryEvents = new GameObject("CoopPlay input", typeof(EventSystem), typeof(StandaloneInputModule));
-            field.characterLimit = limit;
-            if (key == KeyCode.W) field.inputType = InputField.InputType.Password;
-            field.onValidateInput = (text, index, c) =>
+            bool Accept(char c)
             {
-                if (key == KeyCode.A && c == '.') return c;
-                if (key == KeyCode.A || key == KeyCode.P) return c >= '0' && c <= '9' ? c : '\0';
-                return c >= ' ' && c <= '~' && c != '<' && c != '>' ? c : '\0';
-            };
-            EventSystem.current.SetSelectedGameObject(field.gameObject);
-            field.ActivateInputField();
-
-            void Complete(ModalWindowResult result, string displayed)
-            {
-                // The native callback supplies the visible label, which is masked for passwords.
-                string value = field.text;
-                field.text = "";
-                field.characterLimit = oldLimit;
-                field.inputType = oldType;
-                field.contentType = oldContent;
-                field.onValidateInput = oldValidate;
-                if (temporaryEvents != null)
-                {
-                    temporaryEvents.SetActive(false);
-                    Destroy(temporaryEvents);
-                }
-                if (result == ModalWindowResult.OK && value.Trim().Length > 0)
-                    save(key == KeyCode.W ? value : value.Trim());
+                if (key == KeyCode.A && c == '.') return true;
+                if (key == KeyCode.A || key == KeyCode.P) return c >= '0' && c <= '9';
+                return c >= ' ' && c <= '~' && c != '<' && c != '>';
             }
-        }
 
+            var result = Dialogs.Prompt(mod, "Online Play", prompt, answer =>
+            {
+                if (answer.Button != ModalWindowResult.OK || string.IsNullOrEmpty(answer.Input)) return;
+                string value = answer.Input;
+                if (value.Trim().Length > 0) save(key == KeyCode.W ? value : value.Trim());
+            }, limit, key == KeyCode.W, initial, Accept);
+            if (!result.Succeeded && !Dialogs.Visible) Screens.Notify(mod, result.Reason);
+        }
     }
 }

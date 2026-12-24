@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Reflection;
-using System.Reflection.Emit;
 using DuskersAPI;
 using HarmonyLib;
 using UnityEngine;
@@ -37,7 +36,6 @@ namespace CoopPlay
         static readonly FieldInfo active = AccessTools.Field(typeof(DropableItem), "_isActive");
         static readonly MethodInfo killLines = AccessTools.Method(typeof(SensorItem), "KillSensorExtras");
         static readonly FieldInfo overlay = AccessTools.Field(typeof(DropableItem), "droneUIObject");
-        int nextId;
         string mission;
 
         public void Clear()
@@ -45,18 +43,15 @@ namespace CoopPlay
             ids.Clear();
             replicas.Clear();
             mission = null;
-            nextId = 0;
         }
 
         internal void Promote(string level)
         {
             mission = level;
             ids.Clear();
-            nextId = 0;
             foreach (var pair in replicas)
             {
                 ids.Add(pair.Value, pair.Key);
-                nextId = Math.Max(nextId, pair.Key);
             }
         }
 
@@ -64,7 +59,9 @@ namespace CoopPlay
 
         internal int Identify(DropableItem item)
         {
-            if (!ids.TryGetValue(item, out var id)) ids.Add(item, id = ++nextId);
+            if (!ids.TryGetValue(item, out var id))
+                ids.Add(item, id = MissionEntities.Identify(item)?.Number ??
+                    throw new InvalidDataException("Missing deployed device identity."));
             return id;
         }
 
@@ -77,19 +74,6 @@ namespace CoopPlay
 
         static bool Live(DropableItem item) => item != null && !item.Destroyed && !item.Deactivated &&
             !item.IsInSpace && item.DropType != DropItemType.Loot && item.DropType != DropItemType.None;
-
-        internal void WriteProbeStreams(BinaryWriter w, FieldInfo stream)
-        {
-            int count = 0;
-            foreach (var item in ids.Keys) if (item is ProbeItem && Live(item)) count++;
-            w.Size(count, 1024);
-            foreach (var pair in ids)
-            {
-                if (!(pair.Key is ProbeItem) || !Live(pair.Key)) continue;
-                w.Write(pair.Value);
-                MissionMemory.Dice.Write(w, (System.Random)stream.GetValue(pair.Key));
-            }
-        }
 
         public void Write(BinaryWriter w, string level)
         {
@@ -191,6 +175,7 @@ namespace CoopPlay
                 if (item == null) throw new InvalidDataException("Cannot restore deployed device.");
                 replicas.Add(state.Id, item);
             }
+            MissionEntities.Bind(new EntityKey(EntityKind.Deployable, state.Id), item);
             if (state.Type != item.DropType) throw new InvalidDataException("Device identity changed.");
             item.transform.position = state.Position;
             item.transform.rotation = Quaternion.Euler(0, 0, state.Angle);
@@ -256,42 +241,6 @@ namespace CoopPlay
             if (overlay.GetValue(item) is DroneUIObject ui && ui != null) ui.Deactivate();
             item.gameObject.SetActive(false);
             UnityEngine.Object.Destroy(item.gameObject);
-        }
-
-        [HarmonyPatch]
-        internal static class Arming
-        {
-            static IEnumerable<MethodBase> TargetMethods()
-            {
-                yield return AccessTools.Method(typeof(StunItem), "Update");
-                yield return AccessTools.Method(typeof(ProximityMineItem), "Update");
-            }
-
-            static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions)
-            {
-                var mine = AccessTools.PropertyGetter(typeof(ProximityMineItem), "IsTripped");
-                var stun = AccessTools.PropertyGetter(typeof(StunItem), "IsTripped");
-                foreach (var instruction in instructions)
-                {
-                    yield return instruction;
-                    if (!instruction.Calls(mine) && !instruction.Calls(stun)) continue;
-                    yield return CodeInstruction.Call(typeof(Authority), nameof(Authority.Simulate));
-                    yield return new CodeInstruction(OpCodes.And);
-                }
-            }
-        }
-
-        [HarmonyPatch]
-        internal static class Simulation
-        {
-            static IEnumerable<MethodBase> TargetMethods()
-            {
-                yield return AccessTools.Method(typeof(ProbeItem), "Update");
-                yield return AccessTools.Method(typeof(StunItem), "Detonate");
-                yield return AccessTools.Method(typeof(ProximityMineItem), "Detonate");
-                yield return AccessTools.Method(typeof(TrapItem), "Detonate");
-            }
-            static bool Prefix() => Authority.Simulate();
         }
     }
 }

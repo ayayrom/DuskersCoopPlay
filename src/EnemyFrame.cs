@@ -50,8 +50,8 @@ namespace CoopPlay
             foreach (var item in list)
             {
                 var e = item.Native;
-                // EnemyManager assigns monotonically increasing IDs within a dungeon.
-                w.Write(e.Id);
+                int id = item.Key.Number;
+                w.Write(id);
                 w.Write((int)item.Kind);
                 w.Write(e.CurrentRoom == null ? -1 : Array.IndexOf(dungeon.rooms, e.CurrentRoom));
                 w.Write(e.CurrentCorridor == null ? -1 : Array.IndexOf(dungeon.corridors, e.CurrentCorridor));
@@ -89,9 +89,9 @@ namespace CoopPlay
                 {
                     if (groups == null) groups = new Dictionary<SwarmManager, int>();
                     if (!groups.TryGetValue(member.swarmManager, out int group))
-                        groups.Add(member.swarmManager, group = e.Id);
+                        groups.Add(member.swarmManager, group = id);
                     w.Write(group);
-                    if (group == e.Id) EnemyDecision.Write(w, Brain(member.swarmManager));
+                    if (group == id) EnemyDecision.Write(w, Brain(member.swarmManager));
                     w.Write(e.Position.x);
                     w.Write(e.Position.y);
                 }

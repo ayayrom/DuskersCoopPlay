@@ -8,6 +8,9 @@ namespace CoopPlay
 {
     internal sealed class SalvageFrame
     {
+        // A native gather detaches a pile from its room but keeps its world index.
+        const int Detached = -2;
+
         struct Pile
         {
             public int Room;
@@ -47,7 +50,7 @@ namespace CoopPlay
         static int ScrapIndex(LootItem[] loot, LootItem item)
         {
             int index = loot == null ? -1 : Array.IndexOf(loot, item);
-            if (index >= 0 && item != null && item.roomLocation != null) return index;
+            if (index >= 0 && item != null && (item.roomLocation != null || item.collected)) return index;
             return -1 - (ReferenceEquals(item, null) ? 1 : Provenance(item));
         }
 
@@ -68,9 +71,10 @@ namespace CoopPlay
             if (loot != null)
                 foreach (var item in loot)
                 {
-                    int room = item == null ? -1 : Array.IndexOf(dungeon.rooms, item.roomLocation);
+                    int room = item == null ? -1 : item.roomLocation != null ?
+                        Array.IndexOf(dungeon.rooms, item.roomLocation) : item.collected ? Detached : -1;
                     w.Write(room);
-                    if (room < 0) continue;
+                    if (room == -1) continue;
                     w.Write(item.transform.position.x);
                     w.Write(item.transform.position.y);
                     w.Write(item.DefaultVisible);
@@ -107,12 +111,14 @@ namespace CoopPlay
             var state = new SalvageFrame { piles = new Pile[r.Size(4096)] };
             for (int i = 0; i < state.piles.Length; i++)
             {
-                int room = r.Range(-1, 255);
-                state.piles[i] = room < 0 ? new Pile { Room = -1 } : new Pile {
+                int room = r.Range(Detached, 255);
+                state.piles[i] = room == -1 ? new Pile { Room = -1 } : new Pile {
                     Room = room, Position = new Vector3(r.Real(), r.Real(), 0),
                     Visible = r.ReadBoolean(), Collected = r.ReadBoolean(), Sentry = r.ReadBoolean(),
                     Discovery = Discovery.Read(r)
                 };
+                if (room == Detached && !state.piles[i].Collected)
+                    throw new InvalidDataException("Detached scrap must be collected.");
             }
             state.cargo = new Gatherer[r.Size(64)];
             for (int i = 0; i < state.cargo.Length; i++)
@@ -153,10 +159,11 @@ namespace CoopPlay
                 }
                 var pile = piles[i];
                 if (pile.Room >= dungeon.rooms.Length) throw new InvalidDataException("Unknown scrap location.");
-                var room = dungeon.rooms[pile.Room];
+                var room = pile.Room == Detached ? null : dungeon.rooms[pile.Room];
                 if (item == null)
                 {
-                    dungeon.PlaceLootInRoom(room, !pile.Visible, pile.Position, pile.Sentry, new System.Random(i));
+                    // Late joiners may never have seen the pile before it was gathered.
+                    dungeon.PlaceLootInRoom(room ?? dungeon.rooms[0], !pile.Visible, pile.Position, pile.Sentry, new System.Random(i));
                     items = dungeon.LootItems;
                     int last = items.Length - 1;
                     items[i] = item = items[last];
@@ -167,7 +174,7 @@ namespace CoopPlay
                 {
                     item.roomLocation?.roomItems.Remove(item);
                     item.roomLocation = room;
-                    room.roomItems.Add(item);
+                    room?.roomItems.Add(item);
                 }
                 item.transform.position = new Vector3(pile.Position.x, pile.Position.y, item.transform.position.z);
                 item.FromSentry = pile.Sentry;
