@@ -16,6 +16,13 @@ namespace CoopPlay
         static string intro, text, report;
         static bool read, leaving;
         public static string Briefing => text;
+        internal static string Title => intro;
+
+        internal static void Restore(string title, string body)
+        {
+            intro = title;
+            text = body;
+        }
         public static string Report => report;
         public static bool Reading => LogUI.Instance != null && LogUI.Instance.IsShowing;
         string title, body, ending;
@@ -44,7 +51,7 @@ namespace CoopPlay
             {
                 if (Game == null) return true;
                 Clear();
-                return Game.Hosting;
+                return Game.Hosting && !GameSync.Rebuilding;
             }
         }
 
@@ -69,7 +76,7 @@ namespace CoopPlay
         static class Defeat
         {
             [HarmonyPriority(Priority.First)]
-            static bool Prefix() => Game == null || Game.Hosting || NavigationGuard.Applying;
+            static bool Prefix() => Game == null || Game.Hosting && !GameSync.Rebuilding || NavigationGuard.Applying;
         }
 
         [HarmonyPatch(typeof(GameplayManager), "ShowPauseMenuPostDeath")]

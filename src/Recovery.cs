@@ -14,6 +14,7 @@ namespace CoopPlay
         internal bool LocalReady => ready;
         internal bool Restoring { get; private set; }
         internal bool RestartMission { get; set; }
+        internal int InterruptedMission { get; private set; }
         internal byte[] RestoreFrame { get; private set; }
         internal byte[] RestoreCampaign { get; private set; }
         byte[] digest;
@@ -71,6 +72,7 @@ namespace CoopPlay
             retryAt = now;
             key = null;
             bool restartLaunch = Finalizing;
+            MissionData = null;
             Checkpoint = 0;
             readyMask = appliedTick = lastEvent = sequence = transaction = confirmedRevision = 0;
             Finalizing = Launching = ready = requested = StableMap = ApplyingSnapshot = false;
@@ -80,6 +82,7 @@ namespace CoopPlay
             ResetPause();
             Pilots.Reset();
             Array.Clear(Views, 0, Views.Length);
+            InterruptedMission = Stage == Stage.Mission ? Epoch : Stage == Stage.Exiting ? Epoch - 1 : -1;
             RestartMission = Stage == Stage.Mission || Stage == Stage.Exiting || Stage == Stage.Boarding && restartLaunch;
             if (RestartMission && restoreStage != Stage.Boarding)
                 throw new InvalidDataException("Missing boarding checkpoint. Resume the last hosted save.");

@@ -1,5 +1,7 @@
 # Duskers 1.205 command and upgrade coverage
 
+CoopPlay 0.11.0 uses protocol 17. The local gameplay evidence below comes from earlier builds. The new handoff and restart paths have no gameplay verification yet.
+
 The lobby probe enumerates all 38 groups in the native command library, including providers that are absent from a starting fleet. Names below are case insensitive. The host resolves every shared reference in the current ship and checks the pilot revision. The network suite round-trips each order and rejects truncated requests. The abilities test also sent all 41 nonempty orders from a guest with an invalid drone selector. Only the sender saw the rejections. This checks authorization and input shape separately from the successful commands listed below.
 
 | Native name or shortcut | Authority and form | Local game evidence |
@@ -27,11 +29,13 @@ The lobby probe enumerates all 38 groups in the native command library, includin
 | decontaminate | Shared contaminated room | Decontaminate waited for matching cleanup |
 | coop routes, coop hazards | Local reports from shared state | Terminal compared the destination and final waypoint. Hazards compared warnings and a corrupted close after reconnect |
 | exit, commandeer | Host extraction and takeover | Campaign tests |
-| run, restart_same | Host native execution | Registry |
+| run, restart_same | Host native execution. Guests leave the discarded mission and apply the host's new map and fleet on reset. | Registry |
 | speedboost | Passive drone upgrade, speed travels with drone state. Native command stays host-only | Registry |
 | list | Local inventory and inspection | Registry |
 | areasensorall, powerall, scanall, pa, sa, nr, tree, reloadalias, wtf, breakrooms, listall, radiate, killdoor, dbf, brute, swarm, bot, slime, static, show, hide, discard, drop, die, breakall, damage, breakshield | Host-only native developer commands | Registry and private damage rejection |
 
 Ship Surveyor and Quarantine Bypass apply during discovery and boarding. Long Range Scanner affects the campaign chart. Collector recovery belongs to the host. These four passive systems have no dedicated terminal verb. The stock test installation lacks native definitions for Repair and SwarmTurret despite their command registrations. The isolated `--legacy` probe temporarily adds definitions based on Scanner and Brute Turret to exercise the game's Repair and Swarm Turret classes. These definitions exist only in the test process. The other seven ship systems appear in the table. The installed fleet, charge counts, wear, power routes, receiver availability, jump timers, targets and resulting world state travel separately from command messages.
+
+Protocol 17 carries work in progress across a private lobby host change, including current routes, approach targets, tow links, gathering progress, deployed devices and shots in flight. Guests display the host's results. The new host continues from the last update it applied. Reissue any command that was still in transit and check the current state before spending another charge.
 
 CoopPlay also supplies local `coop` diagnostics and the shared `salvage` synonym for loot. Player aliases expand locally before validation. Automatic abbreviations and every combination of native parameters have not been tested. Native rejection conditions, targeting variations and every possible cooldown still need broader gameplay testing. Live multiplayer checks are outstanding throughout.

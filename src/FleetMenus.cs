@@ -10,6 +10,7 @@ namespace CoopPlay
     {
         static Session Game => NativePiloting.Game;
         static bool Local => Game == null || Game.Hosting || NavigationGuard.Applying;
+        static bool Locked => Game?.Finalizing == true || GameSync.Rebuilding && !NavigationGuard.Applying;
         static readonly FieldInfo categories = AccessTools.Field(typeof(UIModListSimple), "categoryDict");
         static readonly FieldInfo entries = AccessTools.Field(typeof(UIModCategory), "itemList");
 
@@ -46,7 +47,7 @@ namespace CoopPlay
         {
             static bool Prefix(int slot1, int slot2)
             {
-                if (Game?.Finalizing == true) return false;
+                if (Locked) return false;
                 if (Local) return true;
                 if (Array.Exists(Fleet.Members, d => d.DroneNumber == slot1 + 1))
                     Send(new FleetEdit(FleetAction.Assign, slot1 + 1, slot2 + 1));
@@ -64,7 +65,7 @@ namespace CoopPlay
 
             static bool Prefix(ModalWindowResult result, string inputString, int ____currentDroneSlot)
             {
-                if (Game?.Finalizing == true) return false;
+                if (Locked) return false;
                 if (Local) return true;
                 if (result == ModalWindowResult.OK && inputString.Length <= 20 &&
                     inputString.IndexOfAny(new[] { '|', '=', ':', '<', '>', '\n', '\r', '\0' }) < 0)
@@ -88,7 +89,7 @@ namespace CoopPlay
 
             static bool Prefix(object __instance, MethodBase __originalMethod)
             {
-                if (Game?.Finalizing == true) return false;
+                if (Locked) return false;
                 if (Local) return true;
                 bool install = __originalMethod.Name == "RemoveCurrentItemFromInventoryAndInstall";
                 var ui = Traverse.Create(__instance);
@@ -115,7 +116,7 @@ namespace CoopPlay
         {
             static bool Prefix(UIModListSimple __instance, ref bool __result)
             {
-                if (Game?.Finalizing == true) return false;
+                if (Locked) return false;
                 if (Local) return true;
                 if (__instance != ModificationUI.Instance.QueueContainer.modList) return false;
                 var batch = new List<FleetEdit>();

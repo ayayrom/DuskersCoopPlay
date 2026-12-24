@@ -33,7 +33,7 @@ namespace CoopPlay
         {
             static void Postfix(DroneBrain __instance, ref string __result)
             {
-                if (Authority.Replica && __instance.ThisDrone != null &&
+                if (GameSync.Active?.Guest == true && __instance.ThisDrone != null &&
                     GameSync.Active.Motion.samples.TryGetValue(__instance.ThisDrone, out var sample) && sample.Target != null)
                     __result = sample.Target.Route?.State ?? "Idle";
             }
@@ -57,7 +57,7 @@ namespace CoopPlay
             serial = Corrections = Predictions = Interpolations = 0;
         }
 
-        static Drone Resolve(DroneFrame state)
+        internal static Drone Resolve(DroneFrame state)
         {
             var manager = DroneManager.Instance;
             if (!state.Salvage)

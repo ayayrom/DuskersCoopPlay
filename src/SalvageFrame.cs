@@ -13,6 +13,7 @@ namespace CoopPlay
             public int Room;
             public Vector3 Position;
             public bool Visible, Collected, Sentry;
+            public Discovery Discovery;
         }
 
         struct Gatherer
@@ -24,8 +25,41 @@ namespace CoopPlay
         Pile[] piles;
         Gatherer[] cargo;
 
-        // Duskers appends drops to the level's LootItems array. Collected items keep
-        // their index for the rest of the mission, even while they are in a gatherer.
+        // Decompression compacts LootItems. Collected or reclaimed scrap can
+        // outlive its world pile. Only provenance is read from those entries.
+        static readonly LootItem[] external = new LootItem[4];
+        internal static int Provenance(LootItem item) =>
+            (item.DefaultVisible ? 1 : 0) | (item.FromSentry ? 2 : 0);
+
+        internal static LootItem Stored(int flags)
+        {
+            if (external[flags] != null) return external[flags];
+            // Inactive records have no renderer, location, collider or gather prompt.
+            var record = new GameObject("Collected scrap");
+            record.SetActive(false);
+            var item = record.AddComponent<LootItem>();
+            item.DefaultVisible = (flags & 1) != 0;
+            item.FromSentry = (flags & 2) != 0;
+            item.collected = true;
+            return external[flags] = item;
+        }
+
+        static int ScrapIndex(LootItem[] loot, LootItem item)
+        {
+            int index = loot == null ? -1 : Array.IndexOf(loot, item);
+            if (index >= 0 && item != null && item.roomLocation != null) return index;
+            return -1 - (ReferenceEquals(item, null) ? 1 : Provenance(item));
+        }
+
+        static IEnumerable<Drone> Carriers()
+        {
+            var active = DroneManager.Instance.dronesList;
+            foreach (var drone in active) if (drone != null) yield return drone;
+            var stored = CollectorFrame.Current?.collectedFleetDrones;
+            if (stored != null)
+                foreach (var drone in stored) if (drone != null && !active.Contains(drone)) yield return drone;
+        }
+
         public static void Write(BinaryWriter w)
         {
             var dungeon = DungeonManager.Instance;
@@ -42,17 +76,17 @@ namespace CoopPlay
                     w.Write(item.DefaultVisible);
                     w.Write(item.collected);
                     w.Write(item.FromSentry);
+                    Discovery.Write(w, item.Found, item.WasScanned);
                 }
             var manifest = new List<Gatherer>();
-            foreach (var drone in DroneManager.Instance.dronesList)
+            foreach (var drone in Carriers())
             {
-                if (drone == null) continue;
                 for (int i = 0; i < drone.Upgrades.Count; i++)
                 {
                     if (!(drone.Upgrades[i] is GathererUpgrade gatherer)) continue;
                     manifest.Add(new Gatherer {
                         Drone = drone.DroneNumber, Slot = i, Propulsion = gatherer.propulsionFuel, Jump = gatherer.jumpFuel,
-                        Scrap = gatherer.LootItems.ConvertAll(item => Array.IndexOf(loot, item)).ToArray()
+                        Scrap = gatherer.LootItems.ConvertAll(item => ScrapIndex(loot, item)).ToArray()
                     });
                 }
             }
@@ -76,7 +110,8 @@ namespace CoopPlay
                 int room = r.Range(-1, 255);
                 state.piles[i] = room < 0 ? new Pile { Room = -1 } : new Pile {
                     Room = room, Position = new Vector3(r.Real(), r.Real(), 0),
-                    Visible = r.ReadBoolean(), Collected = r.ReadBoolean(), Sentry = r.ReadBoolean()
+                    Visible = r.ReadBoolean(), Collected = r.ReadBoolean(), Sentry = r.ReadBoolean(),
+                    Discovery = Discovery.Read(r)
                 };
             }
             state.cargo = new Gatherer[r.Size(64)];
@@ -86,7 +121,7 @@ namespace CoopPlay
                     Drone = r.Range(1, 16), Slot = r.Range(0, 3), Propulsion = r.Range(0, 10000),
                     Jump = r.Range(0, 10000), Scrap = new int[r.Size(4096)]
                 };
-                for (int j = 0; j < item.Scrap.Length; j++) item.Scrap[j] = r.Range(-1, state.piles.Length - 1);
+                for (int j = 0; j < item.Scrap.Length; j++) item.Scrap[j] = r.Range(-4, state.piles.Length - 1);
                 state.cargo[i] = item;
             }
             return state;
@@ -106,7 +141,14 @@ namespace CoopPlay
                 var item = items[i];
                 if (i >= piles.Length || piles[i].Room == -1)
                 {
-                    if (item != null && !item.collected) Collect(item);
+                    if (item != null)
+                    {
+                        item.roomLocation?.roomItems.Remove(item);
+                        item.Collect();
+                        item.gameObject.SetActive(false);
+                        UnityEngine.Object.Destroy(item.gameObject);
+                        items[i] = null;
+                    }
                     continue;
                 }
                 var pile = piles[i];
@@ -129,7 +171,12 @@ namespace CoopPlay
                 }
                 item.transform.position = new Vector3(pile.Position.x, pile.Position.y, item.transform.position.z);
                 item.FromSentry = pile.Sentry;
-                if (pile.Collected && !item.collected) Collect(item);
+                pile.Discovery.Apply(item);
+                if (pile.Collected)
+                {
+                    item.DefaultVisible = pile.Visible;
+                    if (!item.collected) Collect(item);
+                }
                 if (!pile.Collected && (item.collected || item.DefaultVisible != pile.Visible))
                 {
                     item.collected = false;
@@ -139,16 +186,27 @@ namespace CoopPlay
                     item.UpdateCameraView();
                 }
             }
+            if (items.Length != piles.Length)
+            {
+                Array.Resize(ref items, piles.Length);
+                dungeon.LootItems = items;
+            }
             foreach (var entry in cargo)
             {
-                var list = World.FindDrone(entry.Drone)?.Native.Upgrades;
+                var drone = World.FindDrone(entry.Drone)?.Native ??
+                    CollectorFrame.Current?.collectedFleetDrones?.Find(d => d != null && d.DroneNumber == entry.Drone);
+                var list = drone?.Upgrades;
                 if (list == null || list.Count <= entry.Slot || !(list[entry.Slot] is GathererUpgrade g)) continue;
                 g.propulsionFuel = entry.Propulsion;
                 g.jumpFuel = entry.Jump;
                 var stored = g.LootItems;
                 stored.Clear();
                 foreach (int index in entry.Scrap)
-                    if (index >= 0 && index < items.Length && items[index] != null) stored.Add(items[index]);
+                {
+                    var item = index < 0 ? Stored(-1 - index) : items[index];
+                    if (item == null) throw new InvalidDataException("Missing gathered scrap.");
+                    stored.Add(item);
+                }
             }
         }
 

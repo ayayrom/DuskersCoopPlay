@@ -61,6 +61,9 @@ namespace CoopPlay
         public readonly PilotTable Pilots;
         public event Action<WorldEvent> Notification;
         public event Action<BinaryReader> ReceivedSnapshot;
+        // Immutable for the lifetime of this revision. Per-peer tracking keeps a
+        // busy connection from missing an infrequent update between world frames.
+        internal byte[] MissionData { get; set; }
         public int Slot { get; private set; }
         public int Seed { get; private set; }
         public bool Started => Seed != 0;
@@ -135,15 +138,17 @@ namespace CoopPlay
             nextWrite = 0;
         }
 
-        public void Begin(Stage stage, int ship, int system = 0, int galaxy = 0)
+        public void Begin(Stage stage, int ship, int system = 0, int galaxy = 0, bool newAttempt = false)
         {
             if (!Hosting || !Started) throw new InvalidOperationException("Only the host can change scenes.");
-            if (stage == Stage && ship == Ship && system == currentSystem && galaxy == currentGalaxy) return;
+            if (!newAttempt && stage == Stage && ship == Ship && system == currentSystem && galaxy == currentGalaxy) return;
             currentGalaxy = galaxy;
             currentSystem = system;
             Stage = stage;
             Ship = ship;
             Epoch++;
+            MissionData = null;
+            foreach (var peer in peers) peer.MissionData = null;
             Finalizing = Launching = false;
             readyMask = 0;
             ready = false;
@@ -192,6 +197,7 @@ namespace CoopPlay
         void ResetStream(Peer p)
         {
             p.Snapshot = 0;
+            p.MissionData = null;
             p.Full = true;
             if (Stage == Stage.Mission) pauseRequested = true;
         }
@@ -388,7 +394,7 @@ namespace CoopPlay
             if (seed <= 0 || Started && seed != Seed || tick <= TickNumber || epoch < Epoch || stage > Stage.Ended)
                 throw new InvalidDataException("Invalid world sequence.");
             if (Reconnecting) { Reconnects++; retryUntil = 0; }
-            if (epoch != Epoch) { ready = false; ResetPause(); }
+            if (epoch != Epoch) { ready = false; ResetPause(); MissionData = null; }
             Epoch = epoch;
             Seed = seed;
             TickNumber = tick;
@@ -432,6 +438,8 @@ namespace CoopPlay
                 }
                 ReadCheckpoint(r, bytes);
             }
+            if (stage == Stage.Mission || stage == Stage.Exiting)
+                MissionData = r.ReadRevision(MissionData, stage == Stage.Mission ? Protocol.MaxMissionData : Protocol.MaxExitData);
             receive(r);
         }
 
@@ -484,6 +492,11 @@ namespace CoopPlay
                 p.Snapshot = snapshotVersion;
             }
             else w.Write(0);
+            if (Stage == Stage.Mission || Stage == Stage.Exiting)
+            {
+                w.WriteRevision(p.MissionData, MissionData);
+                p.MissionData = MissionData;
+            }
             w.Write(world);
         }
 

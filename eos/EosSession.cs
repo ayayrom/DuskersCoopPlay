@@ -53,7 +53,7 @@ namespace CoopPlay
                 ClientCredentials = new ClientCredentials { ClientId = reader.ReadString(), ClientSecret = reader.ReadString() },
                 Flags = PlatformFlags.DisableOverlay
             };
-            var init = new InitializeOptions { ProductName = "CoopPlay", ProductVersion = "0.10.0" };
+            var init = new InitializeOptions { ProductName = "CoopPlay", ProductVersion = "0.11.0" };
             Require(PlatformInterface.Initialize(ref init), "Initialize EOS");
             initialized = true;
             platform = PlatformInterface.Create(ref options) ?? throw new IOException("Check EOS product configuration.");

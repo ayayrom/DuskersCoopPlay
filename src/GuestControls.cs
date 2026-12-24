@@ -8,14 +8,19 @@ namespace CoopPlay
     {
         readonly Queue<PilotInput> orders = new Queue<PilotInput>();
         static int Ship => GlobalSettings.GameState?.ThePlayer?.CurrentDockedDungeon?.InternalId ?? 0;
-        public void Clear() => orders.Clear();
+        int cleared;
+        public void Clear()
+        {
+            orders.Clear();
+            cleared++;
+        }
 
         internal static bool Manual => Controls.Focus == InputLayer.Mission &&
             Views.Mode == CameraMode.Drone && !CommonMethods.AnyModifierKeysPressed() && !MissionControl.IsPaused;
 
         public PilotInput Read()
         {
-            if (!World.IsLoaded || !GlobalSettings.MissionStarted || Mission.Current.IsExiting)
+            if (!World.IsLoaded || !GlobalSettings.MissionStarted || Mission.Current?.IsExiting != false || GameSync.Rebuilding)
             {
                 Clear();
                 return new PilotInput { Ship = Ship };
@@ -45,7 +50,7 @@ namespace CoopPlay
             if (first.Option == Option.Default && (first.Command == Order.Cannon || first.Command == Order.Overload ||
                 first.Command == Order.Solder || first.Command == Order.Destruct))
             {
-                int epoch = game.Epoch;
+                int epoch = game.Epoch, generation = game.Generation, original = cleared;
                 first.Ship = Ship;
                 first.OrderRevision = game.Pilots.Revision(first.OrderDrone);
                 first.RevisionCaptured = true;
@@ -53,7 +58,9 @@ namespace CoopPlay
                 var prompt = Dialogs.Ask(mod, "Confirm order", "Execute " + Protocol.Line(command.Text) + "?", answer =>
                 {
                     if (answer.Button == ModalWindowResult.Yes && NativePiloting.Game == game && game.Epoch == epoch &&
-                        game.AllReady && orders.Count < 16) orders.Enqueue(first);
+                        game.Generation == generation && original == cleared && game.Stage == Stage.Mission &&
+                        !game.Reconnecting && !GameSync.Rebuilding && game.AllReady && orders.Count < 16)
+                        orders.Enqueue(first);
                 });
                 command.Cancel(prompt.Succeeded ? "Awaiting confirmation." : prompt.Reason);
                 return;

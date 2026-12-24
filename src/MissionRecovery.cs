@@ -1,0 +1,131 @@
+using System.IO;
+using DuskersAPI;
+
+namespace CoopPlay
+{
+    internal sealed partial class GameSync
+    {
+        // A checkpoint contains only decoded wire data. None of the destroyed
+        // scene's Unity objects, callbacks or queued commands survive a transfer.
+        internal sealed class MissionCheckpoint
+        {
+            internal int Epoch, Generation;
+            internal byte[] Campaign, Boarding;
+            internal WorldFrame Frame;
+            internal MissionMemory Memory;
+            internal string Title, Briefing;
+            internal ExitManifest Exit;
+        }
+
+        MissionCheckpoint accepted, resuming;
+        MissionMemory memory;
+        bool primed;
+        internal static bool Rebuilding => Active?.resuming != null;
+
+        void RememberMission(WorldFrame frame)
+        {
+            if (!Guest || !frame.Started || game.Stage != Stage.Mission || game.RestoreFrame == null ||
+                game.RestoreCampaign == null || memory == null || memory.Data != game.MissionData) return;
+            accepted = new MissionCheckpoint {
+                Epoch = game.Epoch, Generation = game.Generation, Campaign = game.RestoreCampaign,
+                Boarding = game.RestoreFrame, Frame = frame, Memory = memory
+            };
+        }
+
+        void FollowDeparture(WorldFrame frame, MissionSnapshot mission, int slot)
+        {
+            if (mission.IsExiting)
+            {
+                if (accepted?.Exit != null) accepted.Exit.Result = frame.Results;
+                frame.Results.Follow(Departure.Locked);
+                return;
+            }
+            if (game.MissionData == null || ConsoleWindow3.Instance == null || MissionLog.Reading) return;
+            var manifest = ExitManifest.Read(game.MissionData, frame);
+            if (!mission.HasStarted && !MissionControl.Start(true).Succeeded) return;
+            ApplyState(manifest.World, mission, slot);
+            manifest.Apply();
+            if (game.RestoreFrame != null && game.RestoreCampaign != null)
+                accepted = new MissionCheckpoint {
+                    Epoch = game.Epoch - 1, Generation = game.Generation, Campaign = game.RestoreCampaign,
+                    Boarding = game.RestoreFrame, Frame = manifest.World, Exit = manifest
+                };
+        }
+
+        // TrackOwner has already verified the boarding digest, advanced the
+        // generation and selected the successor using the lobby membership.
+        internal MissionCheckpoint PromotionCheckpoint()
+        {
+            if (!Guest || !game.Hosting || !game.RestartMission || accepted == null ||
+                game.InterruptedMission != accepted.Epoch || game.Generation != accepted.Generation + 1 ||
+                !Protocol.Matches(accepted.Campaign, game.RestoreCampaign) ||
+                !Protocol.Matches(accepted.Boarding, game.RestoreFrame)) return null;
+            accepted.Title = MissionLog.Title;
+            accepted.Briefing = MissionLog.Briefing;
+            return accepted;
+        }
+
+        void ResumeMission(MissionSnapshot mission)
+        {
+            if (GlobalSettings.ShowingGameOverlayWindow || MissionLog.Reading ||
+                GameEventManager.Instance == null || EnemyManager.Instance == null) return;
+            var frame = resuming.Frame;
+            var player = GlobalSettings.GameState.ThePlayer;
+            if (frame.Galaxy != GalaxySaveFile.CurrentGalaxyID || frame.Dock != player.CurrentDockedDungeon.InternalId ||
+                frame.SystemId != player.CurrentStarSystem.InternalId)
+                throw new InvalidDataException("Recovered mission location differs from boarding.");
+
+            following = true;
+            try
+            {
+                if (!primed)
+                {
+                    // Validate layout and create missing drops, drones and enemies.
+                    // Let Unity initialize those objects before restoring references.
+                    ApplyState(frame, mission, game.Slot);
+                    primed = true;
+                    return;
+                }
+                game.Ready();
+                if (!game.AllReady) return;
+                if (!mission.HasStarted && !MissionControl.Start(true).Succeeded)
+                    throw new InvalidDataException("Could not resume the recovered mission.");
+                if (!MissionControl.SetTimer(frame.Seconds).Succeeded ||
+                    frame.Speed > 0 && frame.Speed != MissionControl.Speed && !MissionControl.SetSpeed(frame.Speed).Succeeded)
+                    throw new InvalidDataException("Could not restore the mission clock.");
+                ApplyState(frame, mission, game.Slot);
+                MissionLog.Restore(resuming.Title, resuming.Briefing);
+                if (resuming.Exit != null)
+                {
+                    resuming.Exit.Apply();
+                    game.Begin(Stage.Exiting, frame.Dock);
+                    resuming = null;
+                    primed = false;
+                    return;
+                }
+                resuming.Memory.Apply();
+                frame.Equipment.Apply();
+                frame.Hazards.Apply(resuming.Memory);
+                frame.Timers.Resume();
+                frame.Systems.Apply();
+                foreach (var state in frame.Drones)
+                {
+                    var drone = OrderSyntax.Find(state.Number);
+                    if (drone == null || state.Salvage) continue;
+                    state.Resume(drone);
+                }
+                Drops.Promote(mission.Id);
+                frame.BoardingShip?.ResumePassengers(this);
+                Enemies.Promote(frame.Enemies);
+                Effects.ResumeFlights(frame.Flights, Enemies);
+                resuming.Memory.Streams.Resume(Drops);
+                resuming = null;
+                primed = false;
+            }
+            finally { following = false; }
+            game.Broadcast(new WorldEvent(EventKind.Console, message: "Mission recovered from the last synchronized update.") {
+                Severity = (byte)ConsoleMessageType.Healthy
+            });
+        }
+    }
+}

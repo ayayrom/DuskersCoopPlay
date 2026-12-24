@@ -11,9 +11,9 @@ namespace CoopPlay
         public Vector3 Position;
         public bool Airlock;
         string label;
-        bool open, power, welded, dead, disconnected, map, known, explored, hazard, docking;
+        bool open, power, welded, dead, disconnected, map, known, explored, hazard;
         bool partiallyOpen, partiallyClosed, failing, opening, closing, disconnecting;
-        float animation, retry;
+        float animation, retry, stun;
         int pass;
         internal static readonly System.Reflection.FieldInfo Disconnecting = AccessTools.Field(typeof(Door), "isDisconnecting");
         static readonly System.Reflection.FieldInfo animate = AccessTools.Field(typeof(Door), "timerAnimate");
@@ -56,10 +56,8 @@ namespace CoopPlay
             w.Write(c.hasBeenDiscovered);
             w.Write(c.isExplored);
             w.Write(c.isSurroundedByRadiation);
-            var ship = BoardingShip.Instance;
-            w.Write(door.IsAirlock && ship != null &&
-                (ship.IsRedockingShip ? ship.destinationAirlock == c : ship.CurrentAirlock == c));
             w.Write(door.Health);
+            w.Write(d.IsStunned ? d.TimeStunned : 0f);
             w.Write((bool)Disconnecting.GetValue(d));
             w.Write(d.IsTryingToOpen);
             w.Write(d.IsTryingToClose);
@@ -78,7 +76,7 @@ namespace CoopPlay
             Position = new Vector3(r.Real(), r.Real(), 0), label = r.GameName(24), Airlock = r.ReadBoolean(),
             failing = r.ReadBoolean(), open = r.ReadBoolean(), power = r.ReadBoolean(), welded = r.ReadBoolean(), dead = r.ReadBoolean(),
             disconnected = r.ReadBoolean(), map = r.ReadBoolean(), known = r.ReadBoolean(), explored = r.ReadBoolean(),
-            hazard = r.ReadBoolean(), docking = r.ReadBoolean(), health = r.Real(),
+            hazard = r.ReadBoolean(), health = r.Real(), stun = r.Real(0, float.MaxValue),
             disconnecting = r.ReadBoolean(), opening = r.ReadBoolean(), closing = r.ReadBoolean(),
             animation = r.Real(), retry = r.Real(), pass = r.Range(0, 3),
             partiallyOpen = r.ReadBoolean(), partiallyClosed = r.ReadBoolean(),
@@ -107,6 +105,8 @@ namespace CoopPlay
             if (dead != d.IsDead) destroyed.SetValue(d, dead);
             if (disconnected != d.IsDisconnected) Authority.Set(d, "IsDisconnected", disconnected);
             if (health != d.CurrentHitPoints) hp.SetValue(d, health);
+            if (stun != d.TimeStunned) Authority.Set(d, "TimeStunned", stun);
+            if ((stun > 0) != d.IsStunned) Authority.Set(d, "IsStunned", stun > 0);
             if (open && d.state != DoorState.Open) d.open(false, false);
             if (!open && d.state != DoorState.Closed) close.Invoke(d, null);
             if (disconnecting != (bool)Disconnecting.GetValue(d))
@@ -135,8 +135,6 @@ namespace CoopPlay
             if (partiallyClosed != (bool)partialClosed.GetValue(d)) partialClosed.SetValue(d, partiallyClosed);
             d.sliderA.localPosition = new Vector3(a.x, a.y, d.sliderA.localPosition.z);
             d.sliderB.localPosition = new Vector3(b.x, b.y, d.sliderB.localPosition.z);
-            if (Airlock && docking && !door.IsDocked && BoardingShip.Instance != null && !BoardingShip.Instance.IsRedockingShip)
-                BoardingShip.Instance.Dock(c);
         }
     }
 }

@@ -17,17 +17,23 @@ namespace CoopPlay
         Vector3 velocity, swarmPoint;
         bool stunned, traveling, light;
         float angle, health, speed, stun;
-        int animation, target;
-        internal string State, GroupState;
-        int groupTarget;
+        int animation;
+        EnemyDecision decision, swarmDecision;
+        internal string State => decision?.State ?? "";
+        internal string GroupState => swarmDecision?.State ?? "";
+        internal int Colony;
+        Vector3 stunOrigin;
+        float contact;
+        static readonly System.Reflection.FieldInfo contactTimer = AccessTools.Field(typeof(SlimeEnemy), "_objectCollideCheckTimer");
         static readonly System.Reflection.FieldInfo swarmBrain = AccessTools.Field(typeof(SwarmManager), "_brain");
         internal static SwarmBrain Brain(SwarmManager swarm) => (SwarmBrain)swarmBrain.GetValue(swarm);
-        float sinceAttack, charge, stealth, doorChew;
         static readonly System.Reflection.FieldInfo brainField = AccessTools.Field(typeof(BaseEnemy), "_brain");
+        internal static BaseEnemyBrain Brain(BaseEnemy enemy) => (BaseEnemyBrain)brainField.GetValue(enemy);
         float animationTime;
 
         static readonly System.Reflection.FieldInfo hp = AccessTools.Field(typeof(BaseEnemy), "_currentHitpoints");
         static readonly System.Reflection.FieldInfo moveSpeed = AccessTools.Field(typeof(BaseEnemy), "_currentSpeed");
+        static readonly System.Reflection.FieldInfo nativeId = AccessTools.Field(typeof(BaseEnemy), "_id");
         static readonly System.Reflection.FieldInfo dead = AccessTools.Field(typeof(BaseEnemy), "_isDead");
         static readonly System.Reflection.FieldInfo remains = AccessTools.Field(typeof(SwarmEnemy), "_simpleSwarmDeadObject");
         static readonly System.Reflection.MethodInfo corpse = AccessTools.Method(typeof(BaseEnemy), "SwitchToDeadModel");
@@ -64,17 +70,18 @@ namespace CoopPlay
                 w.Write(e is PatrolBotEnemy patrol && patrol.LightIsOn);
                 w.Write(e.IsStunned);
                 w.Write(e.TimeStunned);
-                var brain = item.Brain;
-                w.Text(brain?.CurrentState);
-                if (brain != null && !string.IsNullOrEmpty(brain.CurrentState))
+                if (e.IsStunned)
                 {
-                    w.Write(CombatSync.Id(brain.CombatTarget));
-                    // Unity clocks have different origins, including after reconnect.
-                    w.Write(Time.time - brain.LastAttackTimestamp);
-                    w.Write(brain.ChargeCooldownTimer);
-                    w.Write(brain.SeeStealthedDronesTimer);
-                    w.Write(brain.GeneralDoorChewTimer);
+                    w.Write(e.StunPosition.x);
+                    w.Write(e.StunPosition.y);
+                    w.Write(e.StunPosition.z);
                 }
+                if (e is SlimeEnemy slime)
+                {
+                    w.Write(slime.SlimeBrainId);
+                    w.Write((float)contactTimer.GetValue(slime));
+                }
+                EnemyDecision.Write(w, item.Brain);
                 var anim = Animating(e) ? e.animator.GetCurrentAnimatorStateInfo(0) : default(AnimatorStateInfo);
                 w.Write(anim.fullPathHash);
                 w.Write(anim.normalizedTime);
@@ -84,12 +91,7 @@ namespace CoopPlay
                     if (!groups.TryGetValue(member.swarmManager, out int group))
                         groups.Add(member.swarmManager, group = e.Id);
                     w.Write(group);
-                    if (group == e.Id)
-                    {
-                        var leader = Brain(member.swarmManager);
-                        w.Text(leader.CurrentState);
-                        w.Write(CombatSync.Id(leader.CombatTarget));
-                    }
+                    if (group == e.Id) EnemyDecision.Write(w, Brain(member.swarmManager));
                     w.Write(e.Position.x);
                     w.Write(e.Position.y);
                 }
@@ -99,30 +101,25 @@ namespace CoopPlay
         public static EnemyFrame Read(BinaryReader r)
         {
             var item = new EnemyFrame {
-                Id = r.Range(1), Kind = r.Kind<EnemyKind>(), Room = r.Range(-1, 255), Corridor = r.Range(-1, 511),
+                Id = r.Range(1, 1000000), Kind = r.Kind<EnemyKind>(), Room = r.Range(-1, 255), Corridor = r.Range(-1, 511),
                 Position = new Vector3(r.Real(), r.Real(), r.Real()), angle = r.Real(), speed = r.Real(),
                 velocity = new Vector3(r.Real(), r.Real(), 0), health = r.Real(),
                 Dead = r.ReadBoolean(), Hibernating = r.ReadBoolean(), traveling = r.ReadBoolean(),
-                light = r.ReadBoolean(), stunned = r.ReadBoolean(), stun = r.Real(), State = r.GameName(64)
+                light = r.ReadBoolean(), stunned = r.ReadBoolean(), stun = r.Real()
             };
-            if (item.State.Length != 0)
+            if (item.stunned) item.stunOrigin = new Vector3(r.Real(), r.Real(), r.Real());
+            if (item.Kind == EnemyKind.Slime)
             {
-                item.target = r.Range(-100000);
-                item.sinceAttack = r.Real(-10000000, 10000000);
-                item.charge = r.Real();
-                item.stealth = r.Real();
-                item.doorChew = r.Real();
+                item.Colony = r.Range(-1);
+                item.contact = r.Real();
             }
+            item.decision = EnemyDecision.Read(r);
             item.animation = r.ReadInt32();
             item.animationTime = r.Real(-10000000, 10000000);
             if (item.Kind == EnemyKind.Swarm)
             {
                 item.Group = r.Range(1);
-                if (item.Group == item.Id)
-                {
-                    item.GroupState = r.GameName(64);
-                    item.groupTarget = r.Range(-100000);
-                }
+                if (item.Group == item.Id) item.swarmDecision = EnemyDecision.Read(r);
                 item.swarmPoint = new Vector3(r.Real(), r.Real(), 0);
             }
             if (item.Hibernating && (item.Dead || item.Kind != EnemyKind.Slime))
@@ -131,18 +128,17 @@ namespace CoopPlay
         }
 
         // Resolve references only after all spawns, removals and drops for this tick.
-        public void ApplyTarget(EnemySync enemies)
+        public void ApplyTarget(EnemySync enemies, bool resume = false)
         {
             var enemy = enemies.Find(Id);
             if (Group == Id && enemy is SwarmEnemy member)
-                Brain(member.swarmManager).SetCombatTarget(CombatSync.Find(enemies, groupTarget));
-            var brain = (BaseEnemyBrain)brainField.GetValue(enemy);
+                swarmDecision?.Apply(Brain(member.swarmManager), enemies, resume);
+            var brain = Brain(enemy);
             if (brain == null) return;
-            brain.SetCombatTarget(Dead ? null : CombatSync.Find(enemies, target));
-            brain.LastAttackTimestamp = Time.time - sinceAttack;
-            brain.ChargeCooldownTimer = charge;
-            brain.SeeStealthedDronesTimer = stealth;
-            brain.GeneralDoorChewTimer = doorChew;
+            if (Dead) brain.SetCombatTarget(null);
+            else decision?.Apply(brain, enemies, resume);
+            if (resume && enemy is PatrolBotEnemy patrol && patrol.MainVisibleObject != null && patrol.LightIsOn != light)
+                patrol.TurnOnLight(light);
         }
 
         public void Apply(BaseEnemy e)
@@ -152,6 +148,7 @@ namespace CoopPlay
                 throw new InvalidDataException("Unknown enemy location.");
             var room = Room < 0 ? null : dungeon.rooms[Room];
             var door = Corridor < 0 ? null : dungeon.corridors[Corridor];
+            if (e.Id != Id) nativeId.SetValue(e, Id);
             e.SetPosition(Position);
             var angles = e.transform.eulerAngles;
             e.transform.eulerAngles = new Vector3(angles.x, angles.y, angle);
@@ -168,6 +165,8 @@ namespace CoopPlay
                 else Authority.Set(e, "IsStunned", true);
             }
             e.TimeStunned = stun;
+            if (stunned && e.StunPosition != stunOrigin) Authority.Set(e, "StunPosition", stunOrigin);
+            if (e is SlimeEnemy) contactTimer.SetValue(e, contact);
             if (e is SlimeEnemy slime && slime.IsHibernating != Hibernating)
             {
                 if (Hibernating) slime.ForceHibernation();

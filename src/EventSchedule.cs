@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Reflection;
 using DuskersAPI;
@@ -14,23 +15,26 @@ namespace CoopPlay
             typeof(AsteroidEvent), typeof(AirlockSealFailEvent), typeof(CloseCommandEvent),
             typeof(DoorFailEvent), typeof(RoomDestroyEvent)
         };
+        internal static readonly FieldInfo Random = AccessTools.Field(typeof(BaseGameEvent), "rnd");
         static readonly FieldInfo clock = AccessTools.Field(typeof(BaseGameEvent), "eventTimerCurrent");
         static readonly FieldInfo cooling = AccessTools.Field(typeof(BaseGameEvent), "isCoolingDown");
+        static readonly FieldInfo nextEnemy = AccessTools.Field(typeof(EnemyManager), "_nextUniqueEnemyId");
         static readonly FieldInfo slimeClock = AccessTools.Field(typeof(EnemyManager), "_slimeSpawnCheckTimer");
         static readonly FieldInfo slimeCount = AccessTools.Field(typeof(EnemyManager), "_slimesSpawnedSoFar");
 
         struct Check
         {
             internal int Kind;
+            internal PendingHazards Pending;
             internal bool Cooling, Once;
             internal float Elapsed, Chance, Interval, Cooldown;
         }
 
         Check[] checks;
         float nextSlime;
-        int spawned;
+        int spawned, nextId;
 
-        internal static void Write(BinaryWriter w)
+        internal static void Write(BinaryWriter w, List<ActiveHazard> warnings)
         {
             var events = Hazards.NativeEvents;
             int count = 0;
@@ -47,22 +51,28 @@ namespace CoopPlay
                 w.Write(e.Probability);
                 w.Write(e.CheckFrequency);
                 w.Write(e.Cooldown);
+                PendingHazards.Write(w, e, warnings, MissionControl.Seconds);
             }
             var manager = EnemyManager.Instance;
             w.Write(manager == null ? 0f : (float)slimeClock.GetValue(manager));
             w.Write(manager == null ? 0 : (int)slimeCount.GetValue(manager));
+            w.Write(manager == null ? 1 : (int)nextEnemy.GetValue(manager));
         }
 
         internal static EventSchedule Read(BinaryReader r)
         {
             var checks = new Check[r.Size(256)];
             for (int i = 0; i < checks.Length; i++)
+            {
+                int kind = r.Range(0, Types.Length - 1);
                 checks[i] = new Check {
-                    Kind = r.Range(0, Types.Length - 1), Cooling = r.ReadBoolean(), Once = r.ReadBoolean(),
+                    Kind = kind, Cooling = r.ReadBoolean(), Once = r.ReadBoolean(),
                     Elapsed = r.Real(0, 10000000), Chance = r.Real(), Interval = r.Real(0, 10000000),
-                    Cooldown = r.Real(0, 10000000)
+                    Cooldown = r.Real(0, 10000000), Pending = PendingHazards.Read(r, Types[kind])
                 };
-            return new EventSchedule { checks = checks, nextSlime = r.Real(), spawned = r.Range(0) };
+            }
+            return new EventSchedule { checks = checks, nextSlime = r.Real(), spawned = r.Range(0),
+                nextId = r.Range(1, 1000001) };
         }
 
         internal void Apply()
@@ -83,12 +93,19 @@ namespace CoopPlay
                     if (e.Probability != check.Chance) Authority.Set(e, "Probability", check.Chance);
                     if (e.CheckFrequency != check.Interval) Authority.Set(e, "CheckFrequency", check.Interval);
                     if (e.Cooldown != check.Cooldown) Authority.Set(e, "Cooldown", check.Cooldown);
+                    check.Pending?.Apply(e);
                     break;
                 }
             }
             if (EnemyManager.Instance == null) return;
             slimeClock.SetValue(EnemyManager.Instance, nextSlime);
             slimeCount.SetValue(EnemyManager.Instance, spawned);
+            // Never reuse an identity held by a delayed hit or a ship passenger,
+            // even when the corresponding enemy was already removed at handoff.
+            int next = nextId;
+            foreach (var enemy in EnemyManager.Instance.Enemies)
+                if (enemy != null && enemy.Id >= next) next = enemy.Id + 1;
+            nextEnemy.SetValue(EnemyManager.Instance, next);
         }
     }
 }

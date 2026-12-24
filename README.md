@@ -1,4 +1,4 @@
-# CoopPlay 0.10.0
+# CoopPlay 0.11.0
 
 This is a pre-1.0 test build for Windows. Earlier builds used the labels 1.0.0 and 1.1.0. Replace those builds on every machine before connecting. Gameplay synchronization still needs testing across computers, including Steam and Epic sessions and live EOS host transfers.
 
@@ -7,7 +7,7 @@ Play a shared Duskers campaign with up to four operators. Everyone can manage th
 ## Install
 
 1. Close Duskers. Install BepInEx 5 and DuskersAPI 1.0.0 for Duskers 1.205 on each machine. Use the same builds and gameplay mods. For builds without Steamworks, use the adjacent DuskersAPI checkout with the optional Steam stats check.
-2. Keep one copy of the plugin at `BepInEx/plugins/CoopPlay/CoopPlay.dll`. Protocol 16 requires matching versions.
+2. Keep one copy of the plugin at `BepInEx/plugins/CoopPlay/CoopPlay.dll`. Protocol 17 requires matching versions.
 3. Launch Duskers and check F3 for both plugins. If you use a named plugin selection, enable both and restart.
 
 For the Windows ZIP, install BepInEx 5 x86 first. Extract both folders beside `Duskers.exe`. The ZIP includes the API, profile patcher, EOS game client configuration, helper and a private x64 .NET 10 runtime. Keep the configuration private. See [EOS setup and release checks](native/README.md). Live Steam and Epic interoperability still needs verification. LAN works without the SDK.
@@ -31,6 +31,10 @@ In the lobby the host can press **O** to close or reopen admission and select an
 ### Mod developers
 
 CoopPlay checks the game, API and protocol and compares active BepInEx plugin identifiers, versions and SHA-256 DLL fingerprints. Unknown plugins count as gameplay mods. A plugin can expose a public static string property named `CoopPlayCompatibility` on its main class. Return exactly `"cosmetic"` or `"interface"` only for purely local changes. Otherwise return a deterministic string of gameplay settings for hashing, excluding secrets and machine-specific paths. An absent or empty declaration skips settings comparison. These declarations rely on truthful plugins.
+
+CoopPlay shares DuskersAPI inventory and usage, charges and cooldowns, story choices and objectives, multistop routes, weapon shots, door timers and microphone faults. Register matching content on every machine. For scheduled hazards, use the same IDs, parameters and registration order. A successor needs its own copy of each callback to continue running the timer.
+
+Private mod data such as `ModItem.Data`, custom log books, delegates and arbitrary scene objects stay local. A matching mod list alone cannot guarantee that a mod's own simulation will agree. Keep gameplay decisions on the host.
 
 ## Manage the campaign
 
@@ -69,7 +73,7 @@ To open an airlock exposed to vacuum, check the warning and deliberately enter `
 
 Type `coop routes` to check automatic movement, including the destination room when known and the number of waypoints left. The host handles pathfinding and pending actions. If a transporter receiver loses its signal it disappears from the available destinations until it responds again.
 
-`coop hazards` includes self-destruct fuses, impending door failures and corruption of the `close` command. During corruption you can still close the airlock currently attached to the boarding ship. A normal guest reconnect restores active timers. A change of host can restart the mission as described under Recovery.
+`coop hazards` includes self-destruct fuses, impending door failures and corruption of the `close` command. During corruption you can still close the airlock currently attached to the boarding ship. A normal guest reconnect restores active timers. See [Recovery](#recovery) for how timers and pending events survive a host change.
 
 The host shares mission warnings, native status icons, delayed results and multiline output. Type `coop hazards` for current threats and remaining mission seconds. The list refreshes with each world update. Pausing the host pauses the countdowns. Terminal input, help, diagnostics and rejection messages remain private.
 
@@ -79,7 +83,11 @@ A disconnected guest retries for 45 seconds. Disconnecting releases pilot assign
 
 On Windows private play, restart Duskers on the same EOS device, open Online Play, enter the password again if required and press **J**. The profile remembers the last private code and name in `CoopPlay/last-lobby.txt`. Keep that file private. It contains no password or reconnect token. Only the active lobby can honor a reservation. A returning operator can catch up during a mission, including when admission is closed.
 
-If EOS selects another operator as owner, the crew reloads in new isolated profiles. The new host takes over saving. The previous host's last save stays on that machine. **Mission and extraction recovery restart from the final boarding loadout.** This discards progress since launch, including salvage and casualties. Private enemy and event simulation cannot be resumed safely mid-frame. If no usable checkpoint exists, resume the last hosted save in a fresh lobby. LAN retains host-owned save recovery. Live EOS transfers still need field verification.
+If EOS selects another operator as owner, the crew reloads in new isolated profiles. The previous host keeps the last save on that machine. The new host takes over saving and rebuilds the ship from the shared boarding loadout. Keep `coopplay-journal.bin` with the new host's campaign directory to retain inherited log pages for display.
+
+**The new host resumes from the last complete update they applied.** That update includes casualties, salvage, docking, hazards, equipment, active shots and enemy decisions. If the new host received the confirmed extraction, the crew continues through the debrief with the same transport choices and equipment wear. Everyone needs to acknowledge the report again. A reset ordered by the host instead discards the old attempt. Only the host can restart.
+
+The handoff can lose actions still in transit. Pilot assignments, pending input, open confirmation windows and personal pauses clear during the reload. Future random choices can differ. If the successor has the boarding checkpoint but no usable mission update, the crew restarts from boarding. If the shared checkpoint is missing or invalid, resume the last hosted save in a fresh lobby. These updates live in memory. LAN recovery still uses the original host's save. Live EOS transfers remain unverified.
 
 `coop net` shows update rate, traffic, round-trip time, reconnects and repairs. A guest can request fresh campaign and world state with `coop sync`. The same command on the host refreshes every guest. If generated rooms or identifiers disagree, check the game, API and mod builds on every computer.
 

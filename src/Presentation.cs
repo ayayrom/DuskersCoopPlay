@@ -30,7 +30,7 @@ namespace CoopPlay
         {
             var game = NativePiloting.Game;
             if (replay || game == null || game.Stage != Stage.Mission || !World.IsLoaded) return true;
-            if (!game.Hosting) return false;
+            if (Authority.Replica) return false;
             game.Broadcast(new WorldEvent(EventKind.Effect) { Variant = variant, X = point.x, Y = point.y, Z = point.z });
             return true;
         }

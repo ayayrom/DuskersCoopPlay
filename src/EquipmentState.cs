@@ -6,7 +6,7 @@ using HarmonyLib;
 namespace CoopPlay
 {
     // A slot carries its item identity, so moving an item never rerolls charges or wear.
-    internal sealed class EquipmentState
+    internal sealed partial class EquipmentState
     {
         public int Id, Slot, Quantity, Missions, Uses, TravelDays, BreakDays;
         public DroneUpgradeType DroneType;
@@ -175,6 +175,7 @@ namespace CoopPlay
         static void WriteTimers(BinaryWriter w, BaseDroneUpgrade item)
         {
             w.Write((float)remaining.GetValue(item));
+            WriteConnection(w, item);
             switch (item.Definition.Type)
             {
                 case DroneUpgradeType.BruteTurret:
@@ -205,6 +206,7 @@ namespace CoopPlay
         void ReadTimers(BinaryReader r)
         {
             activation = r.Real();
+            ReadConnection(r);
             switch (DroneType)
             {
                 case DroneUpgradeType.BruteTurret:
@@ -228,6 +230,7 @@ namespace CoopPlay
         public void ApplyTimers(BaseDroneUpgrade item)
         {
             remaining.SetValue(item, activation);
+            ApplyConnection(item);
             switch (DroneType)
             {
                 case DroneUpgradeType.BruteTurret:

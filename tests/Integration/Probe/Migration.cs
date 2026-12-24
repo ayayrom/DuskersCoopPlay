@@ -137,7 +137,7 @@ public sealed partial class Probe
     // coordinator. All campaign actions below run on the current owner.
     void Transfers()
     {
-        if (Session == null || Session.Count != count || !Session.AllReady && step != 10 || Session.Restoring) return;
+        if (Session == null || Session.Count != count || !Session.AllReady && step != 10 && step != 11 || Session.Restoring) return;
         int generation = Session.Generation;
         if (generation > 1)
             Check(Session.Hosting == (index == (generation - 1) % 2), "Multiple or incorrect hosts");
@@ -193,9 +193,10 @@ public sealed partial class Probe
                 Next();
                 break;
             case 11:
-                if (generation != 5 || !GlobalSettings.MissionStarted || !World.IsLoaded ||
-                    !Together("extract-restored", state)) return;
-                Check(state == original, "Extraction fallback changed dock");
+                if (generation != 5 || Session.Stage != Stage.Exiting || !World.IsLoaded ||
+                    !DungeonManager.Instance.IsExiting || Departure.Summary == null ||
+                    !Together("extract-restored", state + "/" + Departure.Summary)) return;
+                Check(state == original, "Extraction recovery changed dock");
                 Log("Map, boarding, mission and extraction ownership changes completed");
                 Finish("PASS");
                 break;
@@ -262,7 +263,7 @@ public sealed partial class Probe
         Check(File.Exists(Path.Combine(GameFileHelper.GetBaseGameFileLocation(), "hosted.txt")) == Session.Hosting,
             "Wrong save owner");
         if (scenario == "loss")
-            Check(World.FindDrone(1).Health == initialHealth, "Post-boarding damage survived fallback");
+            Check(World.FindDrone(1).Health == initialHealth - 7, "Host transfer lost or repeated the patrol hit");
         Mark("restored", restored);
         for (int i = scenario == "loss" ? 1 : 0; i < count; i++)
             if (!Seen("restored", i)) return;

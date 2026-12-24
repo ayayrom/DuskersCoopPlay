@@ -17,6 +17,8 @@ namespace CoopPlay
         public int Divergences { get; private set; }
         public string Reason { get; private set; }
 
+        public void ForgetMission() => previous = null;
+
         public void Clear()
         {
             previous = null;

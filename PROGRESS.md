@@ -1,6 +1,30 @@
 # CoopPlay — Multiplayer Progression Checklist
 
-### 0.10.0 development build (protocol 16)
+### 0.11.0 development build (protocol 17)
+
+Every operator needs the same build. DuskersAPI remains at 1.0.0. This section describes implementation changes. Gameplay and network results further down apply to the older versions named there.
+
+| When the host changes | State available to the new owner |
+|---|---|
+| Active mission | Last applied ship layout, roster, gear, discovery, salvage, Collector contents, boarding vessel and passengers, rooms, doors, devices, projectiles, enemies and orders in progress |
+| Scheduled hazards | Event schedules, random streams for the native events and slime, asteroid targets, airlock stabilization, video failures, radiation and decompression progress |
+| Confirmed extraction | A frozen snapshot after wear and before transport, including cargo, takeover choices, reserved fuel and scrap, plus the host's report if received |
+| Campaign | Shared chart, fleet, discoveries, objectives, story queues and inherited log pages in the new host's co-op directory |
+| DuskersAPI | Items, materials, usage and activation timers, registered story progress, multistop routes, weapon shots and cooldowns, door and microphone faults and matching scheduled hazards |
+
+The new owner validates the boarding checkpoint and regenerates the scene before applying the saved mission. Input waits for the crew to load. A missing mission update falls back to boarding. A rejected campaign checkpoint requires the host's saved campaign. A same-ship restart starts a fresh epoch. A return to the map without extraction discards local mission loot.
+
+Protocol 17 sends each guest a full copy of the additional mission state at the start of an attempt, on reconnect and on resync. Subsequent updates can reuse the previous copy or replace a changed range. The limits are 128 KiB for mission history and 256 KiB for confirmed extraction. The host also records random state for native events, enemy decisions, upgrades and other gameplay systems.
+
+The Windows plugin and EOS helper compile in Release. No gameplay or network checks have been run for 0.11.0.
+
+#### Open before 1.0
+
+- [ ] Verify the new paths in gameplay, including owner loss during docking, active combat, overlapping hazards, Collector recovery, restart, takeover and extraction. The migration and loss probes now expect retained progress.
+- [ ] Compare long multiplayer sessions on separate PCs, Steam and Epic builds, real EOS transfers and interruptions during travel or saving.
+- [ ] Check mod-specific gameplay and presentation separately. Private mod data and callbacks remain local. Recovery drops in-flight requests, personal UI and pilot queues. Future random choices may differ. LAN still relies on the original host's save.
+
+### Historical 0.10.0 development build (protocol 16)
 
 The earlier 1.x labels below identify historical test builds. Gameplay verification is still open. Protocol 16 changes the mission frame format. The DuskersAPI dependency stays at 1.0.0.
 
@@ -19,7 +43,7 @@ The integration runner uses isolated Duskers 1.205 processes on one Windows PC. 
 
 The network suite passed, including explicit rejection of protocol 9 and 15 clients. The release builds of the plugin, probe and Windows EOS helper succeeded. The two-player `--legacy` test used temporary definitions for repair and swarm turret checks.
 
-#### Remaining work before 1.0
+#### Remaining work recorded for 0.10.0
 
 - [ ] Exercise combinations of events during long missions, including simultaneous damage, delayed jumps, vent releases, fuel collection and missed updates during unpaused fuses. Compare terminal output, sound and rendering on separate PCs.
 - [ ] Verify the live Steam, Epic and EOS scenarios below. The host still makes random choices and runs AI. Replicas receive decisions, targets, timers and outcomes. They cannot resume the exact simulation after losing the host. Owner changes during a mission or extraction still restore boarding.
@@ -65,7 +89,7 @@ All games used isolated profiles on one PC. The LAN scenarios used loopback. The
 
 Mid-mission recovery always uses the last verified boarding loadout. The native enemy simulation cannot be reconstructed safely from the replicated state. A restart discards progress since boarding. LAN uses the original host's saved campaign.
 
-### 1.0.0 session recovery (protocol 14)
+### Historical 1.0.0 session recovery (protocol 14)
 
 - [x] Windows helper reports authenticated session-specific identities, follows EOS owner changes and leaves the lobby on shutdown. Generation and stream checks retire old input. The current host can occupy any roster slot.
 - [x] Map and boarding recovery stores the campaign, resources and destination together with a digest. Guests acknowledge snapshot versions and the final fleet revision. The promoted operator restores into a fresh profile. In-flight inputs and post-boarding outcomes are discarded on mission restart.

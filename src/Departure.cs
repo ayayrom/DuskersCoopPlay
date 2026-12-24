@@ -14,10 +14,16 @@ namespace CoopPlay
     {
         static Session Game => NativePiloting.Game;
         static DeploymentResult result;
+        static bool replaying;
+        internal static bool HullChanged { get; set; }
+        internal static byte[] Locked => result?.Data;
+        internal static bool Returning => result?.Returning == true;
+        internal bool Takeover => takeover;
         static readonly System.Reflection.MethodInfo begin = AccessTools.Method(typeof(DungeonManager), "BeginExit");
         sealed class DeploymentResult
         {
             public Departure Frame;
+            public byte[] Data;
             public bool Acknowledged, Returning;
         }
 
@@ -30,6 +36,7 @@ namespace CoopPlay
 
         public static void Install(ModContext mod)
         {
+            mod.Patch(typeof(Commandeer));
             mod.Patch(typeof(Committed));
             mod.Patch(typeof(Countdown));
             mod.Patch(typeof(Statistics));
@@ -37,13 +44,41 @@ namespace CoopPlay
             mod.Patch(typeof(Continue));
         }
 
-        public static void Clear() => result = null;
+        public static void Clear()
+        {
+            result = null;
+            HullChanged = false;
+        }
 
-        public static void CatchUp()
+        [HarmonyPatch(typeof(DungeonManager), "CommandeerCurrentDerelict")]
+        static class Commandeer
+        {
+            static bool Prefix()
+            {
+                if (!NavigationGuard.HostAction) return false;
+                if (Game?.Hosting == true) HullChanged = true;
+                return true;
+            }
+        }
+
+        public static void CatchUp(bool exiting)
         {
             if (Game?.Hosting != false || result?.Returning == true) return;
             if (result != null) result.Returning = true;
-            GameplayManager.Instance.ReturnToHomeShip();
+            if (exiting)
+            {
+                GameplayManager.Instance.ReturnToHomeShip();
+                return;
+            }
+
+            // A reset, or an entire missed exit, has no local payout. Keep
+            // the shared campaign loaded and let its new snapshot settle loot.
+            if (DroneManager.Instance != null) DroneManager.Instance.CleanUpBeforeClose();
+            GlobalSettings.CommandeeringShip = false;
+            GlobalSettings.IsGamePaused = false;
+            GalaxyMapManager.hasBoardedDungeon = false;
+            GameplayManager.ResetPerDungeonState();
+            UnityEngine.SceneManagement.SceneManager.LoadScene("GalaxyMapScene");
         }
 
         static int[] Numbers(List<Drone> drones) => drones == null ? new int[0] :
@@ -54,13 +89,35 @@ namespace CoopPlay
         {
             static void Prefix(List<Drone> __0, List<ShipUpgradeInGameObject> __1, List<Drone> __2)
             {
-                if (Game?.Hosting != true || !Game.AllReady) return;
+                if (replaying || Game?.Hosting != true || !Game.AllReady) return;
                 result = new DeploymentResult { Frame = new Departure {
                     transported = Numbers(__0), collected = Numbers(__2),
                     ignored = Numbers(DroneManager.Instance.LootableDronesList.FindAll(d => d != null && d.ignoreOnExit)),
                     upgrades = __1 == null ? new int[0] : __1.ConvertAll(u => u.ThisUpgrade.Id).ToArray(),
                     seconds = MissionControl.Seconds, takeover = GlobalSettings.CommandeeringShip
                 }};
+            }
+
+            static void Postfix(DungeonManager __instance)
+            {
+                if (!replaying && Game?.Hosting == true && result != null && result.Data == null && __instance.IsExiting)
+                    result.Data = ExitManifest.Capture(result.Frame.takeover);
+            }
+
+            // Drone UsedThisMission flags are already cleared in the manifest.
+            // Slots roll even if their upgrades were idle, so bypass just this
+            // wear branch while playing an already committed extraction.
+            static bool SkipWear(bool commandeering) => commandeering || replaying;
+            static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions)
+            {
+                var flag = AccessTools.Field(typeof(GlobalSettings), "CommandeeringShip");
+                foreach (var instruction in instructions)
+                {
+                    yield return instruction;
+                    if (instruction.LoadsField(flag))
+                        yield return new CodeInstruction(System.Reflection.Emit.OpCodes.Call,
+                            AccessTools.Method(typeof(Committed), nameof(SkipWear)));
+                }
             }
         }
 
@@ -77,7 +134,7 @@ namespace CoopPlay
             static void Prefix(ref Dictionary<Category, List<Change>> ___changedDataDict)
             {
                 if (Game == null || result == null) return;
-                if (Game.Hosting) result.Frame.changes = ___changedDataDict;
+                if (Game.Hosting && result.Frame.changes == null) result.Frame.changes = ___changedDataDict;
                 else ___changedDataDict = result.Frame.changes;
             }
         }
@@ -88,7 +145,7 @@ namespace CoopPlay
             static void Prefix(ref string __1, int __3)
             {
                 if (__3 != 2 || result == null || Game == null) return;
-                if (Game.Hosting) result.Frame.report = __1;
+                if (Game.Hosting && Summary == null) result.Frame.report = __1;
                 else __1 = Summary;
             }
         }
@@ -144,7 +201,8 @@ namespace CoopPlay
             w.Write(frame.report != null);
             if (frame.report == null) return;
             w.Display(frame.report);
-            w.Size(frame.changes.Count, 64);
+            w.Size(frame.changes?.Count ?? 0, 64);
+            if (frame.changes == null) return;
             foreach (var group in frame.changes)
             {
                 w.Write((int)group.Key);
@@ -194,13 +252,15 @@ namespace CoopPlay
             foreach (int n in numbers)
             {
                 var drone = manager.dronesList.Find(d => d != null && d.DroneNumber == n) ??
-                    manager.LootableDronesList.Find(d => d != null && d.DroneNumber == n);
+                    manager.LootableDronesList.Find(d => d != null && d.DroneNumber == n) ??
+                    CollectorPermUpgrade.Instance?.collectedFleetDrones?.Find(d => d != null && d.DroneNumber == n) ??
+                    CollectorPermUpgrade.Instance?.collectedLootableDrones?.Find(d => d != null && d.DroneNumber == n);
                 if (drone != null) group.Add(drone);
             }
             return group;
         }
 
-        public void Follow()
+        public void Follow(byte[] data)
         {
             if (DungeonManager.Instance.IsExiting)
             {
@@ -208,7 +268,7 @@ namespace CoopPlay
                 return;
             }
             if (!GlobalSettings.MissionStarted || result?.Returning == true) return;
-            result = new DeploymentResult { Frame = this };
+            result = new DeploymentResult { Frame = this, Data = data };
             GlobalSettings.CommandeeringShip = takeover;
             GlobalSettings.MissionTime = seconds;
             if (MissionControl.IsPaused) MissionControl.Resume();
@@ -216,7 +276,10 @@ namespace CoopPlay
             var items = new List<ShipUpgradeInGameObject>();
             foreach (var device in DungeonManager.Instance.ShipUpgrades)
                 if (device?.ThisUpgrade != null && Array.IndexOf(upgrades, device.ThisUpgrade.Id) >= 0) items.Add(device);
-            begin.Invoke(DungeonManager.Instance, new object[] { Drones(transported), items, Drones(collected) });
+            replaying = true;
+            try { begin.Invoke(DungeonManager.Instance, new object[] { Drones(transported), items, Drones(collected) }); }
+            finally { replaying = false; }
+            if (!DungeonManager.Instance.IsExiting) throw new InvalidDataException("Could not resume extraction.");
         }
     }
 }

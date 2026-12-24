@@ -6,7 +6,7 @@ using UnityEngine;
 
 namespace CoopPlay
 {
-    [BepInPlugin("ayayrom.duskers.coopplay", "CoopPlay", "0.10.0")]
+    [BepInPlugin("ayayrom.duskers.coopplay", "CoopPlay", "0.11.0")]
     [BepInDependency(DuskersAPI.Plugin.PluginId, "1.0.0")]
     public sealed partial class Plugin : BaseUnityPlugin
     {
@@ -136,6 +136,7 @@ namespace CoopPlay
             session.Start(selected?.Seed ?? new System.Random().Next(1, int.MaxValue));
         }
 
+        GameSync.MissionCheckpoint checkpoint;
         bool reloading;
         float reloadDeadline;
 
@@ -143,7 +144,8 @@ namespace CoopPlay
         {
             reloading = true;
             reloadDeadline = Time.realtimeSinceStartup + 45;
-            Screens.Notify(mod, session.RestartMission ? "Host changed. Restarting from boarding." :
+            checkpoint = sync.PromotionCheckpoint();
+            Screens.Notify(mod, session.RestartMission ? "Host changed. Recovering the mission." :
                 "Host changed. Restoring the campaign.", 6);
             sync.Clear();
             leftMenu = launched = false;
@@ -156,6 +158,7 @@ namespace CoopPlay
         {
             if (session != null) Application.runInBackground = background;
             reloading = false;
+            checkpoint = null;
             session?.Dispose();
             session = null;
             resume = null;
@@ -238,7 +241,8 @@ namespace CoopPlay
                     if (GameMenus.Kind != MenuKind.Main || Controls.Focus != InputLayer.MainMenu) return;
                     OnlineRun.Restore();
                     sync.Join(mod, session);
-                    if (session.Hosting) sync.Recover();
+                    if (session.Hosting) sync.Recover(checkpoint);
+                    checkpoint = null;
                     OnlineRun.Launch(session.Seed, true, null);
                     launched = true;
                     reloading = false;

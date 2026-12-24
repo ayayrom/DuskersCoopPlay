@@ -9,7 +9,9 @@ namespace CoopPlay
 
     internal static class Protocol
     {
-        public const int Version = 16;
+        public const int Version = 17;
+        public const int MaxMissionData = 128 * 1024;
+        public const int MaxExitData = 256 * 1024;
         public const int MaxWorld = 1024 * 1024;
         static readonly Encoding Utf8 = new UTF8Encoding(false, true);
 
@@ -104,6 +106,53 @@ namespace CoopPlay
             return value;
         }
 
+        // This transport delivers ordered, reliable messages. A positive
+        // length replaces the entire revision, zero retains it, and a negative
+        // length keeps an unchanged prefix and suffix from this peer's copy.
+        internal static void WriteRevision(this BinaryWriter w, byte[] previous, byte[] data)
+        {
+            if (data == null || ReferenceEquals(previous, data)) { w.Write(0); return; }
+            if (previous != null)
+            {
+                int prefix = 0, suffix = 0, limit = Math.Min(previous.Length, data.Length);
+                while (prefix < limit && previous[prefix] == data[prefix]) prefix++;
+                while (suffix < limit - prefix &&
+                    previous[previous.Length - 1 - suffix] == data[data.Length - 1 - suffix]) suffix++;
+                if (prefix + suffix > 8)
+                {
+                    w.Write(-data.Length);
+                    w.Write(prefix);
+                    w.Write(suffix);
+                    w.Write(data, prefix, data.Length - prefix - suffix);
+                    return;
+                }
+            }
+            w.Write(data.Length);
+            w.Write(data);
+        }
+
+        internal static byte[] ReadRevision(this BinaryReader r, byte[] previous, int maximum)
+        {
+            int length = r.Range(-maximum, maximum);
+            if (length == 0) return previous;
+            int prefix = 0, suffix = 0;
+            if (length < 0)
+            {
+                if (previous == null) throw new InvalidDataException("Missing mission revision.");
+                length = -length;
+                int limit = Math.Min(length, previous.Length);
+                prefix = r.Range(0, limit);
+                suffix = r.Range(0, limit - prefix);
+            }
+            // Never overwrite the last completely applied checkpoint.
+            var data = new byte[length];
+            if (prefix > 0) Buffer.BlockCopy(previous, 0, data, 0, prefix);
+            if (suffix > 0) Buffer.BlockCopy(previous, previous.Length - suffix, data, length - suffix, suffix);
+            int count = length - prefix - suffix;
+            if (count > 0 && r.Read(data, prefix, count) != count) throw new EndOfStreamException();
+            return data;
+        }
+
         public static string Name(string name)
         {
             name = name.Trim();
@@ -159,6 +208,7 @@ namespace CoopPlay
         public bool Rejected, Welcomed, Full;
         public int Slot;
         public int SentEvent, Snapshot, ChatId;
+        public byte[] MissionData;
         public long BytesSent, BytesReceived;
 
         public Peer(ILink link, float now, bool guest = false)

@@ -6,7 +6,7 @@ using UnityEngine;
 
 namespace CoopPlay
 {
-    internal sealed class CombatSync
+    internal sealed partial class CombatSync
     {
         // Enemy IDs are positive. Fleet and salvage numbers, corridor slots and
         // fixed installations and deployed devices occupy disjoint negative ranges.
@@ -30,7 +30,7 @@ namespace CoopPlay
                 return -Drops - GameSync.Active.Drops.Identify(drop);
             if (actor is RoomItem device && device != null)
             {
-                int index = DeviceFrame.CombatIndex(device, -1, out _);
+                int index = DeviceFrame.Index(device);
                 if (index >= 0) return -Fixed - index;
             }
             return 0;
@@ -52,18 +52,19 @@ namespace CoopPlay
                 return -id - Doors < list.Length ? list[-id - Doors]?.door : null;
             }
             if (-id >= Drops) return GameSync.Active.Drops.Find(-id - Drops) as ICombatTarget;
-            DeviceFrame.CombatIndex(null, -id - Fixed, out var device);
-            return device;
+            return DeviceFrame.At(-id - Fixed) as ICombatTarget;
         }
 
         public static void Install(ModContext mod)
         {
             mod.Patch(typeof(Shoot));
+            mod.Patch(typeof(FlightUpdate));
             Presentation.Install(mod);
             Combat.AfterDamage.Subscribe(mod, hit =>
             {
                 var game = NativePiloting.Game;
-                if (game?.Hosting != true || game.Stage != Stage.Mission || hit.IsCancelled || hit.HealthBefore <= hit.HealthAfter)
+                if (game?.Hosting != true || game.Stage != Stage.Mission || GameSync.Rebuilding ||
+                    hit.IsCancelled || hit.HealthBefore <= hit.HealthAfter)
                     return;
                 int target = Id(hit.Target);
                 if (target != 0) game.Broadcast(new WorldEvent(EventKind.Damage) {
@@ -80,26 +81,36 @@ namespace CoopPlay
             static void Prefix(ProjectileTypeEnum __0, ICombatTarget __1, ICombatTarget __2, float __5)
             {
                 var game = NativePiloting.Game;
-                if (game?.Hosting != true || game.Stage != Stage.Mission) return;
+                if (game?.Hosting != true || game.Stage != Stage.Mission || GameSync.Rebuilding) return;
                 int source = Id(__1), target = Id(__2);
                 if (source != 0 && target != 0) game.Broadcast(new WorldEvent(EventKind.Projectile) {
                     Source = source, Target = target, Variant = (int)__0, Amount = Mathf.Clamp(__5, 0.01f, 100)
                 });
+            }
+
+            static void Postfix(Projectile __result, ProjectileTypeEnum __0, ICombatTarget __1, ICombatTarget __2,
+                float __3, DamageType __4, float __5, int __6, bool __7)
+            {
+                var game = NativePiloting.Game;
+                if (game?.Hosting != true || game.Stage != Stage.Mission || GameSync.Rebuilding || __result == null) return;
+                GameSync.Active.Effects.Track(__result, __0, __1, __2, __3, __4, __5, __6, __7);
             }
         }
 
         public void Clear()
         {
             pending.Clear();
+            ClearFlights();
             Hits = Shots = 0;
         }
 
         public void Enqueue(WorldEvent item) => pending.Add(item);
 
-        // Effects are delivered once in tick order. The snapshot already contains
-        // the actual hit points and casualties. The projectiles carry zero damage.
-        public void Render(EnemySync enemies)
+        // Notices carry one-shot cues. The world snapshot owns the projectile
+        // lifetime, including a shot launched before a reconnect.
+        public void Render(EnemySync enemies, Flight[] shots)
         {
+            FollowFlights(shots, enemies);
             foreach (var effect in pending)
             {
                 if (effect.Kind == EventKind.Effect)
@@ -113,8 +124,6 @@ namespace CoopPlay
                 {
                     var source = Find(enemies, effect.Source);
                     if (source == null || !Enum.IsDefined(typeof(ProjectileTypeEnum), effect.Variant)) continue;
-                    ProjectileManager.Instance().LaunchProjectile((ProjectileTypeEnum)effect.Variant, source,
-                        target, 0, DamageType.Physical, effect.Amount, 100, false);
                     if (source is PatrolBotEnemy patrol && GlobalSettings.cameraMode == CameraMode.Drone &&
                         patrol.TurretFireAudio != null) patrol.TurretFireAudio.Play();
                     Shots++;

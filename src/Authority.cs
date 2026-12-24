@@ -9,15 +9,24 @@ namespace CoopPlay
 {
     internal static class Authority
     {
-        public static bool Replica => NativePiloting.Game?.Hosting == false && World.IsLoaded;
+        public static bool Replica => (NativePiloting.Game?.Hosting == false || GameSync.Rebuilding) && World.IsLoaded;
         public static bool Simulate() => !Replica || NavigationGuard.Applying;
 
         public static void Install(ModContext mod)
         {
             mod.Patch(typeof(Events));
+            mod.Patch(typeof(ApiInventory.Clock));
+            mod.Patch(typeof(ModHazards.Register));
+            mod.Patch(typeof(ModHazards.Unload));
+            mod.Patch(typeof(CollectorFrame.Reclaim));
+            mod.Patch(typeof(CollectorFrame.Report));
+            mod.Patch(typeof(BoardingFrame.Advance));
             mod.Patch(typeof(RoomUpdate));
             mod.Patch(typeof(DoorUpdate));
             mod.Patch(typeof(Defense));
+            mod.Patch(typeof(SensorFrame.RoomDetection));
+            mod.Patch(typeof(SensorFrame.DropDetection));
+            mod.Patch(typeof(DropSync.Arming));
             mod.Patch(typeof(EnemySimulation));
             mod.Patch(typeof(EnemySync.ObservedState));
             mod.Patch(typeof(MotionSync.ObservedState));
@@ -46,6 +55,10 @@ namespace CoopPlay
                 yield return AccessTools.Method(typeof(VideoFailManager), "Update");
                 yield return AccessTools.Method(typeof(BaseShipUpgrade), "Update");
                 yield return AccessTools.Method(typeof(Hazards), "Advance");
+                yield return AccessTools.Method(typeof(Combat), "Advance");
+                yield return AccessTools.Method(typeof(DuskersAPI.Navigation), "Update", Type.EmptyTypes);
+                yield return AccessTools.Method(ApiTimers.Doors, "Update");
+                yield return AccessTools.Method(ApiTimers.Microphones, "Update");
             }
 
             static bool Prefix() => !Replica;
@@ -203,7 +216,15 @@ namespace CoopPlay
             Type type = instance.GetType();
             string key = type.FullName + "." + name;
             if (!setters.TryGetValue(key, out var setter))
-                setters.Add(key, setter = AccessTools.PropertySetter(type, name));
+            {
+                // Inherited properties such as BaseEnemyBrain.CollisionTarget
+                // expose their private setter only on the declaring type.
+                for (var owner = type; owner != null && setter == null; owner = owner.BaseType)
+                    setter = owner.GetProperty(name, BindingFlags.Instance | BindingFlags.DeclaredOnly |
+                        BindingFlags.Public | BindingFlags.NonPublic)?.GetSetMethod(true);
+                if (setter == null) throw new MissingMethodException(type.FullName, "set_" + name);
+                setters.Add(key, setter);
+            }
             setter.Invoke(instance, new[] { value });
         }
     }

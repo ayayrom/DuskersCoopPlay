@@ -45,19 +45,7 @@ namespace CoopPlay
                 w.Write(player.Inventory.MaxInventorySpace);
                 w.Write(UniverseSaveFile.Get("LAST_DU_ID", 1));
                 w.Write(UniverseSaveFile.Get("LAST_SU_ID", 1));
-                w.Size(ship.slotList.Count, 32);
-                foreach (var mount in ship.slotList)
-                {
-                    w.Write(mount.InternalId);
-                    w.Write(mount.SlotNumber);
-                    w.Write((int)mount.BrokenState);
-                    w.Write(mount.NumMissions);
-                    w.Write(mount.BreakProbability);
-                }
-                var devices = ship.InstalledInventory.Items;
-                w.Size(devices.Count, 32);
-                foreach (BaseShipUpgrade item in devices)
-                    EquipmentState.Write(w, item, ship.GetSlotByUpgrade(item)?.SlotNumber ?? -1);
+                WriteLoadout(w, ship);
                 var inventory = player.Inventory.Items;
                 w.Size(inventory.Count, 256);
                 for (int i = 0; i < inventory.Count; i++)
@@ -68,6 +56,99 @@ namespace CoopPlay
             }
         }
 
+        internal static void WriteLoadout(BinaryWriter w, DungeonInfo ship)
+        {
+            w.Size(ship.slotList?.Count ?? 0, 32);
+            if (ship.slotList != null) foreach (var mount in ship.slotList)
+            {
+                w.Write(mount.InternalId);
+                w.Write(mount.SlotNumber);
+                w.Write((int)mount.BrokenState);
+                w.Write(mount.NumMissions);
+                w.Write(mount.BreakProbability);
+            }
+            var devices = ship.InstalledInventory.Items;
+            w.Size(devices.Count, 32);
+            foreach (BaseShipUpgrade item in devices)
+                EquipmentState.Write(w, item, ship.GetSlotByUpgrade(item)?.SlotNumber ?? -1);
+        }
+
+        internal void ReadLoadout(BinaryReader r)
+        {
+            mounts = new Mount[r.Size(32)];
+            for (int i = 0; i < mounts.Length; i++)
+                mounts[i] = new Mount {
+                    Id = r.Range(0), Slot = r.Range(0, 31), Condition = r.Kind<BrokenStateEnum>(),
+                    Missions = r.Range(0), Wear = r.Real()
+                };
+            installed = new EquipmentState[r.Size(32)];
+            for (int i = 0; i < installed.Length; i++)
+                installed[i] = EquipmentState.Read(r, 31, true);
+        }
+
+        // Native removal can shift all higher upgrades one slot left. When the
+        // layout changed, detach from the end and reattach the same instances
+        // to the recorded slots after applying breakage. Ordinary wear stays in place.
+        internal void Detach(DungeonInfo ship, List<BaseShipUpgrade> gear)
+        {
+            var inventory = ship.InstalledInventory;
+            bool changed = inventory.Items.Count != installed.Length;
+            foreach (BaseShipUpgrade item in inventory.Items)
+            {
+                int slot = ship.GetSlotByUpgrade(item)?.SlotNumber ?? -1;
+                if (!Array.Exists(installed, m => m.Id == item.Id && m.ShipType == item.UpgradeType && m.Slot == slot))
+                    changed = true;
+            }
+            if (!changed) return;
+            for (int i = inventory.Items.Count - 1; i >= 0; i--)
+            {
+                var item = (BaseShipUpgrade)inventory.Items[i];
+                gear.Add(item);
+                inventory.RemoveInventoryItem(item);
+            }
+        }
+
+        internal static BaseShipUpgrade RecoverItem(EquipmentState state, List<BaseShipUpgrade> gear)
+        {
+            var item = gear.Find(g => g.Id == state.Id && g.UpgradeType == state.ShipType);
+            if (item == null) return (BaseShipUpgrade)state.Create();
+            gear.Remove(item);
+            state.Apply(item);
+            return item;
+        }
+
+        internal void Install(DungeonInfo ship, List<BaseShipUpgrade> gear)
+        {
+            foreach (var m in mounts)
+            {
+                var slot = ship.slotList?.Find(s => s.SlotNumber == m.Slot);
+                // The unclaimed derelict generates local slot IDs. Slot numbers
+                // describe the shared layout before the hull becomes player-owned.
+                if (slot == null || ship == GlobalSettings.GameState.ThePlayer.MyShip && slot.InternalId != m.Id)
+                    throw new InvalidDataException("Unknown exit slot.");
+                slot.BrokenState = m.Condition;
+                slot.NumMissions = m.Missions;
+                slot.BreakProbability = m.Wear;
+            }
+            var inventory = ship.InstalledInventory;
+            foreach (var state in installed)
+            {
+                var item = inventory.Items.Find(x => x is BaseShipUpgrade s && s.Id == state.Id &&
+                    s.UpgradeType == state.ShipType) as BaseShipUpgrade;
+                if (item != null) state.Apply(item);
+                else
+                {
+                    item = RecoverItem(state, gear);
+                    var slot = ship.slotList?.Find(s => s.SlotNumber == state.Slot);
+                    if (slot != null && slot.InstalledUpgrade == null) slot.InstallUpgrade(item, inventory);
+                    else if (item.IsPermanentUpgrade && state.Slot == -1) inventory.AddInventoryItem(item);
+                    else throw new InvalidDataException("Invalid exit slot assignment.");
+                }
+                if (ship == GlobalSettings.GameState.ThePlayer.MyShip)
+                    item.SaveData("SHIP", state.Slot < 0 ? inventory.GetSlotIndex(item) : state.Slot);
+            }
+        }
+
         public static FleetFrame Read(BinaryReader r)
         {
             var frame = new FleetFrame {
@@ -75,17 +156,9 @@ namespace CoopPlay
                 difficulty = r.Real(), missionTime = r.Real(0, 100000000), failure = r.Real(-1, 100000000),
                 warning = r.Real(-1, 100000000), restore = r.Real(-1, 100000000), minimum = r.Real(),
                 maximum = r.Real(), duration = r.Real(), signalLost = r.ReadBoolean(),
-                capacity = r.Range(1, 256), droneId = r.Range(1), shipId = r.Range(1),
-                mounts = new Mount[r.Size(32)]
+                capacity = r.Range(1, 256), droneId = r.Range(1), shipId = r.Range(1)
             };
-            for (int i = 0; i < frame.mounts.Length; i++)
-                frame.mounts[i] = new Mount {
-                    Id = r.Range(1), Slot = r.Range(0, 31), Condition = r.Kind<BrokenStateEnum>(),
-                    Missions = r.Range(0), Wear = r.Real()
-                };
-            frame.installed = new EquipmentState[r.Size(32)];
-            for (int i = 0; i < frame.installed.Length; i++)
-                frame.installed[i] = EquipmentState.Read(r, 31, true);
+            frame.ReadLoadout(r);
             frame.cargo = new EquipmentState[r.Size(256)];
             for (int i = 0; i < frame.cargo.Length; i++) frame.cargo[i] = EquipmentState.Read(r, 255);
             frame.crew = new CrewMember[r.Size(7)];

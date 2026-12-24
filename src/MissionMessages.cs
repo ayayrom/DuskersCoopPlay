@@ -69,7 +69,7 @@ namespace CoopPlay
             var game = NativePiloting.Game;
             if (local > 0 || submission > 0 || game == null || game.Stage != Stage.Mission ||
                 !World.IsLoaded || string.IsNullOrEmpty(text)) return true;
-            if (!game.Hosting) return false;
+            if (Authority.Replica) return false;
             if (text.Length > 10922 || text.IndexOf('\0') >= 0 ||
                 !Enum.IsDefined(typeof(ConsoleMessageType), severity) || !Enum.IsDefined(typeof(SystemMessageImageType), icon))
                 return true;

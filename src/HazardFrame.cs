@@ -1,5 +1,4 @@
 using System;
-using System.Collections;
 using System.Collections.Generic;
 using System.IO;
 using System.Reflection;
@@ -25,60 +24,30 @@ namespace CoopPlay
 
     internal sealed class HazardFrame
     {
-        static readonly FieldInfo groups = AccessTools.Field(typeof(AsteroidEvent), "asteroidGroupList");
-        static readonly FieldInfo seals = AccessTools.Field(typeof(AirlockSealFailEvent), "processingAirlocks");
         static readonly FieldInfo warning = AccessTools.Field(typeof(Room), "preNaturalRadiationTimer");
         static readonly FieldInfo exposure = AccessTools.Field(typeof(Room), "timerExposureEvents");
         static readonly FieldInfo cleanup = AccessTools.Field(typeof(Room), "timerDecontaminateEvents");
         static readonly FieldInfo filling = AccessTools.Field(typeof(Room), "destructionTimer");
         static readonly FieldInfo fillDuration = AccessTools.Field(typeof(Room), "destructionTime");
         EventSchedule schedule;
+        float[] clocks;
         static readonly ActiveHazard[] empty = new ActiveHazard[0];
         internal static ActiveHazard[] Active { get; private set; } = empty;
         internal static void Clear() => Active = empty;
         ActiveHazard[] records;
         internal static bool CloseDisabled => GlobalSettings.CrippledCommandList?.Contains("close") == true;
         bool lost, pending, shown, temporary;
-        float timer, restore, duration, elapsed, loss, warnAt;
+        float timer, restore, duration, elapsed, loss, warnAt, minimum, maximum;
 
-        static T Get<T>(object item, string property) =>
-            (T)AccessTools.Property(item.GetType(), property).GetValue(item, null);
-
-        static ActiveHazard[] Capture(DungeonInfo ship, RoomHandle[] rooms)
+        static ActiveHazard[] Capture(DungeonInfo ship, RoomHandle[] rooms, List<ActiveHazard> list)
         {
-            var list = new List<ActiveHazard>();
             float now = MissionControl.Seconds;
             void Add(Danger kind, string location, float seconds = 0)
             {
                 list.Add(new ActiveHazard { Kind = kind, Location = location,
                     Until = seconds > 0 ? now + seconds : 0 });
             }
-            foreach (var hazard in Hazards.NativeEvents)
-            {
-                if (hazard is AsteroidEvent && groups.GetValue(hazard) is IEnumerable asteroids)
-                    foreach (var group in asteroids)
-                    {
-                        var targets = Get<List<Room>>(group, "potRoomList");
-                        var probabilities = Get<List<float>>(group, "potPerList");
-                        var names = new List<string>();
-                        for (int i = 0; i < targets.Count; i++)
-                        {
-                            var room = targets[i];
-                            if (room == null || room.boardingVessel && BoardingShip.Instance.CurrentAirlock !=
-                                Get<Corridor>(group, "dockedCorridor")) continue;
-                            names.Add(room.LabelSimple + " " + probabilities[i].ToString("P0"));
-                        }
-                        Add(Danger.Asteroid, string.Join(", ", names.ToArray()), Get<float>(group, "timerIncomming"));
-                    }
-                if (hazard is AirlockSealFailEvent && seals.GetValue(hazard) is IEnumerable locks)
-                    foreach (var item in locks)
-                    {
-                        if (!Get<bool>(item, "isBreaking")) continue;
-                        var door = Get<Corridor>(item, "airlock")?.door;
-                        Add(Danger.Seal, door != null && door.onSchematic ? door.LabelSimple : "unknown",
-                            Get<float>(item, "timerToBreak"));
-                    }
-            }
+
             foreach (var room in rooms)
             {
                 var flags = room.HazardsNow;
@@ -115,10 +84,14 @@ namespace CoopPlay
 
         internal static void Write(BinaryWriter w, DungeonInfo ship, RoomHandle[] rooms)
         {
-            EventSchedule.Write(w);
+            var warnings = new List<ActiveHazard>();
+            EventSchedule.Write(w, warnings);
+            ModHazards.WriteClocks(w);
             w.Write(ship.TimeInMission);
             w.Write(ship.TimeOfNextVideoLoss);
             w.Write(ship.TimeOfNextWarningVideoLoss);
+            w.Write(ship.TimeTilNextFailMin);
+            w.Write(ship.TimeTilNextFailMax);
             w.Write(ship.VideoSignalLost);
             w.Write(ship.VideoSignalLostWarning);
             w.Write(ship.VideoSignalLostWarningShown);
@@ -126,7 +99,7 @@ namespace CoopPlay
             w.Write(ship.TimerVideoSignalLostWarning);
             w.Write(ship.TimeOfNextVideoRestore);
             w.Write(ship.VideoLossDuration);
-            Active = Capture(ship, rooms);
+            Active = Capture(ship, rooms, warnings);
             w.Size(Active.Length, 2048);
             foreach (var record in Active)
             {
@@ -139,8 +112,9 @@ namespace CoopPlay
         internal static HazardFrame Read(BinaryReader r)
         {
             var frame = new HazardFrame {
-                schedule = EventSchedule.Read(r),
+                schedule = EventSchedule.Read(r), clocks = ModHazards.ReadClocks(r),
                 elapsed = r.Real(-1, 100000000), loss = r.Real(-100000, 100000000), warnAt = r.Real(-100000, 100000000),
+                minimum = r.Real(), maximum = r.Real(),
                 lost = r.ReadBoolean(), pending = r.ReadBoolean(), shown = r.ReadBoolean(), temporary = r.ReadBoolean(),
                 timer = r.Real(), restore = r.Real(-1, 100000000), duration = r.Real(),
                 records = new ActiveHazard[r.Size(2048)]
@@ -154,13 +128,16 @@ namespace CoopPlay
             return frame;
         }
 
-        internal void Apply()
+        internal void Apply(MissionMemory memory)
         {
             schedule.Apply();
+            memory?.Timers.Apply(clocks, GameSync.Rebuilding);
             var ship = GlobalSettings.GameState.ThePlayer.MyShip;
             ship.TimeInMission = elapsed;
             ship.TimeOfNextVideoLoss = loss;
             ship.TimeOfNextWarningVideoLoss = warnAt;
+            ship.TimeTilNextFailMin = minimum;
+            ship.TimeTilNextFailMax = maximum;
             ship.VideoSignalLostWarning = pending;
             ship.VideoSignalLostWarningShown = shown;
             ship.VideoSignalLostWarningTemp = temporary;

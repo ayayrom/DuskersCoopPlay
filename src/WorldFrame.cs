@@ -16,17 +16,24 @@ namespace CoopPlay
         public Departure Results;
         public MissionLog Log;
         public SalvageFrame Salvage;
+        public int Profit;
+        public CollectorFrame Collector;
         public LooseEquipment Hardware;
         public DropSync.State[] Drops;
-        public bool Started, Paused;
+        public bool Started, Paused, Restoring;
         public float Seconds, Speed;
         public HazardFrame Hazards;
         public SystemsFrame Systems;
+        public BoardingFrame BoardingShip;
         public DroneFrame[] Drones;
         public RoomFrame[] Rooms;
         public DoorFrame[] Doors;
+        public ApiTimers Timers;
+        public ApiInventory.Timers Equipment;
         public DeviceFrame[] Devices;
         public EnemyFrame[] Enemies;
+        public CombatSync.Flight[] Flights;
+        public ApiWeapons Weapons;
 
         // During an animated jump the game charges fuel immediately but keeps the
         // old system and dock until arrival. Send the destination once and let the
@@ -37,7 +44,7 @@ namespace CoopPlay
         internal static int DockedAt(LocalPlayer player) => player.CurrentDockedDungeon?.Parent == Destination(player)
             ? player.CurrentDockedDungeon.InternalId : 0;
 
-        public static void Write(BinaryWriter w, DropSync drops, bool waiting)
+        public static void Write(BinaryWriter w, DropSync drops, bool waiting, bool restoring = false, bool departing = false)
         {
             var player = GlobalSettings.GameStateIsLoaded ? GlobalSettings.GameState.ThePlayer : null;
             var ship = player?.CurrentDockedDungeon;
@@ -48,13 +55,14 @@ namespace CoopPlay
                 w.Write((byte)Stage.Loading);
                 return;
             }
-            Stage stage = mission != null ? (mission.IsExiting ? Stage.Exiting : Stage.Mission) :
+            Stage stage = mission != null ? (mission.IsExiting && !departing ? Stage.Exiting : Stage.Mission) :
                 Boarding.Preparing ? Stage.Boarding : Stage.Map;
             w.Write((byte)stage);
             w.Write(mission == null ? Destination(player).InternalId : player.CurrentStarSystem.InternalId);
             w.Write(mission == null ? DockedAt(player) : ship.InternalId);
             w.Write(GalaxySaveFile.CurrentGalaxyID);
             ResourcesFrame.Write(w, player);
+            ApiInventory.Timers.Write(w);
             if (mission == null)
             {
                 var map = Maps.Universe;
@@ -67,21 +75,31 @@ namespace CoopPlay
                 MapManifest.Write(w, Maps.SelectedShip?.Parent ?? Destination(player));
                 return;
             }
-            var manager = DroneManager.Instance;
-            int count = 0;
-            foreach (var d in manager.dronesList) if (d != null) count++;
-            foreach (var d in manager.LootableDronesList) if (d != null) count++;
-            w.Size(count, 128);
-            foreach (var d in manager.dronesList) if (d != null) DroneFrame.Write(w, d, false);
-            foreach (var d in manager.LootableDronesList) if (d != null) DroneFrame.Write(w, d, true);
-            SalvageFrame.Write(w);
-            LooseEquipment.Write(w);
-            drops.Write(w, mission.Id);
             if (stage == Stage.Exiting)
             {
                 Departure.Write(w);
                 return;
             }
+            if (stage == Stage.Mission)
+            {
+                // The location lets other operators generate the same scene.
+                // Do not expose the new scene's starting roster or loot.
+                w.Write(restoring);
+                if (restoring) return;
+            }
+            var manager = DroneManager.Instance;
+            var pending = CollectorFrame.Pending;
+            int count = 0;
+            foreach (var d in manager.dronesList) if (d != null && !pending.Contains(d)) count++;
+            foreach (var d in manager.LootableDronesList) if (d != null && !pending.Contains(d)) count++;
+            w.Size(count, 128);
+            foreach (var d in manager.dronesList) if (d != null && !pending.Contains(d)) DroneFrame.Write(w, d, false);
+            foreach (var d in manager.LootableDronesList) if (d != null && !pending.Contains(d)) DroneFrame.Write(w, d, true);
+            CollectorFrame.Write(w);
+            w.Write(GameplayManager.Instance.missionProfitLoss);
+            SalvageFrame.Write(w);
+            LooseEquipment.Write(w);
+            drops.Write(w, mission.Id);
             w.Write(mission.HasStarted);
             MissionLog.Write(w, waiting || !mission.HasStarted);
             w.Write(MissionControl.IsPaused);
@@ -89,14 +107,18 @@ namespace CoopPlay
             w.Write(MissionControl.Speed);
             var rooms = World.Rooms;
             SystemsFrame.Write(w);
+            BoardingFrame.Write(w, drops);
             HazardFrame.Write(w, player.MyShip, rooms);
             w.Size(rooms.Length, 256);
             foreach (var room in rooms) RoomFrame.Write(w, room);
             var doors = World.Doors;
             w.Size(doors.Length, 512);
             foreach (var door in doors) DoorFrame.Write(w, door);
+            ApiTimers.Write(w, doors);
             DeviceFrame.WriteAll(w);
             EnemyFrame.WriteAll(w);
+            GameSync.Active.Effects.WriteFlights(w);
+            ApiWeapons.Write(w);
         }
 
         public static WorldFrame Read(BinaryReader r)
@@ -108,10 +130,15 @@ namespace CoopPlay
             state.Dock = r.ReadInt32();
             state.Galaxy = r.ReadInt32();
             state.Resources = ResourcesFrame.Read(r);
-            if (state.Stage == Stage.Mission || state.Stage == Stage.Exiting)
+            state.Equipment = ApiInventory.Timers.Read(r);
+            if (state.Stage == Stage.Mission)
             {
+                state.Restoring = r.ReadBoolean();
+                if (state.Restoring) return state;
                 state.Drones = new DroneFrame[r.Size(128)];
                 for (int i = 0; i < state.Drones.Length; i++) state.Drones[i] = DroneFrame.Read(r);
+                state.Collector = CollectorFrame.Read(r, state.Drones);
+                state.Profit = r.ReadInt32();
                 state.Salvage = SalvageFrame.Read(r);
                 state.Hardware = LooseEquipment.Read(r);
                 state.Drops = DropSync.Read(r);
@@ -138,15 +165,19 @@ namespace CoopPlay
             state.Seconds = r.Real(0, 10000000);
             state.Speed = r.Real(0, 100);
             state.Systems = SystemsFrame.Read(r);
+            state.BoardingShip = BoardingFrame.Read(r);
             state.Hazards = HazardFrame.Read(r);
             state.Rooms = new RoomFrame[r.Size(256)];
             for (int i = 0; i < state.Rooms.Length; i++) state.Rooms[i] = RoomFrame.Read(r);
             state.Doors = new DoorFrame[r.Size(512)];
             for (int i = 0; i < state.Doors.Length; i++) state.Doors[i] = DoorFrame.Read(r);
+            state.Timers = ApiTimers.Read(r, state.Doors.Length);
             state.Devices = new DeviceFrame[r.Size(4096)];
             for (int i = 0; i < state.Devices.Length; i++) state.Devices[i] = DeviceFrame.Read(r);
             state.Enemies = new EnemyFrame[r.Size(4096)];
             for (int i = 0; i < state.Enemies.Length; i++) state.Enemies[i] = EnemyFrame.Read(r);
+            state.Flights = CombatSync.ReadFlights(r);
+            state.Weapons = ApiWeapons.Read(r);
             return state;
         }
     }

@@ -13,7 +13,7 @@ namespace CoopPlay
         internal static bool Applying;
         internal static GalaxyMapManager Map;
         static Session Game => NativePiloting.Game;
-        internal static bool HostAction => Applying || Game == null || Game.Hosting && Game.AllReady;
+        internal static bool HostAction => Applying || Game == null || Game.Hosting && Game.AllReady && !GameSync.Rebuilding;
 
         internal static void Install(DuskersAPI.ModContext mod)
         {
@@ -45,6 +45,9 @@ namespace CoopPlay
                     "ExecuteBoardOrTravel", "ReadyButtonPressed", "BoardCurrentDungeon", "TravelToDungeon", "TravelToStarSystem",
                     "JumpButtonPressed", "StarGateJumpResult", "ExternalConfirmJump", "CancelButtonPressed", "ChoosePrevPreset", "ChooseNextPreset",
                     "PauseMenuReset", "PauseMenuFullReset")) yield return method;
+                foreach (var method in Methods(typeof(GameplayManager), "PauseMenuResetVerify", "PauseMenuReset",
+                    "PauseMenuFullReset", "PauseMenuSoftResetVerify", "PauseMenuSoftReset", "PauseMessageResetPressed"))
+                    yield return method;
                 foreach (var method in Methods(typeof(BoardingConfigUi), "BoardShip")) yield return method;
                 foreach (var method in Methods(typeof(UniverseMapManager), "BeginJumpToGalaxy",
                     "BeginTravelMode", "JumpToHighlightedNode", "AttemptViewGalaxy")) yield return method;
@@ -91,7 +94,8 @@ namespace CoopPlay
         [HarmonyPatch(typeof(DungeonManager), "StartMission")]
         static class StartMission
         {
-            static bool Prefix() => Game == null || Game.AllReady && (Game.Hosting || Applying);
+            static bool Prefix() => Game == null || Applying && Game.Stage == Stage.Exiting ||
+                Game.AllReady && (Applying || Game.Hosting && !GameSync.Rebuilding);
         }
 
         [HarmonyPatch]

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Reflection;
+using System.Reflection.Emit;
 using DuskersAPI;
 using HarmonyLib;
 using UnityEngine;
@@ -18,8 +19,9 @@ namespace CoopPlay
             public DropItemType Type;
             public ModificationStorageIdEnum Mods;
             public Vector3 Position;
-            public float Angle, Health;
-            public bool Connected, Active, Detected, Tripped, Armed;
+            public float Angle, Health, TriggerTime;
+            internal ProbeFrame Probe;
+            public bool Connected, Active, Detected, Tripped, Armed, Attacked;
         }
 
         readonly Dictionary<DropableItem, int> ids = new Dictionary<DropableItem, int>();
@@ -27,6 +29,11 @@ namespace CoopPlay
         readonly HashSet<int> present = new HashSet<int>();
         readonly List<int> removed = new List<int>();
         static readonly FieldInfo detected = AccessTools.Field(typeof(SensorItem), "enemiesDetected");
+        static readonly FieldInfo rectangle = AccessTools.Field(typeof(SensorItem), "_sensorRectangle");
+        static readonly MethodInfo show = AccessTools.Method(typeof(SensorItem), "SetActive");
+        static readonly MethodInfo hide = AccessTools.Method(typeof(SensorItem), "SetInactive");
+        static readonly FieldInfo mineTime = AccessTools.Field(typeof(ProximityMineItem), "timeSinceTripped");
+        static readonly FieldInfo stunTime = AccessTools.Field(typeof(StunItem), "timeSinceTripped");
         static readonly FieldInfo active = AccessTools.Field(typeof(DropableItem), "_isActive");
         static readonly MethodInfo killLines = AccessTools.Method(typeof(SensorItem), "KillSensorExtras");
         static readonly FieldInfo overlay = AccessTools.Field(typeof(DropableItem), "droneUIObject");
@@ -39,6 +46,18 @@ namespace CoopPlay
             replicas.Clear();
             mission = null;
             nextId = 0;
+        }
+
+        internal void Promote(string level)
+        {
+            mission = level;
+            ids.Clear();
+            nextId = 0;
+            foreach (var pair in replicas)
+            {
+                ids.Add(pair.Value, pair.Key);
+                nextId = Math.Max(nextId, pair.Key);
+            }
         }
 
         internal DropableItem Find(int id) => replicas.TryGetValue(id, out var item) ? item : null;
@@ -58,6 +77,19 @@ namespace CoopPlay
 
         static bool Live(DropableItem item) => item != null && !item.Destroyed && !item.Deactivated &&
             !item.IsInSpace && item.DropType != DropItemType.Loot && item.DropType != DropItemType.None;
+
+        internal void WriteProbeStreams(BinaryWriter w, FieldInfo stream)
+        {
+            int count = 0;
+            foreach (var item in ids.Keys) if (item is ProbeItem && Live(item)) count++;
+            w.Size(count, 1024);
+            foreach (var pair in ids)
+            {
+                if (!(pair.Key is ProbeItem) || !Live(pair.Key)) continue;
+                w.Write(pair.Value);
+                MissionMemory.Dice.Write(w, (System.Random)stream.GetValue(pair.Key));
+            }
+        }
 
         public void Write(BinaryWriter w, string level)
         {
@@ -94,6 +126,10 @@ namespace CoopPlay
                 w.Write(item is SensorItem && (bool)detected.GetValue(item));
                 w.Write(item is StunItem stun ? stun.IsTripped : item is ProximityMineItem mine && mine.IsTripped);
                 w.Write(item is StunItem bomb ? bomb.IsArmed : item is ProximityMineItem charge && charge.IsArmed);
+                if (item is StunItem) w.Write((float)stunTime.GetValue(item));
+                if (item is ProximityMineItem) w.Write((float)mineTime.GetValue(item));
+                if (item is LureItem lure) w.Write(lure.hasBeenAttacked);
+                if (item is ProbeItem probe) ProbeFrame.Write(w, probe);
             }
         }
 
@@ -103,7 +139,7 @@ namespace CoopPlay
             for (int i = 0; i < items.Length; i++)
             {
                 var state = new State {
-                    Id = r.Range(1), Type = r.Kind<DropItemType>(), Gear = r.Range(-1), Owner = r.Range(0, 1024),
+                    Id = r.Range(1, 90000), Type = r.Kind<DropItemType>(), Gear = r.Range(-1), Owner = r.Range(0, 1024),
                     Mods = (ModificationStorageIdEnum)r.ReadInt32(), Room = r.Range(-1, 255), Corridor = r.Range(-1, 511),
                     Position = new Vector3(r.Real(), r.Real(), r.Real()), Angle = r.Real(-360, 360), Health = r.Real(),
                     Connected = r.ReadBoolean(), Active = r.ReadBoolean(), Detected = r.ReadBoolean(),
@@ -111,6 +147,10 @@ namespace CoopPlay
                 };
                 if (state.Type == DropItemType.None || state.Type == DropItemType.Loot)
                     throw new InvalidDataException("Unsupported deployed device.");
+                if (state.Type == DropItemType.StunBomb || state.Type == DropItemType.ProximityMine)
+                    state.TriggerTime = r.Real(0, 1);
+                if (state.Type == DropItemType.Lure) state.Attacked = r.ReadBoolean();
+                if (state.Type == DropItemType.Probe) state.Probe = ProbeFrame.Read(r);
                 items[i] = state;
             }
             return items;
@@ -173,15 +213,28 @@ namespace CoopPlay
                 }
                 item.UpdateCameraView();
             }
-            if (item.IsActive != state.Active) active.SetValue(item, state.Active);
-            if (item is SensorItem sensor) detected.SetValue(sensor, state.Detected);
+            if (item is SensorItem sensor)
+            {
+                if (item.IsActive != state.Active && (GameObject)rectangle.GetValue(sensor) != null)
+                {
+                    sensor.GetComponent<Renderer>().material = state.Detected ? sensor.detectMtl : sensor.scanMtl;
+                    (state.Active ? show : hide).Invoke(sensor, null);
+                }
+                detected.SetValue(sensor, state.Detected);
+            }
+            else if (item.IsActive != state.Active) active.SetValue(item, state.Active);
+            if (item is LureItem lure && lure.hasBeenAttacked != state.Attacked)
+                Authority.Set(lure, "hasBeenAttacked", state.Attacked);
+            if (item is ProbeItem scout) state.Probe.Apply(scout);
             if (item is ProximityMineItem mine)
             {
+                mineTime.SetValue(mine, state.TriggerTime);
                 mine.IsTripped = state.Tripped;
                 if (mine.IsArmed != state.Armed) Authority.Set(mine, "IsArmed", state.Armed);
             }
             if (item is StunItem stun)
             {
+                stunTime.SetValue(stun, state.TriggerTime);
                 stun.IsTripped = state.Tripped;
                 if (stun.IsArmed != state.Armed) Authority.Set(stun, "IsArmed", state.Armed);
             }
@@ -203,6 +256,29 @@ namespace CoopPlay
             if (overlay.GetValue(item) is DroneUIObject ui && ui != null) ui.Deactivate();
             item.gameObject.SetActive(false);
             UnityEngine.Object.Destroy(item.gameObject);
+        }
+
+        [HarmonyPatch]
+        internal static class Arming
+        {
+            static IEnumerable<MethodBase> TargetMethods()
+            {
+                yield return AccessTools.Method(typeof(StunItem), "Update");
+                yield return AccessTools.Method(typeof(ProximityMineItem), "Update");
+            }
+
+            static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions)
+            {
+                var mine = AccessTools.PropertyGetter(typeof(ProximityMineItem), "IsTripped");
+                var stun = AccessTools.PropertyGetter(typeof(StunItem), "IsTripped");
+                foreach (var instruction in instructions)
+                {
+                    yield return instruction;
+                    if (!instruction.Calls(mine) && !instruction.Calls(stun)) continue;
+                    yield return CodeInstruction.Call(typeof(Authority), nameof(Authority.Simulate));
+                    yield return new CodeInstruction(OpCodes.And);
+                }
+            }
         }
 
         [HarmonyPatch]

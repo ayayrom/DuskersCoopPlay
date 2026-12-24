@@ -157,6 +157,7 @@ namespace CoopPlay
                     if (UniverseSaveFile.Get("UNIVERSE_SEED", -1) != seed ||
                         string.IsNullOrEmpty(UniverseSaveFile.Get("PLAYER", "SHIP_ID", "")))
                         throw new IOException("This save does not contain the selected co-op campaign.");
+                    CampaignJournal.Load(directory);
                     var discoveries = GameSaveFile.GetDiscoveredUpgradesList();
                     var explored = GameSaveFile.GetDiscoveredUpgradesExploringList();
                     if (discoveries.Count > 0) GlobalSettings.DiscoveredUpgrades = discoveries;
@@ -184,6 +185,7 @@ namespace CoopPlay
         internal static void Promote()
         {
             if (!Active || NativePiloting.Game?.Hosting != true) throw new IOException("No recovery profile.");
+            CampaignJournal.Promote(directory);
             CampaignSlot.Record(directory, seed);
         }
 
@@ -198,6 +200,7 @@ namespace CoopPlay
             // A defeat or a disconnect can go straight from a ship to the
             // menu. Discard the previous chart just as a normal map exit does.
             GalaxyMapManager.hasBoardedDungeon = false;
+            GlobalSettings.CommandeeringShip = false;
             GalaxyProcessor.universeMapManager?.Clear();
             GalaxyProcessor.universeMapManager = null;
             StarField.ClearOnMapChange();

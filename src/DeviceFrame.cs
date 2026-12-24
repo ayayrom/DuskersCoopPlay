@@ -15,10 +15,17 @@ namespace CoopPlay
         int room, ordinal, propulsion, jump;
         int[] grid;
         TerminalFeatures features;
-        bool dead, scanned, active, stunned;
+        bool dead, active, stunned;
+        Discovery discovery;
         float health, stun, angle, elapsed, next;
         int released;
-        bool responding;
+        bool responding, initialSweep;
+        int steps;
+        float rotationSpeed;
+        static readonly System.Reflection.FieldInfo sweep = AccessTools.Field(typeof(DungeonDefense), "firstRot");
+        static readonly System.Reflection.FieldInfo turns = AccessTools.Field(typeof(DungeonDefense), "rotCount");
+        static readonly System.Reflection.FieldInfo direction = AccessTools.Field(typeof(DungeonDefense), "rotDirection");
+        static readonly System.Reflection.FieldInfo flash = AccessTools.Field(typeof(DungeonDefense), "timer");
         TransporterShipUpgrade.ReceiverStrengthEnum strength;
         static readonly System.Reflection.FieldInfo ventTimer = AccessTools.Field(typeof(SwamSpawnVent), "timer");
         static readonly System.Reflection.FieldInfo ventSpawn = AccessTools.Field(typeof(SwamSpawnVent), "timeAtNextSpawn");
@@ -37,7 +44,16 @@ namespace CoopPlay
         }
 
         // Same traversal as WriteAll, ignoring loose pickups and moving drones.
-        internal static int CombatIndex(RoomItem target, int index, out ICombatTarget found)
+        internal static int Index(RoomItem target) => target == null ? -1 : Find(target, -1, out _);
+
+        internal static RoomItem At(int index)
+        {
+            if (index < 0) return null;
+            Find(null, index, out var item);
+            return item;
+        }
+
+        static int Find(RoomItem target, int index, out RoomItem found)
         {
             found = null;
             int slot = 0;
@@ -49,7 +65,7 @@ namespace CoopPlay
                     if (item == null || TypeOf(item) == Kind.None) continue;
                     if (index < 0 ? item == target : slot == index)
                     {
-                        found = item as ICombatTarget;
+                        found = item;
                         return slot;
                     }
                     slot++;
@@ -80,7 +96,7 @@ namespace CoopPlay
                     w.Size(i, 255);
                     w.Size(socket++, 4095);
                     w.Write(item.IsDead);
-                    w.Write(item.WasScanned);
+                    Discovery.Write(w, item.Found, item.WasScanned);
                     if (item is ICombatTarget target)
                     {
                         w.Write(((IDamagableObject)item).CurrentHitPoints);
@@ -109,6 +125,10 @@ namespace CoopPlay
                     {
                         w.Write(defense.armed);
                         w.Write(defense.droneViewModel.transform.eulerAngles.z);
+                        w.Write((bool)sweep.GetValue(defense));
+                        w.Write((int)turns.GetValue(defense));
+                        w.Write((float)direction.GetValue(defense));
+                        w.Write((float)flash.GetValue(defense));
                     }
                     if (item is TransporterReceiver receiver)
                     {
@@ -133,7 +153,7 @@ namespace CoopPlay
         {
             var device = new DeviceFrame {
                 kind = r.Kind<Kind>(), room = r.Size(255), ordinal = r.Size(4095),
-                dead = r.ReadBoolean(), scanned = r.ReadBoolean()
+                dead = r.ReadBoolean(), discovery = Discovery.Read(r)
             };
             if (device.kind == Kind.None) throw new InvalidDataException("Invalid installation.");
             if (device.kind <= Kind.Defense)
@@ -164,7 +184,13 @@ namespace CoopPlay
                     device.jump = r.Range(0, 100000);
                     break;
                 case Kind.Terminal: device.features = (TerminalFeatures)r.Range(0, 7); break;
-                case Kind.Defense: device.angle = r.Real(); break;
+                case Kind.Defense:
+                    device.angle = r.Real();
+                    device.initialSweep = r.ReadBoolean();
+                    device.steps = r.Range(0, 255);
+                    device.rotationSpeed = r.Real();
+                    device.elapsed = r.Real();
+                    break;
             }
             return device;
         }
@@ -204,11 +230,7 @@ namespace CoopPlay
         {
             if (powerPass != (kind == Kind.Inlet)) return;
             var item = Find();
-            if (item.WasScanned != scanned)
-            {
-                if (scanned) item.Scanned();
-                else Authority.Set(item, "WasScanned", false);
-            }
+            discovery.Apply(item);
             if (item is ICombatTarget target)
             {
                 if (((IDamagableObject)item).CurrentHitPoints != health) Authority.Set(item, "CurrentHitPoints", health);
@@ -239,6 +261,12 @@ namespace CoopPlay
             if (item is DungeonDefense defense)
             {
                 if (defense.armed != active) defense.toggleArmed();
+                sweep.SetValue(defense, initialSweep);
+                turns.SetValue(defense, steps);
+                direction.SetValue(defense, rotationSpeed);
+                flash.SetValue(defense, elapsed);
+                if (active && defense.Powered && !defense.IsStunned)
+                    defense.GetComponent<Renderer>().material = elapsed < 0.5f ? defense.disarmedMtl : defense.armedMtl;
                 var model = defense.droneViewModel.transform;
                 var rotation = model.eulerAngles;
                 model.eulerAngles = new Vector3(rotation.x, rotation.y, angle);

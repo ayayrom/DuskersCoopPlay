@@ -19,7 +19,8 @@ namespace CoopPlay
             public Vector3 Position;
             public float Angle;
             public Status Status;
-            public bool Towable, Scanned, Connected, Visible;
+            public bool Towable, Connected, Visible;
+            public Discovery Discovery;
         }
 
         Item[] hardware, pickups;
@@ -47,7 +48,7 @@ namespace CoopPlay
                 WriteAt(w, item.transform, Array.IndexOf(dungeon.rooms, item.roomLocation), item.ThisUpgrade);
                 w.Write((int)item.ShipUpgradeStatus);
                 w.Write(item.CanBeTowed);
-                w.Write(item.WasScanned);
+                Discovery.Write(w, item.Found, item.WasScanned);
                 w.Write(item.IsConnectedToBoardingShip);
                 w.Write(item.Show);
             }
@@ -61,6 +62,7 @@ namespace CoopPlay
             {
                 int room = Array.FindIndex(dungeon.rooms, r => r.roomItems.Contains(drop));
                 WriteAt(w, drop.transform, room, drop.UpgradeItem);
+                Discovery.Write(w, drop.Found, drop.WasScanned);
             }
         }
 
@@ -78,13 +80,17 @@ namespace CoopPlay
                 var item = ReadAt(r, true);
                 item.Status = r.Kind<Status>();
                 item.Towable = r.ReadBoolean();
-                item.Scanned = r.ReadBoolean();
+                item.Discovery = Discovery.Read(r);
                 item.Connected = r.ReadBoolean();
                 item.Visible = r.ReadBoolean();
                 frame.hardware[i] = item;
             }
             frame.pickups = new Item[r.Size(256)];
-            for (int i = 0; i < frame.pickups.Length; i++) frame.pickups[i] = ReadAt(r, false);
+            for (int i = 0; i < frame.pickups.Length; i++)
+            {
+                var item = frame.pickups[i] = ReadAt(r, false);
+                item.Discovery = Discovery.Read(r);
+            }
             return frame;
         }
 
@@ -131,8 +137,7 @@ namespace CoopPlay
                 item.CanBeTowed = state.Towable;
                 item.MoveToPosition(state.Position);
                 item.transform.rotation = Quaternion.Euler(0, 0, state.Angle);
-                if (state.Scanned && !item.WasScanned) item.Scanned();
-                else if (!state.Scanned && item.WasScanned) Authority.Set(item, "WasScanned", false);
+                state.Discovery.Apply(item);
                 item.IsConnectedToBoardingShip = state.Connected;
                 if (item.Show != state.Visible) item.Show = state.Visible;
             }
@@ -159,6 +164,7 @@ namespace CoopPlay
                         continue;
                     }
                     state.Gear.Apply(drop.UpgradeItem);
+                    state.Discovery.Apply(drop);
                     drop.transform.position = state.Position;
                     drop.transform.rotation = Quaternion.Euler(0, 0, state.Angle);
                 }
@@ -172,6 +178,7 @@ namespace CoopPlay
                 item.SetUpgradeItem((BaseDroneUpgrade)state.Gear.Create());
                 item.roomLocation = room;
                 room.roomItems.Add(item);
+                state.Discovery.Apply(item);
                 item.UpdateCameraView();
             }
         }

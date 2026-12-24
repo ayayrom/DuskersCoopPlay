@@ -19,7 +19,7 @@ namespace CoopPlay
         {
             static void Postfix(BaseEnemyBrain __instance, ref string __result)
             {
-                if (!Authority.Replica) return;
+                if (GameSync.Active?.Guest != true) return;
                 var sync = GameSync.Active.Enemies;
                 if (__instance is SwarmBrain group)
                 {
@@ -34,6 +34,7 @@ namespace CoopPlay
         readonly HashSet<int> ids = new HashSet<int>();
         readonly List<int> removed = new List<int>();
         readonly Dictionary<int, SwarmManager> swarms = new Dictionary<int, SwarmManager>();
+        readonly Dictionary<int, SlimeBrain> colonies = new Dictionary<int, SlimeBrain>();
 
         public void Clear()
         {
@@ -44,6 +45,7 @@ namespace CoopPlay
             ids.Clear();
             removed.Clear();
             swarms.Clear();
+            colonies.Clear();
         }
 
         public BaseEnemy Find(int id) => replicas.TryGetValue(id, out var e) ? e : null;
@@ -63,7 +65,7 @@ namespace CoopPlay
         {
             var room = SpawnRoom(item);
             var manager = EnemyManager.Instance;
-            if (item.Kind == EnemyKind.Slime) return manager.CreateSlime(item.Position, room, true);
+            if (item.Kind == EnemyKind.Slime) return manager.CreateSlime(item.Position, room, item.State.Length != 0);
             var waypoint = NavigationHelper.GetMainRoomWaypoint(room);
             if (waypoint == null) throw new InvalidDataException("No waypoint in enemy room.");
             switch (item.Kind)
@@ -86,6 +88,39 @@ namespace CoopPlay
             swarms[group] = manager.SpawnSwarm(item.Position, count, SpawnRoom(item));
             foreach (var s in states)
                 if (s.Group == group) replicas[s.Id] = manager.Enemies[index++];
+        }
+
+        // Native slime passes its brain to the new growth. An independent
+        // brain on every old segment would multiply the colony's spawn rate.
+        void BindColonies(EnemyFrame[] states)
+        {
+            colonies.Clear();
+            foreach (var state in states)
+            {
+                if (state.Kind != EnemyKind.Slime) continue;
+                var slime = (SlimeEnemy)Find(state.Id);
+                var brain = EnemyFrame.Brain(slime) as SlimeBrain;
+                if (state.State.Length == 0)
+                {
+                    if (brain != null) slime.SetBrain(null);
+                    continue;
+                }
+                if (brain == null)
+                {
+                    slime.InitializeBrain();
+                    brain = (SlimeBrain)EnemyFrame.Brain(slime);
+                }
+                colonies[state.Colony] = brain;
+            }
+            foreach (var state in states)
+                if (state.Kind == EnemyKind.Slime && colonies.TryGetValue(state.Colony, out var leader))
+                    ((SlimeEnemy)Find(state.Id)).SlimeBrainId = leader.Id;
+            foreach (var brain in colonies.Values) brain.UpdateOtherSlimesList();
+        }
+
+        internal void Promote(EnemyFrame[] states)
+        {
+            foreach (var state in states) state.ApplyTarget(this, true);
         }
 
         public void Apply(EnemyFrame[] states)
@@ -146,6 +181,7 @@ namespace CoopPlay
             removed.Clear();
             foreach (var pair in replicas) if (!ids.Contains(pair.Key)) removed.Add(pair.Key);
             foreach (int id in removed) replicas.Remove(id);
+            BindColonies(states);
             observed.Clear();
             swarmStates.Clear();
             foreach (var state in states)
