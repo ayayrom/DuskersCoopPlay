@@ -55,6 +55,7 @@ namespace CoopPlay
                     {
                         Owner.lan = !Owner.lan;
                         MenuPanelUI.Instance.Clear();
+                        MenuPanelUI.Instance.Reset();
                         LoadMenu();
                     });
                 Field("Pass[W]ord", KeyCode.W, "Optional lobby password", 48, () => Owner.password, s => Owner.password = s);

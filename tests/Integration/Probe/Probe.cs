@@ -271,6 +271,25 @@ public sealed partial class Probe : BaseUnityPlugin
         catch (Exception error) { Finish("FAIL " + error); }
     }
 
+    int connectionSwitches;
+
+    bool CheckConnectionMenu()
+    {
+        // The game creates inactive rows and reveals them one at a time.
+        // Wait for input before switching, as a player using L would.
+        if (!MenuPanelUI.Instance.inputPanelObject.activeInHierarchy) return false;
+        bool lan = connectionSwitches != 1;
+        var keys = lan ? new[] { KeyCode.L, KeyCode.A, KeyCode.P, KeyCode.F5, KeyCode.F6 }
+                       : new[] { KeyCode.L, KeyCode.H, KeyCode.J };
+        foreach (var key in keys)
+            Check(Rows.Exists(row => row.Text?.underlyingMenuItem?.ShortcutKey == key &&
+                row.Text.label.isActiveAndEnabled), "Connection menu option not visible: " + key);
+        if (connectionSwitches == 2) return true;
+        Select(KeyCode.L);
+        connectionSwitches++;
+        return false;
+    }
+
     void Lobby()
     {
         switch (step)
@@ -302,6 +321,7 @@ public sealed partial class Probe : BaseUnityPlugin
                 Next();
                 break;
             case 1:
+                if (scenario == "lobby" && !CheckConnectionMenu()) return;
                 if (!Host && !Seen("listening")) return;
                 if (scenario == "late" && index == count - 1 && !Seen("admit")) return;
                 if (!PrivateLobby) Select(Host ? KeyCode.F5 : KeyCode.F6);
