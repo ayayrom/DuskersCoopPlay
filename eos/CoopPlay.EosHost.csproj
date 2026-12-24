@@ -7,7 +7,7 @@
     <EosSdkRoot Condition="'$(EosSdkRoot)' == ''">$(MSBuildThisFileDirectory)../../EOS-SDK-CSharp-61511980-Release-v1.20.1.3/SDK</EosSdkRoot>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="../src/EosPipe.cs" />
+    <Compile Include="../src/Network/Transport/EosPipe.cs" />
     <Compile Include="$(EosSdkRoot)/Source/Core/**/*.cs;$(EosSdkRoot)/Source/Generated/**/*.cs" />
     <None Include="$(EosSdkRoot)/Bin/EOSSDK-Win64-Shipping.dll;$(EosSdkRoot)/Bin/x64/xaudio2_9redist.dll"
           Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
