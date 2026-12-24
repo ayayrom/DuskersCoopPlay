@@ -1,0 +1,19 @@
+<Project>
+  <!-- The plugin attribute and the EOS client both need a compile-time string. -->
+  <Target Name="GenerateCoopPlayVersion" BeforeTargets="CoreCompile">
+    <XmlPeek XmlInputPath="$(MSBuildThisFileDirectory)../CoopPlay.csproj" Query="/Project/PropertyGroup/Version/text()">
+      <Output TaskParameter="Result" PropertyName="_CoopPlayVersion" />
+    </XmlPeek>
+    <Error Condition="!$([System.Text.RegularExpressions.Regex]::IsMatch('$(_CoopPlayVersion)', '^\d+\.\d+\.\d+$'))"
+           Text="Expected a major.minor.patch version in CoopPlay.csproj." />
+    <PropertyGroup>
+      <_VersionFile>$(IntermediateOutputPath)CoopPlayVersion.g.cs</_VersionFile>
+    </PropertyGroup>
+    <WriteLinesToFile File="$(_VersionFile)" Overwrite="true" WriteOnlyWhenDifferent="true"
+                      Lines="namespace CoopPlay { internal static class BuildVersion { internal const string Number = &quot;$(_CoopPlayVersion)&quot;%3B } }" />
+    <ItemGroup>
+      <Compile Include="$(_VersionFile)" />
+      <FileWrites Include="$(_VersionFile)" />
+    </ItemGroup>
+  </Target>
+</Project>

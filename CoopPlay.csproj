@@ -2,9 +2,11 @@
   <PropertyGroup>
     <TargetFramework>net35</TargetFramework>
     <Version>0.12.0</Version>
-    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <!-- The helper's self-contained runtime DLLs must never resolve as game references. -->
+    <EnableDefaultItems>false</EnableDefaultItems>
   </PropertyGroup>
   <Import Project="../DuskersAPI/build/Duskers.Mod.props" />
+  <Import Project="build/PluginVersion.targets" />
   <ItemGroup>
     <Compile Include="src/**/*.cs" />
     <InternalsVisibleTo Include="CoopPlayVerification" />

@@ -6,13 +6,21 @@
     <DefineConstants>EOS_PLATFORM_WINDOWS_64;$(DefineConstants)</DefineConstants>
     <EosSdkRoot Condition="'$(EosSdkRoot)' == ''">$(MSBuildThisFileDirectory)../../EOS-SDK-CSharp-61511980-Release-v1.20.1.3/SDK</EosSdkRoot>
   </PropertyGroup>
+  <Import Project="../build/PluginVersion.targets" />
   <ItemGroup>
     <Compile Include="../src/Network/Transport/EosPipe.cs" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(EosBindingsDir)' != ''">
+    <Reference Include="Epic.OnlineServices" HintPath="$(EosBindingsDir)/Epic.OnlineServices.dll" Private="true" />
+    <None Include="$(EosBindingsDir)/EOSSDK-Win64-Shipping.dll;$(EosBindingsDir)/xaudio2_9redist.dll"
+          Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(EosBindingsDir)' == ''">
     <Compile Include="$(EosSdkRoot)/Source/Core/**/*.cs;$(EosSdkRoot)/Source/Generated/**/*.cs" />
     <None Include="$(EosSdkRoot)/Bin/EOSSDK-Win64-Shipping.dll;$(EosSdkRoot)/Bin/x64/xaudio2_9redist.dll"
           Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
-  <Target Name="CheckSdk" BeforeTargets="PrepareForBuild" Condition="!Exists('$(EosSdkRoot)/Bin/EOSSDK-Win64-Shipping.dll')">
+  <Target Name="CheckSdk" BeforeTargets="PrepareForBuild" Condition="'$(EosBindingsDir)' == '' and !Exists('$(EosSdkRoot)/Bin/EOSSDK-Win64-Shipping.dll')">
     <Error Text="Set EosSdkRoot to the extracted EOS C# SDK folder containing Source and Bin." />
   </Target>
 </Project>

@@ -1,0 +1,45 @@
+name: Network tests
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      publish_current:
+        description: Publish the current version if untagged (leave unchecked to preview)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Network tests (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: '10.0.x'
+      - name: Run the headless network checks
+        run: dotnet run --project tests/NetworkTests.csproj --configuration Release
+
+  # Keep the release workflow and the bundled DuskersAPI at the same revision.
+  release:
+    if: github.repository == 'ayayrom/DuskersCoopPlay' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    needs: test
+    permissions:
+      contents: write
+    uses: ayayrom/DuskersAPI/.github/workflows/release.yml@6c42f3552aab17f133cb90bf31d8cf181a9bf101
+    secrets:
+      DUSKERS_INPUTS_KEY: ${{ secrets.DUSKERS_INPUTS_KEY }}
+    with:
+      publish_current: ${{ inputs.publish_current == true }}

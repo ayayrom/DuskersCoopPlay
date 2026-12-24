@@ -5,6 +5,7 @@
   </PropertyGroup>
   <Import Project="../../../../DuskersAPI/build/Duskers.Mod.props" />
   <ItemGroup>
+    <Compile Include="../../EosPreflight.cs" Link="EosPreflight.cs" />
     <ProjectReference Include="../../../CoopPlay.csproj" Private="true" />
   </ItemGroup>
 </Project>

@@ -21,6 +21,13 @@ static int FreePort()
     return ((IPEndPoint)socket.LocalEndpoint).Port;
 }
 
+if (args is ["--eos-check", var package])
+{
+    EosPreflight.Run(Path.GetFullPath(package));
+    Console.WriteLine("Extracted EOS helper passed the offline relay and pipe check.");
+    return;
+}
+
 const string ip = "127.0.0.1";
 PilotTests.Run();
 var required = new Compatibility { Game = "1.205", Api = "1" };
