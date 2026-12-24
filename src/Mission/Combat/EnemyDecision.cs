@@ -193,6 +193,9 @@ namespace CoopPlay
             return frame;
         }
 
+        internal bool MatchesTarget(BaseEnemyBrain brain, EnemySync enemies) =>
+            brain != null && ReferenceEquals(brain.CombatTarget, CombatSync.Find(enemies, target));
+
         internal void Apply(BaseEnemyBrain brain, EnemySync enemies, bool resume)
         {
             if (brain == null) return;

@@ -137,9 +137,32 @@ namespace CoopPlay
             if (id <= state.Transaction) return;
             state.Transaction = id;
             state.Accepted = false;
+            state.EditVersion = 0;
             if (Finalizing || epoch != Epoch || !AllReady || revision != FleetRevision ||
                 (Stage != Stage.Map && Stage != Stage.Boarding)) return;
             state.Accepted = ExecuteFleet != null && ExecuteFleet(slot, edits);
+            if (state.Accepted && Relay?.Owner != null) state.EditVersion = snapshotVersion;
+        }
+
+        // A peer can become the next EOS owner even if its previous send was
+        // backlogged. Only acknowledge an edit once every connected successor
+        // has verified a checkpoint containing it. Later revisions count too.
+        void WriteEditResult(BinaryWriter w, PlayerState state)
+        {
+            if (state.EditVersion != 0)
+            {
+                for (int i = 0; i < Players.Length; i++)
+                    if (i != HostSlot && states[i] != null && states[i].RecoveryVersion < state.EditVersion &&
+                        (Players[i] != null || Relay.Present(states[i].Identity)))
+                    {
+                        w.Write(0);
+                        w.Write(false);
+                        return;
+                    }
+                state.EditVersion = 0;
+            }
+            w.Write(state.Transaction);
+            w.Write(state.Accepted);
         }
 
         void PublishFleet(int slot, BinaryWriter w)
@@ -148,8 +171,7 @@ namespace CoopPlay
             w.Write(FleetRevision);
             w.Write(Finalizing);
             w.Write((byte)FleetEditor);
-            w.Write(states[slot].Transaction);
-            w.Write(states[slot].Accepted);
+            WriteEditResult(w, states[slot]);
         }
 
         void ReadFleet(BinaryReader r)

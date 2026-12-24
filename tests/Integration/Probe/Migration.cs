@@ -249,6 +249,15 @@ public sealed partial class Probe
             }
             else if (scenario == "migration")
             {
+                if (Host && Session.Pilots.Owner(2) < 0) Focus(2);
+                if (Session.Pilots.Owner(2) != 0) return;
+                if (index == 1 && Session.Pilots.Position(2, 1) == 0)
+                {
+                    Focus(2);
+                    buttons = 8;
+                }
+                if (Session.Pilots.Position(2, 1) != 1 || !Together("pilot-queue")) return;
+                buttons = 0;
                 var courier = World.FindDrone(1);
                 if (Host && !Seen("ordered"))
                 {
@@ -265,6 +274,9 @@ public sealed partial class Probe
                 initialHealth = World.FindDrone(3).Health;
                 if (route?.State != "NavigatingPath" || route.Points == null || route.Points.Length == 0 || shot == null ||
                     !Together("path", route.Room + "/" + MissionEntities.Identify(shot.Native) + "/" + initialHealth)) return;
+                if (Session.Synchronizing) return;
+                if (Host && !MissionControl.IsPaused) Ok(MissionControl.Pause());
+                if (!MissionControl.IsPaused || !Together("paused")) return;
                 if (Host) Mark("change");
             }
             else if (Host) Mark("terminate");
@@ -322,6 +334,8 @@ public sealed partial class Probe
                 "Host transfer lost shot or cooldown");
             Check(transferTimer != null && transferTimer.Remaining > 0 && transferTimer.Remaining <= 120,
                 "Host transfer lost the scheduled hazard");
+            Check(MissionControl.IsPaused && !Session.Synchronizing, "Host transfer lost the manual pause");
+            Ok(MissionControl.Resume());
             Ok(MissionControl.SetSpeed(1));
             Mark("continued");
             Log("Promoted host resumed the active waypoint, queued room, shot, cooldown and hazard timer");
@@ -329,6 +343,7 @@ public sealed partial class Probe
         if (scenario == "migration")
         {
             if (!Seen("continued", 1) || World.FindDrone(3).Health == initialHealth || TransferShot() != null) return;
+            Check(Session.Pilots.Owner(2) == 0 && Session.Pilots.Position(2, 1) == 1, "Lost pilot queue on transfer");
             Check(World.FindDrone(3).Health == initialHealth - 3 && transferredHits == (Session.Hosting ? 1 : 0),
                 "Transferred projectile did not hit exactly once on the new host");
         }

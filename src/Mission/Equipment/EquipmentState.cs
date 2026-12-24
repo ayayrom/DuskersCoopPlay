@@ -227,6 +227,22 @@ namespace CoopPlay
             }
         }
 
+        internal bool Matches(BaseDroneUpgrade item)
+        {
+            if (item == null || item.Id != Id || item.Definition.Type != DroneType ||
+                Math.Abs(item.CooldownTimer - Cooldown) > 0.1f) return false;
+            switch (DroneType)
+            {
+                case DroneUpgradeType.Teleporter:
+                    return (bool)teleportReady.GetValue(item) == ready &&
+                        Math.Abs((float)teleportDelay.GetValue(item) - delay) <= 0.1f;
+                case DroneUpgradeType.Shield: return Math.Abs((float)shieldDelay.GetValue(item) - delay) <= 0.1f;
+                case DroneUpgradeType.StealthField: return Math.Abs((float)stealthDelay.GetValue(item) - delay) <= 0.1f;
+                case DroneUpgradeType.Gatherer: return Math.Abs((float)fuelDelay.GetValue(item) - delay) <= 0.1f;
+                default: return true;
+            }
+        }
+
         public void ApplyTimers(BaseDroneUpgrade item)
         {
             remaining.SetValue(item, activation);

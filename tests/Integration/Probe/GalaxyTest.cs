@@ -97,9 +97,18 @@ public sealed partial class Probe
                     LogManager.LogDataFile.SaveValue(arc.StringId, "stepA", 0);
                     return;
                 }
-                if (!Host && Sync.Checks.Divergences == priorRepairs || !Together("repaired-chart", ChartKey())) return;
-                if (!Host) Check(Sync.Checks.Reason == "Chart or objective mismatch", "Story drift went undetected");
-                Log("Chart and objective restored separately before departure");
+                if (!Host && !Seen("corrupt-mod", index))
+                {
+                    if (Sync.Checks.Divergences == priorRepairs || arc.ReadStatus().StepA != ObjectiveManual.StepStateEnum.CompletedExisting) return;
+                    Check(Sync.Checks.Reason == "Chart or objective mismatch", "Story drift went undetected");
+                    Mark("corrupt-mod");
+                    priorRepairs = Sync.Checks.Divergences;
+                    sharedMarker = 1;
+                    return;
+                }
+                if (!Host && (Sync.Checks.Divergences == priorRepairs || sharedMarker != 37) || !Together("repaired-chart", ChartKey())) return;
+                if (!Host) Check(Sync.Checks.Reason == "Shared mod state mismatch", "Mod drift went undetected");
+                Log("Chart, objective and registered mod state restored separately before departure");
                 if (Host) Ok(Maps.SwitchTo(GalaxyMapState.StarSystems));
                 Next();
                 break;

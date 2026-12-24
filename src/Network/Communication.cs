@@ -13,7 +13,8 @@ namespace CoopPlay
         readonly Queue<string> chat = new Queue<string>();
         public string[] Chat => chat.ToArray();
         public event Action<string> ChatReceived;
-        int chatId;
+        int chatId, inheritedChat;
+        bool replaceHistory;
         string sending;
         float nextChat, clock, echo;
 
@@ -92,6 +93,7 @@ namespace CoopPlay
         {
             writer.Write(Open);
             writer.Write(clock);
+            writer.Write(inheritedChat);
             int first = chatId - chat.Count + 1;
             int from = Math.Max(first, peer.ChatId + 1);
             writer.Write((byte)Math.Max(0, chatId - from + 1));
@@ -105,6 +107,18 @@ namespace CoopPlay
         {
             Open = reader.ReadBoolean();
             echo = reader.Real(0, float.MaxValue);
+            int inherited = reader.Range(0);
+            // The new owner may have missed the previous owner's last lines.
+            // Replace the history once, without replaying old notifications or
+            // suppressing a new message that reuses a discarded sequence number.
+            int seen = 0;
+            if (replaceHistory)
+            {
+                replaceHistory = false;
+                seen = Math.Min(chatId, inherited);
+                chat.Clear();
+                chatId = 0;
+            }
             int count = reader.ReadByte();
             if (count > 64) throw new InvalidDataException("Invalid chat history.");
             if (count == 0) return;
@@ -114,7 +128,12 @@ namespace CoopPlay
                 string line = reader.Display();
                 if (line.Length > 183 || line.IndexOfAny(new[] { '<', '\n', '\r' }) >= 0)
                     throw new InvalidDataException("Invalid chat line.");
-                if (first + i > chatId) RecordChat(first + i, line);
+                if (first + i <= seen)
+                {
+                    chat.Enqueue(line);
+                    chatId = first + i;
+                }
+                else if (first + i > chatId) RecordChat(first + i, line);
             }
         }
     }

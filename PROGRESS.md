@@ -1,6 +1,22 @@
 # CoopPlay — Multiplayer Progression Checklist
 
-### 0.12.0 development build (protocol 18)
+### Development build (protocol 19)
+
+Use the same build on every PC. Protocol 19 changes checkpoint acknowledgements,
+chat history and gathering state. Clients using protocol 18 or earlier cannot join.
+
+- Online fleet changes remain pending until each potential successor has verified
+  a recovery checkpoint containing the edit. A host change can still discard an
+  unconfirmed edit. The game asks the editor to check the recovered loadout.
+- Full updates have a separate packet budget for the combined world, campaign,
+  checkpoint, history and messages. The world limit remains 1 MiB.
+- Mission recovery preserves manual pauses and pilot queues. Temporary network
+  pauses expire. Chat follows the new host's history, even if another player
+  saw a later message from the old host.
+- Guests check enemy health and targets, upgrade cooldowns, gathered cargo and
+  registered multiplayer mod state for drift. Private mod data stays local.
+
+### Historical 0.12.0 development build (protocol 18)
 
 Install DuskersAPI 1.1.0 and its matching profile patcher on every machine.
 All operators must use the same CoopPlay build. Protocol 18 changes the

@@ -104,6 +104,17 @@ public sealed partial class Probe
                 var leader = EnemyFrame.Brain(((SwarmEnemy)cloud[0].Native).swarmManager);
                 Check(ReferenceEquals(leader.CombatTarget, drone.Native), "Lost swarm target");
                 if (!Together("shot", brute.Health + "/" + drone.Health + "/" + bot.State + "/" + leader.CurrentState)) return;
+                if (!Host)
+                {
+                    var prior = (WorldFrame)AccessTools.Field(typeof(Reconciliation), "previous").GetValue(Sync.Checks);
+                    var state = Array.Find(prior.Enemies, e => e.Id == bot.Native.Id);
+                    Check(state.Matches(Sync.Enemies), "False patrol drift");
+                    bot.Brain.SetCombatTarget(null);
+                    Check(!state.Matches(Sync.Enemies), "Missed patrol target drift");
+                    bot.Brain.SetCombatTarget(drone.Native);
+                    AccessTools.Field(typeof(BaseEnemy), "_currentHitpoints").SetValue(bot.Native, bot.Health - 1f);
+                    Check(!state.Matches(Sync.Enemies), "Missed patrol health drift");
+                }
                 Log("Saw exactly one patrol shot and one drone hit, HP " + drone.Health + ", brute HP " + brute.Health);
                 if (Host)
                 {

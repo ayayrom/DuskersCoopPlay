@@ -1,6 +1,6 @@
 # Duskers 1.205 command and upgrade coverage
 
-CoopPlay 0.12.0 uses protocol 18 and requires DuskersAPI 1.1.0. The
+The development build uses protocol 19 and requires DuskersAPI 1.1.0. The
 command coverage below identifies the builds on which it was recorded.
 
 The lobby probe enumerates all 38 groups in the native command library, including providers that are absent from a starting fleet. Names below are case insensitive. The host resolves every shared reference in the current ship and checks the pilot revision. The network suite round-trips each order and rejects truncated requests. The abilities test also sent all 41 nonempty orders from a guest with an invalid drone selector. Only the sender saw the rejections. This checks authorization and input shape separately from the successful commands listed below.
@@ -37,6 +37,8 @@ The lobby probe enumerates all 38 groups in the native command library, includin
 
 Ship Surveyor and Quarantine Bypass apply during discovery and boarding. Long Range Scanner affects the campaign chart. Collector recovery belongs to the host. These four passive systems have no dedicated terminal verb. The stock test installation lacks native definitions for Repair and SwarmTurret despite their command registrations. The isolated `--legacy` probe temporarily adds definitions based on Scanner and Brute Turret to exercise the game's Repair and Swarm Turret classes. These definitions exist only in the test process. The other seven ship systems appear in the table. The installed fleet, charge counts, wear, power routes, receiver availability, jump timers, targets and resulting world state travel separately from command messages.
 
-Protocol 18 carries work in progress across a private lobby host change, including current routes, approach targets, tow links, gathering progress, deployed devices and shots in flight. Guests display the host's results. The new host continues from the last update it applied. Reissue any command that was still in transit and check the current state before spending another charge.
+During a private lobby host change, the new host resumes the last mission update it applied. This includes routes, approach targets, tow links, gathering progress, deployed devices, shots in flight and manual pauses. Pilots and their queues return for available drones. If the pilot left, the next connected player in line takes control. Check `coop pilots` after a transfer.
+
+Check the recovered state before reissuing a command that was still in transit. CoopPlay avoids automatically repeating an action that may already have spent a charge. Online fleet edits stay pending until the other lobby members have received a recovery checkpoint containing the change.
 
 CoopPlay also supplies local `coop` diagnostics and the shared `salvage` synonym for loot. Player aliases expand locally before validation. Automatic abbreviations and every combination of native parameters have not been tested. Native rejection conditions, targeting variations and every possible cooldown still need broader gameplay testing. Local tests use isolated game copies. Live online sessions with separate machines remain unverified.

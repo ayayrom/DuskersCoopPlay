@@ -70,6 +70,14 @@ public sealed partial class Probe
                 updates = Session.FullUpdates;
                 if (!Host)
                 {
+                    var prior = (WorldFrame)AccessTools.Field(typeof(Reconciliation), "previous").GetValue(Sync.Checks);
+                    var gatherer = (GathererUpgrade)drone.Upgrade(DroneUpgradeType.Gatherer);
+                    var gear = Array.Find(Array.Find(prior.Drones, d => d.Number == 1).Gear,
+                        g => g.DroneType == DroneUpgradeType.Gatherer);
+                    Check(prior.Salvage.MatchesCargo() && gear.Matches(gatherer), "False cargo or cooldown mismatch");
+                    gatherer.jumpFuel++;
+                    gatherer.CooldownTimer += 5;
+                    Check(!prior.Salvage.MatchesCargo() && !gear.Matches(gatherer), "Missed cargo or cooldown drift");
                     drone.Native.MoveToPosition(drone.Position + Vector3.right * 6);
                     drone.Native.OverrideCurrentHitpoints(1);
                     room.scannerBroken = !originalScanner;

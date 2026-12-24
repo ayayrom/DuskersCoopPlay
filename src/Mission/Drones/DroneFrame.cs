@@ -149,7 +149,7 @@ namespace CoopPlay
             if (d == null || d.InternalID != Id || d.DroneNumber != Number || d.IsDead != Dead ||
                 Mathf.Abs(d.CurrentHitPoints - Health) > 0.1f || (d.Position - Position).sqrMagnitude > 2.25f) return false;
             foreach (var entry in Gear)
-                if (d.Upgrades.Count <= entry.Slot || d.Upgrades[entry.Slot]?.Id != entry.Id) return false;
+                if (d.Upgrades.Count <= entry.Slot || !entry.Matches(d.Upgrades[entry.Slot])) return false;
             return true;
         }
 

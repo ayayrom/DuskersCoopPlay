@@ -39,6 +39,12 @@ internal static class RecoveryTests
 
     public static void Run()
     {
+        Run(false);
+        Run(true);
+    }
+
+    static void Run(bool delayedSuccessor)
+    {
         var hub = new Hub();
         float time = 0;
         var games = new List<Session>();
@@ -47,7 +53,7 @@ internal static class RecoveryTests
             var node = hub.Users[member] = new Node(hub, member);
             bool host = hub.Owner == member;
             var game = new Session(host, new RelayTransport(host, node, time), "Operator" + member, password, time);
-            game.ReceivedSnapshot += r => { if (r.ReadByte() != 55) throw new Exception("Snapshot mismatch"); };
+            game.ReceivedSnapshot += r => { if (r.ReadByte() is not (55 or 56)) throw new Exception("Snapshot mismatch"); };
             game.OwnershipChanged += () =>
             {
                 if (game.RestoreFrame.Single() != 42) throw new Exception("Missing checkpoint");
@@ -94,6 +100,46 @@ internal static class RecoveryTests
         host.SetCheckpoint([42]);
         host.StableMap = true;
         Until(() => games.All(g => g.AllReady));
+        if (delayedSuccessor)
+        {
+            int edits = 0;
+            host.ExecuteFleet = (slot, _) =>
+            {
+                edits++;
+                host.FleetChanged(slot);
+                host.SetSnapshot([56]);
+                host.SetCheckpoint([42]);
+                return true;
+            };
+            games.Remove(a); // Stop pumping the next owner's link.
+            if (!b.RequestFleet(new FleetEdit(FleetAction.Rename, 1, 0, "Scout"))) throw new Exception("Edit blocked");
+            Until(() => b.RestoreCampaign.Single() == 56);
+            float resume = time + 1;
+            Until(() => time >= resume);
+            if (!b.Editing || a.RestoreCampaign.Single() != 55 || edits != 1)
+                throw new Exception("Edit repeated or confirmed before successor caught up");
+            games.Add(a);
+            Until(() => !b.Editing);
+            if (b.FleetNotice != null || a.RestoreCampaign.Single() != 56 || edits != 1)
+                throw new Exception("Missing confirmed edit on successor");
+            games.Remove(a);
+            if (!host.Say("last old line")) throw new Exception("Chat blocked");
+            Until(() => b.Chat.Last().EndsWith("last old line"));
+            var notifications = new List<string>();
+            b.ChatReceived += notifications.Add;
+            Exit(host);
+            hub.Owner = 2;
+            games.Insert(0, a);
+            Until(() => a.Hosting);
+            if (!a.Say("first new line")) throw new Exception("New owner chat blocked");
+            Until(() => games.All(g => g.AllReady && g.Generation == 2));
+            if (games.Any(g => g.RestoreCampaign.Single() != 56)) throw new Exception("Confirmed edit rolled back");
+            if (!a.Chat.SequenceEqual(b.Chat) || notifications.Single() != "Operator2 > first new line")
+                throw new Exception("New chat was lost or old chat replayed");
+            foreach (var game in games) game.Dispose();
+            Console.WriteLine("Delayed successor preserved confirmed fleet edit and rebased chat history.");
+            return;
+        }
         var c = Connect(4);
         Until(() => games.All(g => g.Count == 4 && g.AllReady));
         int slot = c.Slot;

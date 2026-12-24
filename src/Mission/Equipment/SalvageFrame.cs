@@ -133,6 +133,33 @@ namespace CoopPlay
             return state;
         }
 
+        static GathererUpgrade FindGatherer(Gatherer entry)
+        {
+            var drone = World.FindDrone(entry.Drone)?.Native ??
+                CollectorFrame.Current?.collectedFleetDrones?.Find(d => d != null && d.DroneNumber == entry.Drone);
+            var list = drone?.Upgrades;
+            return list != null && list.Count > entry.Slot ? list[entry.Slot] as GathererUpgrade : null;
+        }
+
+        internal bool MatchesCargo()
+        {
+            var piles = DungeonManager.Instance.LootItems;
+            foreach (var entry in cargo)
+            {
+                var g = FindGatherer(entry);
+                if (g == null || g.propulsionFuel != entry.Propulsion || g.jumpFuel != entry.Jump ||
+                    g.LootItems.Count != entry.Scrap.Length) return false;
+                for (int i = 0; i < entry.Scrap.Length; i++)
+                {
+                    int index = entry.Scrap[i];
+                    var item = g.LootItems[i];
+                    if (item == null || (index < 0 ? Provenance(item) != -1 - index :
+                        piles == null || index >= piles.Length || piles[index] != item)) return false;
+                }
+            }
+            return true;
+        }
+
         public void Apply()
         {
             var dungeon = DungeonManager.Instance;
@@ -200,10 +227,8 @@ namespace CoopPlay
             }
             foreach (var entry in cargo)
             {
-                var drone = World.FindDrone(entry.Drone)?.Native ??
-                    CollectorFrame.Current?.collectedFleetDrones?.Find(d => d != null && d.DroneNumber == entry.Drone);
-                var list = drone?.Upgrades;
-                if (list == null || list.Count <= entry.Slot || !(list[entry.Slot] is GathererUpgrade g)) continue;
+                var g = FindGatherer(entry);
+                if (g == null) continue;
                 g.propulsionFuel = entry.Propulsion;
                 g.jumpFuel = entry.Jump;
                 var stored = g.LootItems;

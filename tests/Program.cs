@@ -475,7 +475,7 @@ for (int i = 0; i < 300 && !join.Joined; i++)
 Check(join.Joined && !join.Locked && join.Count == 2, "Open lobby failed");
 Console.WriteLine("Open lobby passed.");
 
-foreach (int version in new[] { 9, 15, 16, 17 })
+foreach (int version in new[] { 9, 15, 16, 17, 18 })
 {
     using var legacy = new TcpListener(IPAddress.Loopback, 0);
     legacy.Start();

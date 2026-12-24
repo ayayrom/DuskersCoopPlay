@@ -41,6 +41,17 @@ static class PilotTests
         foreach (var item in notices)
             Check(item.Event.Describe(names) == WorldEvent.Read(reader).Describe(names), "Event round trip");
 
+        var recovered = new PilotTable((slot, msg) => notices.Add((slot, msg)));
+        recovered.Restore(mirror, names, 1 << 2);
+        Check(recovered.Owner(2) == 0 && recovered.Assignment(3) == 2 && recovered.Position(2, 1) == 3 &&
+            !recovered.PermitsOrder(0, 2, lease), "Pilot lease or queue after promotion");
+        recovered.Restore(mirror, [null, "Cy", "Alex", null], 1 << 2);
+        Check(recovered.Owner(2) == 2 && recovered.Position(2, 1) == 1, "Offline pilots retained");
+        recovered.Leave(2);
+        Check(recovered.Owner(2) == 1, "Recovered handoff");
+        recovered.Restore(mirror, names, 0);
+        Check(recovered.Owner(2) == -1 && recovered.Assignment(2) == 0, "Missing drone retained a pilot");
+
         View(0, 0);
         Check(seats.Owner(2) == 2 && notices.Last().Event.Describe(names) == "Drone 2 control acquired.", "Schematic handoff");
         Check(!seats.Request(2, 2, PilotRequest.Drive, lease), "Stale pre-transfer input");

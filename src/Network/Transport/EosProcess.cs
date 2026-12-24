@@ -108,7 +108,7 @@ namespace CoopPlay
                         var frame = EosPipe.Read(reader);
                         lock (gate)
                         {
-                            if (inbound.Count >= Limit) throw new IOException("EOS receive queue overflow.");
+                            if (inbound.Count >= RelayTransport.MaxQueuedFragments) throw new IOException("EOS receive queue overflow.");
                             inbound.Enqueue(frame);
                         }
                     }

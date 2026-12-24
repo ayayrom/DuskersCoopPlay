@@ -26,7 +26,7 @@ namespace CoopPlay
         static readonly FieldInfo origin = AccessTools.Field(typeof(AreaSensorUpgrade), "prevPosition");
 
         int device, pumped, cells;
-        bool approaching, collecting, wasActive;
+        bool approaching, collecting, wasActive, pickup, gatherAll;
         int[] monitored, failed;
 
         static void WriteList(BinaryWriter w, List<Room> rooms)
@@ -69,6 +69,9 @@ namespace CoopPlay
                     w.Write((bool)gathering.GetValue(item));
                     w.Write((int)propulsion.GetValue(item));
                     w.Write((int)jumps.GetValue(item));
+                    var command = (ExecutedCommand)gatherCommand.GetValue(item);
+                    w.Write(command?.Command?.CommandNameLower == "pickup");
+                    w.Write(command?.Arguments?.Contains("all") == true);
                     break;
                 case DroneUpgradeType.AreaSensor:
                     w.Write((bool)undocked.GetValue(item));
@@ -92,6 +95,8 @@ namespace CoopPlay
                     collecting = r.ReadBoolean();
                     pumped = r.Range(0, 10000);
                     cells = r.Range(0, 10000);
+                    pickup = r.ReadBoolean();
+                    gatherAll = r.ReadBoolean();
                     break;
                 case DroneUpgradeType.AreaSensor:
                     wasActive = r.ReadBoolean();
@@ -138,9 +143,18 @@ namespace CoopPlay
                     gathering.SetValue(item, collecting);
                     propulsion.SetValue(item, pumped);
                     jumps.SetValue(item, cells);
-                    if (item.drone != null && item.drone.isGatheringLoot && gatherCommand.GetValue(item) == null)
-                        gatherCommand.SetValue(item, new ExecutedCommand(new CommandDefinition("gather", ""),
-                            new List<string>(), new List<int>(), "gather"));
+                    // A running gather can continue after reaching its first pile.
+                    // Restore only the native verb and option, without dispatching it.
+                    var command = (ExecutedCommand)gatherCommand.GetValue(item);
+                    string verb = pickup ? "pickup" : "gather";
+                    if (item.drone != null && item.drone.isGatheringLoot &&
+                        (command?.Command?.CommandNameLower != verb || (command?.Arguments?.Contains("all") == true) != gatherAll))
+                    {
+                        var args = new List<string>();
+                        if (gatherAll) args.Add("all");
+                        gatherCommand.SetValue(item, new ExecutedCommand(new CommandDefinition(verb, ""),
+                            args, new List<int>(), verb + (gatherAll ? " all" : "")));
+                    }
                     break;
                 case DroneUpgradeType.AreaSensor:
                     undocked.SetValue(item, wasActive);

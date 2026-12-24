@@ -13,7 +13,7 @@ namespace CoopPlay
         int applied, missedEvents;
         string reportedMapIssue;
         float nextRequest, nextAudit;
-        byte[] savedFleet, savedProgress;
+        byte[] savedFleet, savedProgress, savedMods;
         public int Divergences { get; private set; }
         public string Reason { get; private set; }
 
@@ -23,7 +23,7 @@ namespace CoopPlay
         {
             previous = null;
             applied = missedEvents = Divergences = 0;
-            savedFleet = savedProgress = null;
+            savedFleet = savedProgress = savedMods = null;
             reportedMapIssue = null;
             nextRequest = nextAudit = 0;
             Reason = null;
@@ -48,6 +48,7 @@ namespace CoopPlay
             reportedMapIssue = null;
             savedFleet = FleetFrame.Capture(player);
             savedProgress = Progress();
+            savedMods = Multiplayer.CaptureState();
             nextAudit = Time.realtimeSinceStartup + 1;
         }
 
@@ -57,7 +58,8 @@ namespace CoopPlay
             if (savedFleet == null || !replacing && now < nextAudit || !game.AllReady || Travel.IsMoving) return;
             nextAudit = now + 1;
             string issue = !Protocol.Matches(FleetFrame.Capture(player), savedFleet) ? "Fleet mismatch" :
-                !Protocol.Matches(Progress(), savedProgress) ? "Chart or objective mismatch" : null;
+                !Protocol.Matches(Progress(), savedProgress) ? "Chart or objective mismatch" :
+                !Protocol.Matches(Multiplayer.CaptureState(), savedMods) ? "Shared mod state mismatch" : null;
             if (issue == null) return;
             if (!replacing)
             {
@@ -74,7 +76,7 @@ namespace CoopPlay
         {
             bool full = game.FullUpdates != applied;
             applied = game.FullUpdates;
-            savedFleet = savedProgress = null;
+            savedFleet = savedProgress = savedMods = null;
             reportedMapIssue = null;
             var reference = previous;
             previous = frame;
@@ -83,7 +85,8 @@ namespace CoopPlay
             foreach (var drone in reference.Drones)
                 if (!drone.Matches(OrderSyntax.Find(drone.Number))) return Repair(game, "Drone " + drone.Number);
             foreach (var enemy in reference.Enemies)
-                if (sync.Enemies.Find(enemy.Id) == null) return Repair(game, "Enemy " + enemy.Id);
+                if (!enemy.Matches(sync.Enemies)) return Repair(game, "Enemy " + enemy.Id);
+            if (!reference.Salvage.MatchesCargo()) return Repair(game, "Gathered cargo");
             if (Deployables.All.Length < reference.Drops.Length) return Repair(game, "Deployed equipment");
             for (int i = 0; i < rooms.Length; i++)
                 if (!reference.Rooms[i].Matches(rooms[i])) return Repair(game, "Room " + rooms[i].Label);

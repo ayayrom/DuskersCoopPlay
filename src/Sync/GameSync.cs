@@ -373,6 +373,14 @@ namespace CoopPlay
             }
             else if (pausedHere && (!MissionControl.IsPaused || MissionControl.Resume().Succeeded))
                 pausedHere = false;
+            RefreshAvailable();
+            if (!mission.HasStarted && (MissionLog.Reading || GlobalSettings.ShowingGameOverlayWindow)) return;
+            game.Ready();
+            if (game.AllReady && !mission.HasStarted) MissionControl.Start(true);
+        }
+
+        void RefreshAvailable()
+        {
             int mask = 0;
             foreach (var drone in DroneManager.Instance.dronesList)
                 if (drone != null && !drone.IsDead && !drone.IsInSpace && drone.DroneNumber >= 1 &&
@@ -380,9 +388,6 @@ namespace CoopPlay
             for (int d = 1; d <= PilotTable.Drones; d++)
                 if ((mask & 1 << d) == 0) game.Pilots.Disable(d);
             game.Available = mask;
-            if (!mission.HasStarted && (MissionLog.Reading || GlobalSettings.ShowingGameOverlayWindow)) return;
-            game.Ready();
-            if (game.AllReady && !mission.HasStarted) MissionControl.Start(true);
         }
 
         public void Update(ModContext mod)
@@ -714,6 +719,7 @@ namespace CoopPlay
             if (!mission.HasStarted)
             {
                 if (!frame.Started || !game.AllReady || !MissionControl.Start(true).Succeeded) return;
+                FollowPilot();
             }
             if (frame.Paused && !MissionControl.IsPaused) pausedHere = MissionControl.Pause().Succeeded;
             if (!frame.Paused && pausedHere && MissionControl.Resume().Succeeded) pausedHere = false;

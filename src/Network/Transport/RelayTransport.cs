@@ -25,6 +25,7 @@ namespace CoopPlay
     internal sealed class RelayTransport : ITransport
     {
         const int Header = 8, PacketSize = 1100;
+        internal const int MaxQueuedFragments = 2 * Protocol.MaxPacket / (PacketSize - Header);
         readonly IRelay relay;
         bool host;
         string owner;
@@ -135,7 +136,7 @@ namespace CoopPlay
             public void Append(int sequence, byte[] packet, int length)
             {
                 if (Failed || sequence != ++received || length <= Header ||
-                    queued + length > 2 * Protocol.MaxWorld || queue.Count >= 2048)
+                    queued + length > 2 * Protocol.MaxPacket || queue.Count >= MaxQueuedFragments)
                 {
                     Failed = true;
                     return;

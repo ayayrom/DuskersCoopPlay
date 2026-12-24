@@ -9,10 +9,14 @@ namespace CoopPlay
 
     internal static class Protocol
     {
-        public const int Version = 18;
+        public const int Version = 19;
         public const int MaxMissionData = 128 * 1024;
         public const int MaxExitData = 256 * 1024;
         public const int MaxWorld = 1024 * 1024;
+        // A full update can carry a world, campaign, boarding checkpoint,
+        // mission history or exit manifest, events, roster and chat together.
+        public const int MaxPacket = MaxWorld + MaxWorld / 2 + MaxWorld / 8 +
+            MaxExitData + MaxWorld / 8 + 512 * 1024;
         static readonly Encoding Utf8 = new UTF8Encoding(false, true);
 
         public static int Range(this BinaryReader reader, int min, int max = int.MaxValue)
@@ -273,7 +277,7 @@ namespace CoopPlay
         {
             Link = link;
             writer = new BinaryWriter(output);
-            limit = guest ? Protocol.MaxWorld : 2048;
+            limit = guest ? Protocol.MaxPacket : 2048;
             Deadline = now + 20;
         }
 
@@ -285,7 +289,7 @@ namespace CoopPlay
             writer.Write(0);
             writer.Write((byte)type);
             payload(writer);
-            if (output.Length > Protocol.MaxWorld + 4) throw new InvalidOperationException("Session packet too large.");
+            if (output.Length > Protocol.MaxPacket + 4) throw new InvalidOperationException("Session packet too large.");
             output.Position = 0;
             writer.Write((int)output.Length - 4);
             length = (int)output.Length;

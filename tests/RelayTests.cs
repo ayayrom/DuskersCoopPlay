@@ -162,6 +162,24 @@ internal static class RelayTests
         Check(!host.CanLaunch);
         guest.ConfirmFleet(guest.FleetRevision);
         Pump(() => host.CanLaunch);
+        // A late full update must fit even when all independent sections are full.
+        var world = new byte[Protocol.MaxWorld];
+        new Random(37).NextBytes(world);
+        host.SetSnapshot(snapshot);
+        host.SetCheckpoint(new byte[Protocol.MaxWorld / 8]);
+        host.Begin(Stage.Mission, 4);
+        host.MissionData = new byte[Protocol.MaxMissionData];
+        for (int i = 0; i < 500 && guest.Stage != Stage.Mission; i++)
+        {
+            now += .02f;
+            host.Tick(now, () => default, w => w.Write(world), null);
+            guest.Tick(now, () => default, null, r => {
+                if (guest.Stage == Stage.Mission) Check(world.SequenceEqual(r.ReadBytes(world.Length)));
+                else Check(r.ReadInt32() == 73);
+            });
+        }
+        Check(guest.Stage == Stage.Mission && guest.RestoreCampaign.SequenceEqual(snapshot) &&
+            guest.RestoreFrame.Length == Protocol.MaxWorld / 8 && guest.MissionData.SequenceEqual(host.MissionData));
         b.Fail = true;
         try { Tick(); throw new Exception("Relay failure ignored."); }
         catch (IOException ex) when (ex.Message == "No relay") { }

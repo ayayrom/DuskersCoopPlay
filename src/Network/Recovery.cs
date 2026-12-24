@@ -19,6 +19,7 @@ namespace CoopPlay
         internal byte[] RestoreCampaign { get; private set; }
         byte[] digest;
         internal int Checkpoint { get; private set; }
+        int recoveryVersion;
         internal event Action OwnershipChanged;
         string authority;
         int expected;
@@ -58,6 +59,8 @@ namespace CoopPlay
             Generation++;
             HostSlot = successor;
             Hosting = successor == Slot;
+            inheritedChat = chatId;
+            replaceHistory = !Hosting;
             expected = 0;
             for (int i = 0; i < Players.Length; i++)
             {
@@ -73,14 +76,17 @@ namespace CoopPlay
             key = null;
             bool restartLaunch = Finalizing;
             MissionData = null;
-            Checkpoint = 0;
+            Checkpoint = recoveryVersion = 0;
+            if (pending != null) FleetNotice = "Host changed before your fleet edit was confirmed. Check the loadout.";
             readyMask = appliedTick = lastEvent = sequence = transaction = confirmedRevision = 0;
             Finalizing = Launching = ready = requested = StableMap = ApplyingSnapshot = false;
             pending = null;
             sending = null;
             orders.Clear();
             ResetPause();
-            Pilots.Reset();
+            interruptedPilots = Hosting && Stage == Stage.Mission ? Pilots : null;
+            Pilots = new PilotTable(Notify);
+            resumeTick = 0;
             Array.Clear(Views, 0, Views.Length);
             InterruptedMission = Stage == Stage.Mission ? Epoch : Stage == Stage.Exiting ? Epoch - 1 : -1;
             RestartMission = Stage == Stage.Mission || Stage == Stage.Exiting || Stage == Stage.Boarding && restartLaunch;
@@ -98,6 +104,14 @@ namespace CoopPlay
                 Views[Slot] = Stage == Stage.Boarding ? CrewView.Boarding : CrewView.System;
             }
             OwnershipChanged?.Invoke();
+        }
+
+        internal void ResumePilots()
+        {
+            if (interruptedPilots == null) return;
+            Pilots.Restore(interruptedPilots, Players, Available);
+            interruptedPilots = null;
+            resumeTick = TickNumber + 1;
         }
 
         internal void Restored()
@@ -118,8 +132,7 @@ namespace CoopPlay
                 w.Text(state?.Identity);
                 if (state == null) continue;
                 w.Text(state.Name);
-                w.Write(state.Transaction);
-                w.Write(state.Accepted);
+                WriteEditResult(w, state);
             }
             w.Size(removed.Count, 1024);
             foreach (string id in removed) w.Text(id);
@@ -200,6 +213,7 @@ namespace CoopPlay
             digest = r.ReadBytes(32);
             VerifyCheckpoint(campaign, RestoreFrame, digest);
             RestoreCampaign = campaign;
+            recoveryVersion = Checkpoint;
         }
     }
 }

@@ -30,6 +30,39 @@ namespace CoopPlay
         public int Revision(int drone) => seats[drone].Revision;
         public int Position(int drone, int slot) => seats[drone].Waiting.IndexOf(slot) + 1;
 
+        internal int Assignment(int slot)
+        {
+            for (int d = 1; d <= Drones; d++)
+                if (Owner(d) == slot || Position(d, slot) > 0) return d;
+            return 0;
+        }
+
+        // Rebuild the host-only view index, keeping queue order but never
+        // carrying an input lease across an authority change.
+        internal void Restore(PilotTable prior, string[] players, int available)
+        {
+            Reset();
+            for (int d = 1; d <= Drones; d++)
+            {
+                var old = prior.seats[d];
+                var seat = seats[d];
+                seat.Revision = old.Revision + 1;
+                if ((available & 1 << d) == 0) continue;
+                if (old.Pilot >= 0 && players[old.Pilot] != null)
+                {
+                    seat.Pilot = old.Pilot;
+                    view[old.Pilot] = d;
+                }
+                foreach (int slot in old.Waiting)
+                {
+                    if (players[slot] == null) continue;
+                    view[slot] = d;
+                    if (seat.Pilot < 0) seat.Pilot = slot;
+                    else seat.Waiting.Add(slot);
+                }
+            }
+        }
+
         public void Reset()
         {
             Array.Clear(view, 0, view.Length);

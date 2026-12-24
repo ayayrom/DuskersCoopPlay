@@ -11,7 +11,7 @@ namespace CoopPlay
         // restores a pilot assignment, and old input numbers cannot be replayed.
         sealed class PlayerState
         {
-            public int Transaction, Confirmed, Checkpoint;
+            public int Transaction, Confirmed, Checkpoint, RecoveryVersion, EditVersion;
             public bool Accepted;
             public string Name, Identity;
             public byte[] Key;
@@ -60,7 +60,9 @@ namespace CoopPlay
         int frames;
         public bool Hosting { get; private set; }
         public readonly string[] Players = new string[PilotTable.Slots];
-        public readonly PilotTable Pilots;
+        public PilotTable Pilots { get; private set; }
+        PilotTable interruptedPilots;
+        int resumeTick;
         public event Action<WorldEvent> Notification;
         public event Action<BinaryReader> ReceivedSnapshot;
         // Immutable for the lifetime of this revision. Per-peer tracking keeps a
@@ -157,6 +159,7 @@ namespace CoopPlay
             ready = false;
             nextWrite = 0;
             Available = 0;
+            resumeTick = 0;
             Pilots.Reset();
             LocalInput = new PilotInput();
             orders.Clear();
@@ -319,6 +322,7 @@ namespace CoopPlay
                 state.Latency = RoundTrip = Math.Max(0, now - sentAt[tick % sentAt.Length]);
             while (state.Pending.Count != 0 && state.Pending.Peek().Id <= ack) state.Pending.Dequeue();
             state.Checkpoint = r.Range(0, snapshotVersion);
+            state.RecoveryVersion = r.Range(0, state.Checkpoint);
             if (resync) { ResetStream(p); Resyncs++; }
             float reflected = r.Real(0, float.MaxValue);
             if (!Started && reflected > 0 && reflected <= now) state.Latency = now - reflected;
@@ -332,7 +336,9 @@ namespace CoopPlay
                 state.Stalled = false;
             }
             if (loaded && state.Checkpoint == snapshotVersion) readyMask |= 1 << p.Slot;
-            Submit(p.Slot, input, now);
+            // Input sent from the temporary boarding view must not release
+            // a recovered seat before its owner sees the restored mission.
+            if (applied >= resumeTick) Submit(p.Slot, input, now);
         }
 
         void ReceiveHost(Peer p, Packet type, BinaryReader r, Action<BinaryReader> receive)
@@ -679,6 +685,7 @@ namespace CoopPlay
                 sentAt[TickNumber % sentAt.Length] = now;
                 worldBuffer.SetLength(0);
                 publish(worldWriter);
+                if (worldBuffer.Length > Protocol.MaxWorld) throw new InvalidOperationException("World frame too large.");
                 // Each peer keeps its own last queued revision, including across skipped ticks.
                 world = worldBuffer.ToArray();
             }
@@ -705,6 +712,7 @@ namespace CoopPlay
                         w.Write(ready);
                         w.Write(requested);
                         w.Write(Checkpoint);
+                        w.Write(recoveryVersion);
                         w.Write(echo);
                         w.Write(sending != null);
                         if (sending != null) { w.Text(sending); sending = null; }

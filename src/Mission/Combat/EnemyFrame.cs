@@ -127,6 +127,16 @@ namespace CoopPlay
             return item;
         }
 
+        internal bool Matches(EnemySync enemies)
+        {
+            var enemy = enemies.Find(Id);
+            if (enemy == null || enemy.Id != Id || enemy.IsDead != Dead ||
+                Mathf.Abs(enemy.CurrentHitPoints - health) > 0.1f) return false;
+            if (Group == Id && enemy is SwarmEnemy member && swarmDecision != null &&
+                !swarmDecision.MatchesTarget(Brain(member.swarmManager), enemies)) return false;
+            return Dead || decision == null || decision.MatchesTarget(Brain(enemy), enemies);
+        }
+
         // Resolve references only after all spawns, removals and drops for this tick.
         public void ApplyTarget(EnemySync enemies, bool resume = false)
         {

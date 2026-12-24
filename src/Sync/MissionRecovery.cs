@@ -15,6 +15,7 @@ namespace CoopPlay
             internal MissionMemory Memory;
             internal string Title, Briefing;
             internal ExitManifest Exit;
+            internal bool ManualPause;
         }
 
         MissionCheckpoint accepted, resuming;
@@ -28,7 +29,8 @@ namespace CoopPlay
                 game.RestoreCampaign == null || memory == null || memory.Data != game.MissionData) return;
             accepted = new MissionCheckpoint {
                 Epoch = game.Epoch, Generation = game.Generation, Campaign = game.RestoreCampaign,
-                Boarding = game.RestoreFrame, Frame = frame, Memory = memory
+                Boarding = game.RestoreFrame, Frame = frame, Memory = memory,
+                ManualPause = frame.Paused && !game.Synchronizing
             };
         }
 
@@ -63,6 +65,12 @@ namespace CoopPlay
             accepted.Title = MissionLog.Title;
             accepted.Briefing = MissionLog.Briefing;
             return accepted;
+        }
+
+        void FollowPilot()
+        {
+            int drone = game.Pilots.Assignment(game.Slot);
+            if (drone != 0) Views.Switch(CameraMode.Drone, World.FindDrone(drone));
         }
 
         void ResumeMission(MissionSnapshot mission)
@@ -124,11 +132,18 @@ namespace CoopPlay
                     var drone = OrderSyntax.Find(state.Number);
                     if (drone != null) state.Route.ResumeCommand(drone);
                 }
+                RefreshAvailable();
+                game.ResumePilots();
+                FollowPilot();
+                // The previous authority's network pause has expired. A manual
+                // pause belongs to the crew and must survive until they resume.
+                if (resuming.ManualPause && !MissionControl.IsPaused && !MissionControl.Pause().Succeeded)
+                    throw new InvalidDataException("Could not restore the mission pause.");
                 resuming = null;
                 primed = false;
             }
             finally { following = false; }
-            game.Broadcast(new WorldEvent(EventKind.Console, message: "Mission recovered from the last synchronized update.") {
+            game.Broadcast(new WorldEvent(EventKind.Console, message: "Mission recovered. Check pending orders before reissuing them.") {
                 Severity = (byte)ConsoleMessageType.Healthy
             });
         }
