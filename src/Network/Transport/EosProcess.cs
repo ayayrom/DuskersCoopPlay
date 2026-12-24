@@ -46,8 +46,8 @@ namespace CoopPlay
             worker.Start();
         }
 
-        internal static EosProcess Preflight(string root, bool host, bool packaged) =>
-            new EosProcess(root, host, new string('A', 20), _ => packaged
+        internal static EosProcess Preflight(string root, bool host, bool packaged, string code) =>
+            new EosProcess(root, host, code, _ => packaged
                 ? throw new InvalidDataException("Missing packaged EOS game client.") : new string('a', 32), true);
 
         void Run(bool host, string code, string[] config, bool check)

@@ -1,6 +1,9 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Security.Cryptography;
+using System.Security.Principal;
+using System.Text;
 using System.Threading;
 using Epic.OnlineServices;
 using Epic.OnlineServices.Connect;
@@ -14,6 +17,7 @@ namespace CoopPlay
     internal sealed class EosSession : IDisposable
     {
         const string ChannelName = "CoopPlay9";
+        const string DuplicatePlayer = "This Windows account is already in this lobby. For two games on one PC, use LAN / Direct with 127.0.0.1.";
         readonly SocketId socket = new SocketId { SocketName = ChannelName };
         readonly List<ProductUserId> peers = new List<ProductUserId>();
         readonly HashSet<ProductUserId> members = new HashSet<ProductUserId>();
@@ -25,6 +29,7 @@ namespace CoopPlay
         LobbyInterface lobby;
         P2PInterface p2p;
         ProductUserId me, owner;
+        Mutex lobbySeat;
         SocketId source;
         string code, error;
         bool initialized, host, joined, closing, dirty, forced;
@@ -53,6 +58,16 @@ namespace CoopPlay
                 ClientCredentials = new ClientCredentials { ClientId = reader.ReadString(), ClientSecret = reader.ReadString() },
                 Flags = PlatformFlags.DisableOverlay
             };
+            // EOS Device ID follows the Windows user across game copies. Hold a
+            // named handle from before login until EOS has finished leaving.
+            if (OperatingSystem.IsWindows())
+            {
+                using var user = WindowsIdentity.GetCurrent();
+                var key = Encoding.UTF8.GetBytes($"{user.User.Value}/{options.DeploymentId}/{code}");
+                string name = "CoopPlay.Lobby." + Convert.ToHexString(SHA256.HashData(key));
+                lobbySeat = new Mutex(false, name, new NamedWaitHandleOptions { CurrentSessionOnly = false }, out bool first);
+                if (!first) throw new IOException(DuplicatePlayer);
+            }
             var init = new InitializeOptions { ProductName = "CoopPlay", ProductVersion = BuildVersion.Number };
             Require(PlatformInterface.Initialize(ref init), "Initialize EOS");
             initialized = true;
@@ -171,6 +186,13 @@ namespace CoopPlay
             {
                 var getOwner = new LobbyDetailsGetLobbyOwnerOptions();
                 var current = details.GetLobbyOwner(ref getOwner);
+                if (owner == null && !host && current == me)
+                {
+                    // An older host may not hold the local guard. Leaving as
+                    // its identity would remove the host from the lobby.
+                    joined = false;
+                    throw new IOException(DuplicatePlayer);
+                }
                 var count = new LobbyDetailsGetMemberCountOptions();
                 uint total = details.GetMemberCount(ref count);
                 var next = new HashSet<ProductUserId>();
@@ -179,7 +201,7 @@ namespace CoopPlay
                     var at = new LobbyDetailsGetMemberByIndexOptions { MemberIndex = i };
                     next.Add(details.GetMemberByIndex(ref at));
                 }
-                if (current == null || (owner == null && (current == me) != host) ||
+                if (current == null || (owner == null && host && current != me) ||
                     !next.Contains(me) || !next.Contains(current) || next.Contains(null) || next.Count != total)
                     throw new IOException("Lobby membership changed.");
                 owner = current;
@@ -209,9 +231,9 @@ namespace CoopPlay
             {
                 string identity = member.ToString();
                 if (string.IsNullOrEmpty(identity)) throw new IOException("Missing EOS identity.");
-                var bytes = System.Text.Encoding.UTF8.GetBytes(code + "/" + identity);
+                var bytes = Encoding.UTF8.GetBytes(code + "/" + identity);
                 writer.Write(peers.IndexOf(member) + 1);
-                writer.Write(Convert.ToBase64String(System.Security.Cryptography.SHA256.HashData(bytes)));
+                writer.Write(Convert.ToBase64String(SHA256.HashData(bytes)));
             }
         }
 
@@ -292,6 +314,7 @@ namespace CoopPlay
             }
             platform?.Release();
             if (initialized) PlatformInterface.Shutdown();
+            lobbySeat?.Dispose();
         }
     }
 }

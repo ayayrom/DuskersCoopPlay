@@ -23,6 +23,8 @@ The Windows ZIP for 0.12.1 and later includes everything needed for lobby codes.
 
 CoopPlay signs in automatically on each device. There’s no Epic account, configuration file or port forwarding to set up. **N** changes your name. For a password, everyone enters the same one with **W** before connecting.
 
+PCs on the same Wi-Fi can use a private code. Two copies running under the same Windows account on one PC share a player identity. To play together on one PC, switch both games to **LAN / Direct** and keep the default address `127.0.0.1`.
+
 ### LAN or private VPN
 
 LAN works independently of the online service. Use a trusted network because the connection is unencrypted.

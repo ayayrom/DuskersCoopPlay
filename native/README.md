@@ -12,7 +12,7 @@ dotnet publish eos -c Release --no-self-contained -o bin/Release/net35/CoopPlayE
 dotnet run -c Release --project tests/Integration/Runner -- --eos-check --no-steam --four
 ```
 
-The optional test uses isolated copies of Duskers and placeholder settings. It loads EOS, creates a platform, sets and reads back forced relays, and sends 257 full-size frames and a close message through each process pipe. It skips device creation and login. The players then exercise the ordinary LAN scenario.
+The optional test uses isolated copies of Duskers and placeholder settings. It loads EOS, creates a platform, sets and reads back forced relays, and sends 257 full-size frames and a close message through each host pipe. It checks that a second helper using the same Windows account and lobby code is rejected while the host keeps responding. It skips device creation and login. The players then exercise the ordinary LAN scenario.
 
 Install `bin/Release/net35/CoopPlay.dll` in `BepInEx/plugins/CoopPlay/`. Copy the entire published `CoopPlayEOS` directory beside `Duskers.exe`. Keep the helper outside BepInEx's plugin directory. Leave the storefront's own libraries in place. SDK sources and published binaries stay out of source control.
 

@@ -92,6 +92,12 @@ static void members(void)
         if (game.members[i] == game.me) local = 1;
     }
     EOS_LobbyDetails_Release(details);
+    if (!game.ready && !game.host && current == game.me) {
+        // This join reused the host's device identity. Never leave on its behalf.
+        game.joined = 0;
+        fail("Already in this lobby. On one computer use LAN / Direct with 127.0.0.1", EOS_AccessDenied);
+        return;
+    }
     if (!local || n > 4 || !current || (game.owner && current != game.owner) ||
         (current == game.me) != game.host) {
         fail("Lobby membership changed", EOS_AccessDenied);

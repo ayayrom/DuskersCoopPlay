@@ -9,6 +9,8 @@
 
 Private online is the default. No Epic account or separate configuration is required. The host presses **H**, then **P** to copy the lobby code. Guests press **J** and enter the code. Use **L** for LAN instead.
 
+For two games under one Windows account on the same PC, press **L** in both games and keep `127.0.0.1` and port `27835`. Press **F5** to host in one game and **F6** to join in the other.
+
 If the game reports missing or damaged online files, extract the entire `CoopPlayEOS/` folder from this ZIP beside `Duskers.exe`. CoopPlay uses the included game client automatically, even if a previous version left an empty settings file.
 
 Use `coop net` for connection information. See `COMMANDS.md` for orders and permissions. Back up your modded profile before upgrading.
