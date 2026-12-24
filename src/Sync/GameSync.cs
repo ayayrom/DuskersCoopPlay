@@ -45,7 +45,7 @@ namespace CoopPlay
         public bool Guest { get; private set; }
         static bool following { get => NavigationGuard.Applying; set => NavigationGuard.Applying = value; }
         IDisposable terminal, boarding, travel;
-        readonly GuestControls controls = new GuestControls();
+        internal readonly GuestControls controls = new GuestControls();
 
         Session game;
         IDisposable exit, loading, actions;

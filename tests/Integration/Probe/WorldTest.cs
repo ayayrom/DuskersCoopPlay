@@ -217,6 +217,7 @@ public sealed partial class Probe
                     foreach (var door in toggleDoors)
                     {
                         Ok(door.Rooms[0].Discover());
+                        Ok(door.Rooms[1].Discover());
                         if (door.Native.IsDead || door.IsWelded) Ok(door.Repair(door.MaxHealth));
                         if (door.IsDisconnected) Ok(door.Reconnect());
                         Ok(door.SetPower(true));
@@ -226,6 +227,7 @@ public sealed partial class Probe
                 break;
             case 17:
                 if (!AllObserved("doors-ready", DoorPattern(false))) return;
+                CheckCommandCoverage(toggleDoors[0]);
                 if (index == 1)
                 {
                     Issue("d2 d9999 d4", false);

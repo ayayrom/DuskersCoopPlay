@@ -15,10 +15,15 @@ public sealed partial class Probe
     int denied;
     bool sawRoute;
     float aliasTime;
+    Drone swapPartner;
 
     void AliasTest()
     {
         Check(Session != null && !Session.Reconnecting, "Disconnected during alias edit");
+        Check(denied == 0, "Alias order rejected at step " + step);
+        var one = World.FindDrone(1);
+        var two = World.FindDrone(2);
+        var three = World.FindDrone(3);
         const string alias = "mycheck=status";
         switch (step)
         {
@@ -88,8 +93,10 @@ public sealed partial class Probe
                 if (Host)
                 {
                     Ok(bay.SetPower(true));
-                    if (World.FindDrone(2).Upgrade(DroneUpgradeType.Generator) == null)
-                        Install(World.FindDrone(2).Native, 1, DroneUpgradeType.Generator);
+                    GameSaveFile.Save("WS_DIS_GEN", true);
+                    Fit(1, DroneUpgradeType.Gatherer, DroneUpgradeType.AreaSensor, DroneUpgradeType.StealthField);
+                    Fit(2, DroneUpgradeType.Generator, DroneUpgradeType.Shield);
+                    Fit(3, DroneUpgradeType.Tow, DroneUpgradeType.Scanner);
                 }
                 Next();
                 break;
@@ -105,7 +112,6 @@ public sealed partial class Probe
                 Next();
                 break;
             case 12:
-                Check(denied == 0, "An order from begin failed");
                 if (!AllObserved("begin", results.Count == 4 && bay.State == DoorState.Open &&
                     World.FindDrone(1).Room?.Native == entry.Native && World.FindDrone(2).Room?.Native == entry.Native &&
                     entry.Inlet.IsPowered && World.FindDrone(2).Upgrade(DroneUpgradeType.Generator).IsActivated)) return;
@@ -113,12 +119,103 @@ public sealed partial class Probe
                 Next();
                 break;
             case 13:
-                Check(denied == 0, "An order from roundtrip failed");
                 if (results.Count < 7 || World.FindDrone(1).Room?.Native != entry.Native) return;
                 Check(results.Count == 7 && results[4].Contains("navigate 1  to r1") &&
                     results[5].Contains("navigate 1  to " + entry.Label) && results[6].Contains("gather 1 list"),
                     "Parameterized alias ran out of order");
-                if (Together("roundtrip")) Finish("PASS");
+                if (!Together("roundtrip")) return;
+                if (index == 1) Issue("end");
+                Next();
+                break;
+            case 14:
+                if (!AllObserved("end", results.Count == 10 && one.Room?.IsBoardingVessel == true &&
+                    two.Room?.IsBoardingVessel == true && !one.Native.isMoving && !two.Native.isMoving)) return;
+                if (index == 1) Focus(1);
+                Next();
+                break;
+            case 15:
+                if (Session.Pilots.Owner(1) < 0 || !Together("swap-seat")) return;
+                if (index == 1)
+                {
+                    Issue("sw", false);
+                    var panel = DroneSwapUi2.Instance;
+                    Check(panel.IsVisible, "Guest swap window not visible");
+                    swapPartner = ((DroneSwapDroneInfoPanel[])AccessTools.Field(typeof(DroneSwapUi2), "_dronePanels")
+                        .GetValue(panel))[1].Drone;
+                    AccessTools.Method(typeof(DroneSwapUi2), "SwapSpecifiedSlots").Invoke(panel, new object[] { 1, 1 });
+                }
+                Next();
+                break;
+            case 16:
+                if (!AllObserved("panel-change", results.Count == 11 && one.Upgrade(DroneUpgradeType.AreaSensor) == null)) return;
+                if (index == 1)
+                {
+                    DroneManager.Instance.HideUpgradeSwapUI();
+                    Issue("swap " + swapPartner.DroneNumber + " motion " + one.Native.Upgrades[1].CommandValue);
+                }
+                Next();
+                break;
+            case 17:
+                if (results.Count != 12 || one.Upgrade(DroneUpgradeType.AreaSensor) == null) return;
+                if (index == 1) Focus(0);
+                Next();
+                break;
+            case 18:
+                if (Session.Pilots.Owner(1) >= 0 || !Together("unlocked")) return;
+                if (index == 1) Issue("st a1");
+                Next();
+                break;
+            case 19:
+                if (!AllObserved("stealth", results.Count == 15 && bay.State == DoorState.Closed &&
+                    one.Upgrade(DroneUpgradeType.StealthField).IsActivated)) return;
+                if (Host) Issue("a1; stealth 1 off");
+                Next();
+                break;
+            case 20:
+                if (results.Count != 17 || bay.State != DoorState.Open || !Together("open")) return;
+                if (index == 1) Issue("gen " + entry.Label);
+                Next();
+                break;
+            case 21:
+                if (!AllObserved("generator", results.Count == 19 && entry.Inlet.IsPowered)) return;
+                if (Host) Issue("see 1 " + entry.Label);
+                Next();
+                break;
+            case 22:
+                if (!AllObserved("motion", results.Count == 21 && one.Upgrade(DroneUpgradeType.AreaSensor).IsActivated)) return;
+                if (index == 1) Issue("navig 1 2 3");
+                Next();
+                break;
+            case 23:
+                if (results.Count != 23 || one.Room?.IsBoardingVessel != true || one.Native.isMoving ||
+                    two.Room?.IsBoardingVessel != true || two.Native.isMoving ||
+                    !Together("rendezvous")) return;
+                if (Host)
+                {
+                    Ok(entry.SetExplored(true));
+                    Ok(Loot.Place(entry, NavigationHelper.GetMainRoomWaypoint(entry.Native).transform.position, out _));
+                }
+                if (index == 1) Issue("ga " + entry.Label);
+                Next();
+                break;
+            case 24:
+                if (!AllObserved("gather", results.Count == 25 && one.Scrap > 0 && !one.Native.isGatheringLoot)) return;
+                if (Host)
+                {
+                    one.Native.MoveToPosition(NavigationHelper.GetMainRoomWaypoint(entry.Native).transform.position);
+                    Ok(one.Disable());
+                }
+                Next();
+                break;
+            case 25:
+                if (!one.Native.IsDead || !Together("disabled")) return;
+                if (index == 1) Issue("drag 3 " + entry.Label);
+                Next();
+                break;
+            case 26:
+                if (results.Count != 29 || one.Room?.IsBoardingVessel != true || three.Room?.IsBoardingVessel != true ||
+                    three.TowTarget != null || !Together("rescued")) return;
+                Finish("PASS");
                 break;
         }
     }

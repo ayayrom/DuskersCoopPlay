@@ -106,9 +106,9 @@ public sealed partial class Probe
                     Issue("sensor 1");
                     Issue("trap 1");
                     Issue("probe 1");
-                    Issue("lure 2");
-                    Issue("mine 2");
-                    Issue("stun 2");
+                    Issue("lure 2 drop");
+                    Issue("mine 2 drop");
+                    Issue("stun 2 drop");
                 }
                 Next();
                 break;
@@ -162,7 +162,7 @@ public sealed partial class Probe
                 {
                     Issue("sensor 1 pickup");
                     Issue("trap 1 pickup");
-                    Issue("lure 2 pickup");
+                    Issue("pickup 2 lure");
                     Issue("mine 2 pickup");
                     Issue("stun 2 pickup");
                 }
@@ -189,6 +189,16 @@ public sealed partial class Probe
                 if (devices.Length != 1 || sensor == null || probe != null || results.Count != 13) return;
                 if (!Together("devices-returned", string.Join("|", results.ToArray()))) return;
                 Log("Recovered trap, lure, mine, stun and probe. Sensor remained deployed.");
+                if (Host) Issue("trap 1 drop");
+                Next();
+                break;
+            case 16:
+                if (!AllObserved("last-trap", results.Count == 14 && bomb != null)) return;
+                if (index == 1) Issue("trap boom");
+                Next();
+                break;
+            case 17:
+                if (!AllObserved("detonated", results.Count == 15 && bomb == null)) return;
                 Finish("PASS");
                 break;
         }

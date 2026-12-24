@@ -1,6 +1,18 @@
 # CoopPlay — Multiplayer Progression Checklist
 
-### Development build (protocol 20)
+### Development build (protocol 21)
+
+Use CoopPlay 0.13.4 on every PC. Group transport carries the pilot revision
+for each passenger. Protocol 20 and earlier clients cannot join.
+
+- Host and guest routing checks cover all 38 native command groups. See
+  [command coverage](COMMANDS.md) for the forms tested during play.
+- The stock aliases and eight imported examples cover drone sequencing,
+  navigation, gathering, towing, security and the guest swap panel.
+- Multiple rooms can share doors, multiple drones can share a destination,
+  and a group transport uses a single native jump request.
+
+### Historical 0.13.3 development build (protocol 20)
 
 Use CoopPlay 0.13.3 on every PC. Protocol 20 carries drone sequence information
 and a door toggle order. Clients using protocol 19 or earlier cannot join.

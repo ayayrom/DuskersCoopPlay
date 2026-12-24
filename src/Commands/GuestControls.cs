@@ -47,6 +47,11 @@ namespace CoopPlay
             if (MissionControl.IsPaused) { command.Cancel("The mission is paused."); return; }
             if (orders.Count + requests.Count > 16) { command.Cancel("Wait for pending orders."); return; }
             var first = requests[0];
+            if (first.Command == Order.Swap && first.SourceSlot == 0)
+            {
+                command.Cancel(SwapOrders.Open(game, first));
+                return;
+            }
             if (first.Option == Option.Default && (first.Command == Order.Cannon || first.Command == Order.Overload ||
                 first.Command == Order.Solder || first.Command == Order.Destruct))
             {
@@ -66,17 +71,21 @@ namespace CoopPlay
                 return;
             }
             foreach (var request in requests)
-            {
-                var input = request;
-                input.Ship = Ship;
-                input.Chained = command.IsPartOfSequence;
-                input.RevisionCaptured = true;
-                input.OrderRevision = game.Pilots.Revision(input.OrderDrone);
-                if (input.Target > 0 && input.Target <= PilotTable.Drones)
-                    input.TargetRevision = game.Pilots.Revision(input.Target);
-                orders.Enqueue(input);
-            }
+                Enqueue(game, request, command.IsPartOfSequence);
             command.Cancel(game.Hosting ? "Order queued." : "Order sent to host.");
+        }
+
+        internal bool Enqueue(Session game, PilotInput input, bool chained = false)
+        {
+            if (orders.Count >= 16) return false;
+            input.Ship = Ship;
+            input.Chained = chained;
+            input.RevisionCaptured = true;
+            input.OrderRevision = game.Pilots.Revision(input.OrderDrone);
+            if (input.Target > 0 && input.Target <= PilotTable.Drones)
+                input.TargetRevision = game.Pilots.Revision(input.Target);
+            orders.Enqueue(input);
+            return true;
         }
     }
 }

@@ -42,6 +42,10 @@ void InstallProbe(string plugins, string build)
 
 string VanillaAliases(string root) => $"vanilla{Path.GetFileName(root)}=info\nsharedcheck=info\ncheckstatus=status\n" +
     "begin=open a1;navigate 1 2 a1; generator 2; status\n" +
+    "end=navigate 1 2 3 4 r1\ndrag=navigate $x $r; tow $x; navigate $x r1; tow $x\n" +
+    "st=open $d; close $d; stealth\nga=navigate 1 $r; gather all\n" +
+    "int=navigate $x $r; interface\ndef=defense\ngen=navigate 2 $r; generator 2;\n" +
+    "sw=swap\nsee=navigate $x $r; motion $x\n" +
     "roundtrip=navigate $x r1; navigate $x $r; gather $x list\n";
 
 void Prepare(string scratch)
@@ -50,7 +54,8 @@ void Prepare(string scratch)
     string profile = Path.Combine(scratch, "Duskers");
     Directory.CreateDirectory(profile);
     File.WriteAllText(Path.Combine(profile, "gamesave.txt"), "sentinel");
-    if (args.Contains("--aliases")) File.WriteAllText(Path.Combine(profile, "alias.txt"), VanillaAliases(scratch));
+    if (args.Contains("--aliases") || args.Contains("--security"))
+        File.WriteAllText(Path.Combine(profile, "alias.txt"), VanillaAliases(scratch));
 
     void Copy(string relative)
     {
@@ -208,7 +213,7 @@ void Play(string scenario, int seconds)
         foreach (string root in roots)
         {
             string profile = Path.Combine(root, "Duskers");
-            bool aliases = args.Contains("--aliases");
+            bool aliases = args.Contains("--aliases") || args.Contains("--security");
             if (File.ReadAllText(Path.Combine(profile, "gamesave.txt")) != "sentinel" ||
                 Directory.GetFileSystemEntries(profile).Length != (aliases ? 2 : 1) ||
                 aliases && File.ReadAllText(Path.Combine(profile, "alias.txt")) != VanillaAliases(root))

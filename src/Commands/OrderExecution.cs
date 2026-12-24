@@ -230,6 +230,7 @@ namespace CoopPlay
             if (!input.NeedsDrone)
             {
                 if (input.OrderDrone != 0 || input.Command == Order.None) return invalid;
+                if (input.Command == Order.Transport) return TransportOrders.Execute(input);
                 if (input.Command == Order.Open || input.Command == Order.Close || input.Command == Order.Toggle || input.Command == Order.Dock)
                     return DoorOrder(input);
                 return input.Command >= Order.Remote ? SystemOrder(input) : Security(input);
@@ -240,6 +241,7 @@ namespace CoopPlay
                 drone.Native.IsBeingSwapped || drone.Native.IsUnderShipControl || drone.Native.IsBeingTowed ||
                 drone.Native.isBeingPulledOut) return ActionResult.Reject("Drone unavailable.");
             var action = input.Option;
+            if (input.Command != Order.Gather && input.Command != Order.Pickup) drone.Native.isGatheringLoot = false;
             if (input.Command == Order.Stop)
                 return action == Option.Default ? drone.CancelMovement() : invalid;
             if (drone.Native.isPumpingFuel) return ActionResult.Reject("Drone gathering fuel.");
@@ -262,19 +264,20 @@ namespace CoopPlay
                     destination = target?.Label;
                 }
                 if (target == null) return invalid;
+                if (target.Native == drone.Room?.Native)
+                {
+                    response = "already in " + target.Label;
+                    return ActionResult.Success;
+                }
                 response = "to " + destination;
                 return drone.Navigate(target);
             }
             if (input.Command == Order.Swap || input.Command == Order.Loot) return Transfer(input, drone.Native);
-            if (input.Command == Order.Transport)
-            {
-                var destination = Room(input.Target);
-                return action == Option.Default && destination != null ? ShipSystems.Transport(drone, destination) : invalid;
-            }
             if (input.Command == Order.Destruct || input.Command == Order.Pickup)
             {
                 bool destruct = input.Command == Order.Destruct;
-                if (destruct ? action != Option.Confirm || input.Target < 1 || input.Target > 60 :
+                bool cancel = destruct && action == Option.Off && DroneFrame.DestructTime(drone.Native) > 0;
+                if (destruct ? !cancel && action != Option.Confirm || input.Target < 1 || input.Target > 60 :
                     action != Option.Default && action != Option.All) return invalid;
                 var name = destruct ? "destruct" : "pickup";
                 var args = new List<string>();
@@ -284,7 +287,7 @@ namespace CoopPlay
                 // with a second selector unless it targets a different drone.
                 var command = new ExecutedCommand(new CommandDefinition(name, "", "", ConsoleCommandTarget.Drone),
                     args, new List<int>(),
-                    name + " " + string.Join(" ", args.ToArray())) { RequestConfirmed = destruct };
+                    name + " " + string.Join(" ", args.ToArray())) { RequestConfirmed = destruct && !cancel };
                 drone.Native.ExecuteCommand(command, false);
                 return command.Handled ? ActionResult.Success : invalid;
             }
@@ -347,7 +350,13 @@ namespace CoopPlay
                     return Native(item, door.Native.LabelSimple);
                 case Order.Repair:
                     var choices = drone.RepairTargets;
-                    if (action == Option.List)
+                    if (action == Option.All && item is RepairUpgrade kit)
+                    {
+                        if (choices.Length == 0 || !string.IsNullOrEmpty(input.RepairId)) return invalid;
+                        if (choices.Length > kit.Quantity) return ActionResult.Reject("Not enough charges to repair all items.");
+                        return Native(item, "all");
+                    }
+                    if (action == Option.List || action == Option.Default && choices.Length > 1 && string.IsNullOrEmpty(input.RepairId))
                     {
                         response = string.Join(", ", Array.ConvertAll(choices, choice => choice.RepairId));
                         return ActionResult.Success;
@@ -361,8 +370,13 @@ namespace CoopPlay
                 default:
                     if (!(item is IDropperUpgrade) || drone.Room == null) return invalid;
                     if (action == Option.Pickup) return drone.Retrieve(type, out _);
-                    if (action == Option.Detonate && item is TrapUpgrade trap)
-                        return trap.Detonate(true) ? ActionResult.Success : ActionResult.Reject("No trap ready.");
+                    if (action == Option.Detonate && item is TrapUpgrade)
+                    {
+                        bool detonated = false;
+                        foreach (var gear in drone.Native.Upgrades)
+                            if (gear is TrapUpgrade trap) detonated |= trap.Detonate(false);
+                        return detonated ? ActionResult.Success : ActionResult.Reject("No trap ready.");
+                    }
                     if (action != Option.Default || item.CooldownTimer > 0) return invalid;
                     return drone.Deploy(type, out _);
             }

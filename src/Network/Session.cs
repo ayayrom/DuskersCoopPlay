@@ -585,7 +585,12 @@ namespace CoopPlay
         {
             if (!Hosting || Players[slot] == null || !AllReady || Synchronizing || input.Epoch != Epoch ||
                 input.Ship != Ship || Stage != Stage.Mission) return false;
-            if (input.NeedsDrone && !Pilots.PermitsOrder(slot, input.OrderDrone, input.OrderRevision) ||
+            bool forbidden = false;
+            if (input.Command == Order.Transport && input.PassengerRevisions != null)
+                for (int i = 0; i < PilotTable.Drones; i++)
+                    if (input.PassengerRevisions[i] >= 0 && !Pilots.PermitsOrder(slot, i + 1, input.PassengerRevisions[i]))
+                        forbidden = true;
+            if (forbidden || input.NeedsDrone && !Pilots.PermitsOrder(slot, input.OrderDrone, input.OrderRevision) ||
                 (input.Command == Order.Swap || input.Command == Order.Loot) && input.Target >= 1 &&
                 input.Target <= PilotTable.Drones && !Pilots.PermitsOrder(slot, input.Target, input.TargetRevision))
             {

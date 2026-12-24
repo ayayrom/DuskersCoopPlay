@@ -9,7 +9,7 @@ namespace CoopPlay
 
     internal static class Protocol
     {
-        public const int Version = 20;
+        public const int Version = 21;
         public const int MaxMissionData = 128 * 1024;
         public const int MaxExitData = 256 * 1024;
         public const int MaxWorld = 1024 * 1024;
@@ -355,11 +355,13 @@ namespace CoopPlay
         public int Target, OrderDrone, OrderRevision, TargetRevision, SourceSlot, TargetSlot;
         public Option Option;
         public int[] Route;
+        // A transporter fires once for the entire group. -1 means the slot stays behind.
+        public int[] PassengerRevisions;
         public string RepairId;
         public bool RevisionCaptured, Chained;
 
         public bool NeedsDrone => Command != Order.None && Command != Order.Open && Command != Order.Close &&
-            Command != Order.Toggle && Command != Order.Dock && Command != Order.Survey &&
+            Command != Order.Transport && Command != Order.Toggle && Command != Order.Dock && Command != Order.Survey &&
             Command != Order.ShipScan && Command != Order.Defense && Command < Order.Remote;
         public void Write(BinaryWriter w)
         {
@@ -379,6 +381,8 @@ namespace CoopPlay
             w.Write((byte)TargetSlot);
             w.Write((byte)Option);
             if (NeedsDrone) w.Write(Chained);
+            if (Command == Order.Transport && Option != Option.List)
+                for (int i = 0; i < PilotTable.Drones; i++) w.Write(PassengerRevisions?[i] ?? -1);
             if (Command == Order.Repair) w.Text(RepairId);
             if (Command == Order.Reroute)
             {
@@ -405,6 +409,11 @@ namespace CoopPlay
                 input.Buttons != 0 && input.Request != PilotRequest.Drive)
                 throw new InvalidDataException("Invalid controls.");
             if (input.NeedsDrone) input.Chained = r.ReadBoolean();
+            if (input.Command == Order.Transport && input.Option != Option.List)
+            {
+                input.PassengerRevisions = new int[PilotTable.Drones];
+                for (int i = 0; i < PilotTable.Drones; i++) input.PassengerRevisions[i] = r.Range(-1);
+            }
             if (input.Command == Order.Repair) input.RepairId = r.GameName(32);
             if (input.Command == Order.Reroute)
             {

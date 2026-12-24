@@ -73,12 +73,14 @@ foreach (var order in Enum.GetValues<Order>())
 {
     using var buffer = new MemoryStream();
     var original = new PilotInput { Sequence = 1, Ship = 22, Command = order, Target = 7,
+        PassengerRevisions = new[] { -1, 0, 1, 42 },
         Route = new[] { 1, -2, 256 }, RepairId = "d3", Chained = true };
     original.Write(new BinaryWriter(buffer));
     buffer.Position = 0;
     var copy = PilotInput.Read(new BinaryReader(buffer));
     Check(copy.Command == order && copy.Target == 7 && buffer.Position == buffer.Length &&
         copy.Chained == original.NeedsDrone && (order != Order.Reroute || copy.Route.SequenceEqual(original.Route)) &&
+        (order != Order.Transport || copy.PassengerRevisions.SequenceEqual(original.PassengerRevisions)) &&
         (order != Order.Repair || copy.RepairId == original.RepairId), "Order wire mismatch " + order);
     buffer.Position = 0;
     buffer.SetLength(buffer.Length - 1);
@@ -401,6 +403,9 @@ Check(!host.AllReady && owner.Slot == 1, "Reconnected guest bypassed loading bar
 owner.Ready();
 Pump(() => guests.All(g => g.AllReady && g.Pilots.Owner(2) == 2));
 Check(!host.CanApplyOrder(1, followUp), "Queued order survived a pilot handoff");
+var group = new PilotInput { Ship = host.Ship, Epoch = host.Epoch, Command = Order.Transport,
+    PassengerRevisions = new[] { -1, host.Pilots.Revision(2), -1, -1 } };
+Check(!host.CanApplyOrder(1, group) && host.CanApplyOrder(2, group), "Group jump ignored passenger ownership");
 Check(guests.All(g => events[g.Slot].Count(e => e.Message == "Delayed result") == 1),
     "Missing or duplicated delayed response after reconnect");
 int ticks = host.TickNumber;
@@ -483,7 +488,7 @@ for (int i = 0; i < 300 && !join.Joined; i++)
 Check(join.Joined && !join.Locked && join.Count == 2, "Open lobby failed");
 Console.WriteLine("Open lobby passed.");
 
-foreach (int version in new[] { 9, 15, 16, 17, 18, 19 })
+foreach (int version in new[] { 9, 15, 16, 17, 18, 19, 20 })
 {
     using var legacy = new TcpListener(IPAddress.Loopback, 0);
     legacy.Start();

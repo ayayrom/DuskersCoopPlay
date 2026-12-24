@@ -108,6 +108,11 @@ public sealed partial class Probe
                         Fit(1, DroneUpgradeType.Interface);
                         Fit(2, DroneUpgradeType.Pry);
                         Fit(3, DroneUpgradeType.Tow);
+                        // Unnumbered 'interface' needs exactly one provider in schematic view.
+                        foreach (var d in World.Drones)
+                            if (d.Number != 1)
+                                for (int i = 0; i < d.Native.Upgrades.Count; i++)
+                                    if (d.Native.Upgrades[i] is InterfaceUpgrade) d.Native.RemoveDroneUpgrade(i, false);
                         PlaceHardware(World.FindDrone(3).Native);
                     }
                     if (scenario == "abilities")
@@ -139,7 +144,7 @@ public sealed partial class Probe
                         "remote " + entry.Label + " on", "reroute " + entry.Label + " status",
                         "reroute " + entry.Label + " -" + gridRoom.Label, "reroute " + entry.Label + " +" + gridRoom.Label,
                         "remote " + entry.Label + " off", "teleport 2 " + isolated.Label, "scan 2",
-                        "trap 3", "pickup 3 all", "destruct 3 t60 confirm", "destruct 3 t60 confirm" });
+                        "trap 3 drop", "pickup 3 all", "destruct 3 t60 confirm", "destruct 3" });
                 }
                 else if (scenario == "legacy")
                 {
@@ -149,16 +154,18 @@ public sealed partial class Probe
                         mechanic.RepairTargets.Length < 2 || World.FindDrone(2).Upgrade(DroneUpgradeType.SwarmTurret) == null) return;
                     repairTarget = scanner.RepairId;
                     if (!Together("repair", repairTarget)) return;
-                    abilities.AddRange(new[] { "repair 1 list", "repair 1 " + repairTarget, "turret 2 on", "turret 2 off" });
+                    abilities.AddRange(new[] { "repair 1", "repair 1 " + repairTarget, "turret 2 on", "turret 2 off", "repair 1 all" });
                 }
                 else if (scenario == "security")
                 {
                     terminal = Devices.Terminals[0];
-                    gun = Devices.Defenses[0];
+                    gun = Array.Find(Devices.Defenses, d => d.Room.Native != terminal.Room.Native &&
+                        d.Room.Native != inner.Rooms[0].Native);
                     outer = Array.Find(World.Doors, d => d.IsAirlock && !d.IsDocked);
                     var hardware = DungeonManager.Instance.ShipUpgrades.Find(u => u != null &&
                         u.roomLocation == World.BoardingRoom.Native && u.ThisUpgrade?.UpgradeType == ShipUpgradeType.RemotePower);
-                    if (hardware == null || !hardware.CanBeTowed) return;
+                    if (hardware == null || !hardware.CanBeTowed || World.FindDrone(1).Upgrade(DroneUpgradeType.Interface) == null ||
+                        Array.Exists(World.Drones, d => d.Number != 1 && d.Upgrade(DroneUpgradeType.Interface) != null)) return;
                     if (Host)
                     {
                         Ok(terminal.Room.SetPower(true));
@@ -171,8 +178,8 @@ public sealed partial class Probe
                         pry.MoveToPosition(inner.Rooms[0].Center);
                         pry.CurrentRoom = inner.Rooms[0].Native;
                     }
-                    abilities.AddRange(new[] { "interface 1 on", "survey", "shipscan " + isolated.Label, "defense off",
-                        "tow 3 " + hardware.TowId, "tow 3 off", "pry 2 " + inner.Label, "dock " + outer.Label });
+                    abilities.AddRange(new[] { "int 1 " + terminal.Room.Label, "survey", "shipscan " + isolated.Label, "defense off",
+                        "tow 3 " + hardware.TowId, "tow 3 off", "pry 2 " + inner.Label, "dock " + outer.Label, "def" });
                 }
                 else if (scenario == "solder") abilities.Add("solder " + inner.Label + " confirm");
                 else if (scenario == "decontaminate")
@@ -190,7 +197,9 @@ public sealed partial class Probe
                     var destinations = ShipSystems.Destinations;
                     Check(destinations.Length > 1, "Missing transport receiver");
                     isolated = destinations[1];
-                    abilities.Add("transport 1 " + isolated.Label);
+                    abilities.Add("transport");
+                    abilities.Add("transport 1 2 " + isolated.Label);
+                    abilities.Add("transport all home");
                     step = 13;
                     return;
                 }
@@ -238,7 +247,8 @@ public sealed partial class Probe
             case 10:
                 int baseline = scenario == "abilities" && index == 1 ? (int)Order.Flag : 0;
                 Check(denied == baseline, "Rejected valid order " + abilities[tested]);
-                if (results.Count <= tested || !Together("order-" + tested, results[tested])) return;
+                int reply = scenario == "security" ? tested + 1 : tested; // int expands to navigate and interface.
+                if (results.Count <= reply || !Together("order-" + tested, results[reply])) return;
                 if (scenario == "abilities" && abilities[tested].StartsWith("reroute ") &&
                     !abilities[tested].EndsWith("status"))
                 {
@@ -254,6 +264,8 @@ public sealed partial class Probe
                     if (tested == 1 && !AllObserved("fixed", kit.Quantity == 1 &&
                         mechanic.Upgrade(DroneUpgradeType.Scanner).BrokenState == BrokenStateEnum.OK &&
                         mechanic.Upgrade(DroneUpgradeType.Generator).BrokenState == BrokenStateEnum.ErrorsDetected)) return;
+                    if (tested == 4 && !AllObserved("repaired-all", kit.Quantity == 0 &&
+                        mechanic.Upgrade(DroneUpgradeType.Generator).BrokenState == BrokenStateEnum.OK)) return;
                     if (tested >= 2 && !AllObserved("armed-" + tested, turret.isArmed() == (tested == 2))) return;
                 }
                 if (scenario == "abilities")
@@ -284,9 +296,12 @@ public sealed partial class Probe
                     if (tested == 4 && !AllObserved("towed", World.FindDrone(3).TowTarget != null)) return;
                     if (tested == 6 && !AllObserved("pried", inner.State == DoorState.Open)) return;
                     if (tested == 7 && !AllObserved("docked", outer.IsDocked)) return;
+                    if (tested == 8 && !AllObserved("armed", gun.Armed)) return;
                 }
                 if (scenario == "decontaminate" && !AllObserved("clean", !isolated.IsContaminated)) return;
-                if (scenario == "transport" && !AllObserved("jumped", World.FindDrone(1).Room?.IsBoardingVessel == false)) return;
+                if (scenario == "transport" && tested > 0 && !AllObserved("jumped-" + tested,
+                    World.FindDrone(1).Room?.IsBoardingVessel == (tested == 2) &&
+                    World.FindDrone(2).Room?.IsBoardingVessel == (tested == 2) && ShipSystems.TransportReady)) return;
                 if (++tested < abilities.Count)
                 {
                     if (index == 1) Issue(abilities[tested]);
@@ -297,7 +312,7 @@ public sealed partial class Probe
                 Log("Accepted " + tested + " shared orders and saw " + denied + " private rejections");
                 if (scenario == "abilities")
                 {
-                    if (index == 1) Issue("destruct 2 t3 confirm");
+                    if (index == 1) Issue("destruct 2 confirm");
                     step = 14;
                     return;
                 }
