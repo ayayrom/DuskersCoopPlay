@@ -18,7 +18,6 @@ namespace CoopPlay
         string disconnected;
         bool lan;
         string code = "";
-        readonly SteamInvites steam = new SteamInvites();
         string Setting(string name) => Config.Bind("EOS", name, "", "EOS game client configuration").Value;
         string playerName = "Operator", address = "127.0.0.1", port = "27835", password = "";
 
@@ -59,13 +58,12 @@ namespace CoopPlay
             {
                 if (menu.Kind != MenuKind.Main) return;
                 if (leftMenu && !reloading) ReturnToMenu();
-                steam.Register();
                 var key = menu.Uses(KeyCode.F9) ? KeyCode.F10 : KeyCode.F9;
                 menu.Add(mod, "[" + key + "] Online Play", key, OpenLobby, "Host or join a co-op campaign");
             });
         }
 
-        bool loadedInvite;
+        bool loadedLastLobby;
         static string LastLobby => Path.Combine(CampaignSlot.Root, "last-lobby.txt");
 
         void RememberLobby(bool load)
@@ -75,8 +73,8 @@ namespace CoopPlay
             {
                 if (load)
                 {
-                    if (loadedInvite || code.Length != 0 || !File.Exists(LastLobby)) return;
-                    loadedInvite = true;
+                    if (loadedLastLobby || code.Length != 0 || !File.Exists(LastLobby)) return;
+                    loadedLastLobby = true;
                     var lines = File.ReadAllLines(LastLobby);
                     if (lines.Length != 2 || JoinCode.Parse(lines[0]) == null) return;
                     playerName = Protocol.Name(lines[1]);
@@ -100,8 +98,10 @@ namespace CoopPlay
             new ConnectionMenu(this);
         }
 
-        Session Direct(bool hosting, int number, float now) =>
-            new Session(hosting, address, number, playerName, password, now);
+        IRelay CreateRelay(bool hosting, string lobbyCode) =>
+            Environment.OSVersion.Platform == PlatformID.Win32NT
+                ? (IRelay)new EosProcess(Paths.GameRootPath, hosting, lobbyCode, Setting)
+                : new EosNative(hosting, lobbyCode, Setting);
 
         void Connect(bool hosting)
         {
@@ -113,14 +113,13 @@ namespace CoopPlay
                 if (lan)
                 {
                     if (!int.TryParse(port, out int number)) throw new ArgumentException("Enter a valid TCP port.");
-                    session = Direct(hosting, number, now);
+                    session = new Session(hosting, address, number, playerName, password, now);
                 }
                 else
                 {
-                    code = hosting ? JoinCode.Generate() : JoinCode.Parse(code) ?? "";
-                    IRelay relay = Environment.OSVersion.Platform == PlatformID.Win32NT
-                        ? (IRelay)new EosProcess(Paths.GameRootPath, hosting, code, Setting)
-                        : new EosNative(hosting, code, Setting);
+                    code = hosting ? JoinCode.Generate() : JoinCode.Parse(code) ??
+                        throw new ArgumentException("Enter the 20-character lobby code.");
+                    var relay = CreateRelay(hosting, code);
                     session = new Session(hosting, new RelayTransport(hosting, relay, now), playerName, password, now);
                 }
                 session.OwnershipChanged += Reload;
@@ -183,7 +182,6 @@ namespace CoopPlay
         void OnDestroy()
         {
             Leave();
-            steam.Dispose();
             mod?.Dispose();
         }
 
@@ -230,15 +228,6 @@ namespace CoopPlay
             {
                 if (session != null && Simulation.Faulted)
                     throw new InvalidOperationException("Co-op simulation control failed. See the plugin log.");
-                if (session == null && !launched && GameMenus.Kind == MenuKind.Main && steam.Pending != null &&
-                    !Dialogs.Visible)
-                {
-                    lan = false;
-                    code = steam.Pending;
-                    steam.Pending = null;
-                    OpenLobby();
-                    return;
-                }
                 if (disconnected != null && GameMenus.Kind == MenuKind.Main)
                 {
                     string message = disconnected;

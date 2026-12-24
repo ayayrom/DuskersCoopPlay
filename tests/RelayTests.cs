@@ -39,8 +39,9 @@ internal static class RelayTests
     public static void Run()
     {
         string code = JoinCode.Generate();
-        Check(JoinCode.Invitation(["Duskers", "+coopplay", code.ToLowerInvariant()]) == code);
-        Check(JoinCode.Invitation(["+coopplay", "127.0.0.1"]) == null);
+        Check(JoinCode.Parse(" " + code.ToLowerInvariant() + " ") == code);
+        Check(JoinCode.Parse("127.0.0.1") == null);
+        Check(JoinCode.Parse(code[..19] + "Z") == null);
         Check(JoinCode.Parse(code + "0") == null);
         try { new EosNative(true, code, _ => ""); throw new Exception("Missing EOS configuration accepted."); }
         catch (IOException) { }
@@ -131,6 +132,6 @@ internal static class RelayTests
         b.Fail = true;
         try { Tick(); throw new Exception("Relay failure ignored."); }
         catch (IOException ex) when (ex.Message == "No relay") { }
-        Console.WriteLine("Relay fragmentation, back pressure, reconnect, fail-closed errors, invitation codes and fleet conflicts passed.");
+        Console.WriteLine("Relay fragmentation, back pressure, reconnect, fail-closed errors, lobby codes and fleet conflicts passed.");
     }
 }

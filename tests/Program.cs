@@ -120,7 +120,6 @@ using (var delta = new MemoryStream())
 }
 RelayTests.Run();
 RecoveryTests.Run();
-SteamTests.Run();
 using (var stream = new MemoryStream())
 using (var output = new BinaryWriter(stream))
 using (var input = new BinaryReader(stream))

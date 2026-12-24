@@ -65,14 +65,18 @@ public sealed partial class Probe
         public void Dispose() { }
     }
 
-    [HarmonyPatch(typeof(CoopPlay.Plugin), "Direct")]
+    [HarmonyPatch(typeof(CoopPlay.Plugin), "CreateRelay")]
     static class SimulatedLobby
     {
         internal static Probe current;
-        static bool Prefix(bool hosting, float now, ref Session __result)
+        internal static string Code;
+        static bool Prefix(bool hosting, string lobbyCode, ref IRelay __result)
         {
-            var transport = new RelayTransport(hosting, new TestRelay(current), now);
-            __result = new Session(hosting, transport, "Player " + current.index, "test-1234", now);
+            Check(hosting == current.Host && JoinCode.Parse(lobbyCode) == lobbyCode && lobbyCode != null,
+                "Invalid private lobby request");
+            if (!hosting) Check(lobbyCode == current.ReadMarker("code"), "Joined the wrong lobby");
+            Code = lobbyCode;
+            __result = new TestRelay(current);
             return false;
         }
     }

@@ -6,7 +6,7 @@ Start in [Plugin.Update](Plugin/Plugin.cs). Each frame, the host prepares game s
 | --- | --- |
 | [Plugin](Plugin/) | BepInEx entry point, lobby menus and plugin compatibility information |
 | [Network](Network/) | Session, packets, chat, pilot ownership, fleet edits and reconnects |
-| [Network/Transport](Network/Transport/) | LAN connections, relay transport, EOS helper communication and Steam invites |
+| [Network/Transport](Network/Transport/) | LAN connections, private lobby codes, relay transport and EOS helper communication |
 | [Sync](Sync/) | Host authority, world snapshots, reconciliation and mission recovery |
 | [Campaign](Campaign/) | Co-op saves, star chart, map navigation, supplies and story progress |
 | [Campaign/Fleet](Campaign/Fleet/) | Crew records, fleet snapshots, menus and transactions |

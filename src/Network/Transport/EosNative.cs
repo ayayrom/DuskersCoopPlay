@@ -6,7 +6,6 @@ namespace CoopPlay
 {
     internal static class JoinCode
     {
-        public const string Switch = "+coopplay";
         public static string Generate() => BitConverter.ToString(Protocol.Nonce(), 0, 10).Replace("-", "");
 
         public static string Parse(string value)
@@ -16,13 +15,6 @@ namespace CoopPlay
             foreach (char c in value)
                 if (!(c >= '0' && c <= '9' || c >= 'A' && c <= 'F')) return null;
             return value;
-        }
-
-        public static string Invitation(string[] args)
-        {
-            for (int i = 0; i + 1 < args.Length; i++)
-                if (args[i] == Switch) return Parse(args[i + 1]);
-            return null;
         }
     }
 

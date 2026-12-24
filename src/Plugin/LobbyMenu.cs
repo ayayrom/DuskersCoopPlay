@@ -60,7 +60,7 @@ namespace CoopPlay
                 Field("Pass[W]ord", KeyCode.W, "Optional lobby password", 48, () => Owner.password, s => Owner.password = s);
                 if (!Owner.lan)
                 {
-                    Row("[H] Host Game", KeyCode.H, "Create a private lobby. Invite friends from the lobby.", () => Owner.Connect(true));
+                    Row("[H] Host Game", KeyCode.H, "Create a private lobby and press P to copy its code.", () => Owner.Connect(true));
                     Row("[J] Join with Code   " + Owner.code, KeyCode.J, "Use the host's private lobby code.", () =>
                         Owner.Prompt("Private lobby code", Owner.code, 20, KeyCode.J, value =>
                         {
@@ -109,6 +109,7 @@ namespace CoopPlay
         sealed class LobbyMenu : OnlineMenu
         {
             DuskersMenuItem status;
+            bool lastOpen;
             DuskersMenuItem[] roster;
             string[] previous;
             int lastSlot = -1;
@@ -145,11 +146,8 @@ namespace CoopPlay
                 }
                 if (Owner.lan) Row(Owner.address + ":" + Owner.port, KeyCode.None, "");
                 else
-                {
                     Row("[P]rivate code    " + Owner.code, KeyCode.P,
                         "Copy the private lobby code to your clipboard.", Owner.CopyPrivateCode);
-                    if (Owner.steam.Available) InviteRows();
-                }
                 Row("Chat [F4]", KeyCode.F4, "Read recent messages or send a message.", Owner.OpenChat);
                 if (game.Hosting)
                 {
@@ -185,31 +183,11 @@ namespace CoopPlay
                 Refresh();
             }
 
-            void InviteRows()
-            {
-                var friends = Owner.steam.Friends();
-                if (friends.Count == 0) { Row("No online Steam friends", KeyCode.None, ""); return; }
-                int index = 0;
-                string Label() => "[T] Steam friend   " + friends[index].Key;
-                DuskersMenuItem row = null;
-                row = Row(Label(), KeyCode.T, "Select next online friend.", () =>
-                {
-                    index = (index + 1) % friends.Count;
-                    row.Label = Label();
-                });
-                Row("[I] Invite Steam Friend", KeyCode.I, "Send this friend the lobby code.", () =>
-                {
-                    if (!Owner.session.Connected) return;
-                    bool sent = Owner.steam.Invite(friends[index].Value, Owner.code);
-                    Screens.Notify(Owner.mod, sent ? "Invitation sent." : "Steam invitation failed.");
-                });
-            }
-
             public void Refresh()
             {
                 var game = Owner.session;
                 if (!game.Connected) return;
-                bool changed = lastSlot != game.Slot;
+                bool changed = lastSlot != game.Slot || lastOpen != game.Open;
                 for (int i = 0; i < roster.Length; i++)
                 {
                     var player = game.Players[i];
@@ -220,7 +198,8 @@ namespace CoopPlay
                     changed = true;
                 }
                 lastSlot = game.Slot;
-                if (changed) status.Label = (game.Locked ? "Password protected" : "Open") +
+                lastOpen = game.Open;
+                if (changed) status.Label = (!game.Open ? "Closed" : game.Locked ? "Password protected" : "Open") +
                     "   " + game.Count + "/" + roster.Length + (game.Hosting ? "" : "   Waiting for host");
             }
 

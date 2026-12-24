@@ -29,11 +29,11 @@ LAN works with the public ZIP. Use a trusted network because the connection is u
 Each player needs a private [Epic Online Services configuration file](INSTALL.md). The public ZIP doesn't include it.
 
 - **Host** — Press **H** to create the lobby, then **P** to copy the code. Share it privately with your crew.
-- **Guests** — Press **J** and enter the code.
+- **Guests** — Press **J** and enter the 20-character code.
 
 ## Start playing
 
-Once everyone appears in the lobby, the host presses **S** for a new campaign or **R** to resume the displayed save. Use **C** to switch saves.
+The host can close or reopen the lobby with **O**. Once everyone's in, press **S** for a new campaign or **R** to resume the displayed save. Use **C** to switch saves.
 
 - **Pilot a drone** by selecting it. If someone else is flying it, try moving to join the queue. Switch drones or enter schematic view to give up control.
 - **Chat** with **F4** in the lobby, on the map or during boarding. In a mission, type `say I found a generator`.

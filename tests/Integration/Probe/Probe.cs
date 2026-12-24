@@ -21,6 +21,8 @@ public sealed partial class Probe : BaseUnityPlugin
     float started;
     CoopPlay.Plugin plugin;
     bool Host => index == 0;
+    bool PrivateLobby => scenario == "migration" || scenario == "restart" || scenario == "loss" ||
+        scenario == "transfers" || MapLoss;
     bool Resume => scenario == "resume" || scenario == "return-gate" || scenario == "expedition";
     Session Session => NativePiloting.Game;
 
@@ -81,7 +83,7 @@ public sealed partial class Probe : BaseUnityPlugin
         hooks.PatchAll(typeof(ReadLog));
         hooks.PatchAll(typeof(SlowLoad));
         hooks.PatchAll(typeof(Errors));
-        if (scenario == "migration" || scenario == "restart" || scenario == "loss" || scenario == "transfers" || MapLoss)
+        if (PrivateLobby)
         {
             SimulatedLobby.current = this;
             if (scenario == "save-loss" && Host) hooks.PatchAll(typeof(SaveLoss));
@@ -286,23 +288,29 @@ public sealed partial class Probe : BaseUnityPlugin
                 Select(KeyCode.F9);
                 Check(GameMenus.Current.ActiveText == "Online Play", "Setup missing");
                 Check(Rows.Exists(row => row.Text?.underlyingMenuItem?.ShortcutKey == KeyCode.J), "Missing private play");
-                Select(KeyCode.L);
+                if (!PrivateLobby)
+                {
+                    Select(KeyCode.L);
+                    Edit(KeyCode.A, "127.0.0.1");
+                    Edit(KeyCode.P, port);
+                }
                 Edit(KeyCode.N, "Player " + index);
-                Edit(KeyCode.A, "127.0.0.1");
-                Edit(KeyCode.P, port);
                 Edit(KeyCode.W, "test-1234");
                 Next();
                 break;
             case 1:
                 if (!Host && !Seen("listening")) return;
                 if (scenario == "late" && index == count - 1 && !Seen("admit")) return;
-                Select(Host ? KeyCode.F5 : KeyCode.F6);
+                if (!PrivateLobby) Select(Host ? KeyCode.F5 : KeyCode.F6);
+                else if (Host) Select(KeyCode.H);
+                else Edit(KeyCode.J, ReadMarker("code").ToLowerInvariant());
                 Check(GameMenus.Current.ActiveText == (Host ? "Host Lobby" : "Join Lobby"), "Wrong lobby");
                 if (!Host) Check(Rows.Exists(row => row.Text?.underlyingMenuItem?.Label == "Connecting..."),
                     "Connection status missing");
-                if (scenario == "lobby")
+                if (PrivateLobby) CheckLobbyCode();
+                else if (scenario == "lobby")
                 {
-                    CheckLobbyCode();
+                    Check(!Rows.Exists(row => row.Text?.underlyingMenuItem?.ShortcutKey == KeyCode.P), "LAN copy action");
                     if (Host) AuditCommands();
                 }
                 if (Host) Mark("listening");
@@ -315,6 +323,13 @@ public sealed partial class Probe : BaseUnityPlugin
                 if (scenario == "late" && index == count - 1) { Next(); return; }
                 int initial = scenario == "late" ? count - 1 : count;
                 if (!text.Contains(initial + "/4")) return;
+                if (scenario == "lobby")
+                {
+                    if (Host && !Seen("closing")) { Select(KeyCode.O); Mark("closing"); }
+                    if (!AllObserved("closed", text.Contains("Closed"))) return;
+                    if (Host && !Seen("reopening")) { Select(KeyCode.O); Mark("reopening"); }
+                    if (!text.Contains("Password protected")) return;
+                }
                 Check(text.Contains("Password protected") && text.Contains("HOST") && text.Contains("YOU"), "Lobby status");
                 Check(text.Contains("[S]tart Game") == Host, "Start permissions");
                 Check(text.Contains("[R]esume") == (Host && Resume), "Resume permissions");

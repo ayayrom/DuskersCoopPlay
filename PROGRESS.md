@@ -27,6 +27,10 @@ campaign and mission frames. Older clients are rejected at login.
 
 #### Verification with isolated Windows game copies
 
+- With Steam bindings hidden, four players joined a password-protected LAN
+  lobby and saw it close and reopen. In the simulated online test, the host
+  copied a private code and three guests entered it through the join menu.
+  All four reached the same mission.
 - Host migration restored the active waypoint, queued stop, upgrade
   cooldown, hazard timer and a projectile that dealt damage exactly once.
 - A fresh guest joining beyond a gate now receives the nursery completion
@@ -35,8 +39,8 @@ campaign and mission frames. Older clients are rejected at login.
   with matching reports, survivors and supplies, including a return through
   the gate after the eighth ship.
 - The Windows EOS helper passed the offline preflight from 32-bit Unity.
-  Steam invitations, lobby migration and impaired connections use test
-  transports. Live cross-machine play still needs separate verification.
+  Lobby migration and impaired connections use test transports.
+  Live cross-machine play still needs separate verification.
 
 To reproduce the return trip in PowerShell, set the seed for a fresh test host.
 The second launch reads the saved host campaign. Omit `--four` for two players.
@@ -134,7 +138,7 @@ All games used isolated profiles on one PC. The LAN scenarios used loopback. The
 | Steam | Mixed four players | Unverified |
 | Epic | Mixed four players | Unverified |
 
-- [ ] Test separate PCs on LAN and separate internet connections, live forced EOS relay routing, device login, voluntary departure, interruption, owner reassignment and rejoining. Verify Steam invitations with the client open and closed. The offline helper and simulated invitation checks cannot verify these paths.
+- [ ] Test separate PCs on LAN and separate internet connections, live forced EOS relay routing, device login, private lobby codes, voluntary departure, interruption, owner reassignment and rejoining.
 - [ ] Review rendered effects, sound and controls across different hardware. Verify remaining native command variations, mod configurations and event permutations. Non-Windows transport remains unverified.
 **Recovery limit**
 

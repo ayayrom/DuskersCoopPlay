@@ -31,21 +31,13 @@ public sealed partial class Probe
 
     void CheckLobbyCode()
     {
-        Check(!Rows.Exists(row => row.Text?.underlyingMenuItem?.ShortcutKey == KeyCode.P), "LAN copy action");
         new Harmony("test.coopplay.clipboard").PatchAll(typeof(Clipboard));
         var mod = (ModContext)AccessTools.Field(typeof(CoopPlay.Plugin), "mod").GetValue(plugin);
         DialogRequest notice = null;
         Dialogs.Opening.Subscribe(mod, request => notice = request);
 
-        // Exercise both private lobby menus while keeping the test session on loopback.
         var lobby = GameMenus.Current;
-        var lan = AccessTools.Field(typeof(CoopPlay.Plugin), "lan");
-        var code = AccessTools.Field(typeof(CoopPlay.Plugin), "code");
-        string expected = JoinCode.Generate();
-        lan.SetValue(plugin, false);
-        code.SetValue(plugin, expected);
-        MenuPanelUI.Instance.Clear();
-        lobby.LoadMenu();
+        string expected = SimulatedLobby.Code;
         Check(Rows.Exists(row => row.Text?.underlyingMenuItem?.ShortcutKey == KeyCode.P &&
             row.Text.underlyingMenuItem.Label.Contains(expected)), "Private code missing");
         foreach (bool blocked in new[] { true, false })
@@ -60,10 +52,7 @@ public sealed partial class Probe
                 .Invoke(DialogUI.Instance, new object[] { ModalWindowResult.OK });
             Check(!Dialogs.Visible && GameMenus.Current == lobby, "Copy dialog left the lobby");
         }
-        lan.SetValue(plugin, true);
-        code.SetValue(plugin, "");
-        MenuPanelUI.Instance.Clear();
-        lobby.LoadMenu();
+        if (Host) Mark("code", Clipboard.Value);
         Log("Private lobby copy, failure, retry and OK passed");
     }
 }
