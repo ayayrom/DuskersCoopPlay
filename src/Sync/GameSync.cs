@@ -20,7 +20,16 @@ namespace CoopPlay
 
         public void Render()
         {
-            if (game.Stage == Stage.Mission && World.IsLoaded && GlobalSettings.MissionStarted) Motion.Render(game);
+            if (game.Stage != Stage.Mission || !World.IsLoaded || !GlobalSettings.MissionStarted) return;
+            if (Guest) Motion.Render(game);
+
+            // A room can finish appearing after the local player switches to the
+            // schematic. Hide only the drone view, leaving discovery and scans intact.
+            if (GlobalSettings.cameraMode != CameraMode.Schematic) return;
+            var manager = DroneManager.Instance;
+            if (manager.DroneCamera.gameObject.activeInHierarchy) manager.DeactivateDroneCamera();
+            foreach (var room in DungeonManager.Instance.rooms)
+                if (room != null && room.IsVisible) room.Hide();
         }
         CampaignSnapshot pendingFleet;
         byte[] published, history, fleetState;

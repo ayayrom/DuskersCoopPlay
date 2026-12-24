@@ -120,7 +120,7 @@ namespace CoopPlay
                 if (s.Target == null || instant || state.Dead || state.Space || error > 1.5f)
                 {
                     d.MoveToPosition(state.Position);
-                    d.SetRotation(Quaternion.Euler(0, 0, state.Angle));
+                    Rotate(d, state.Angle);
                     s.From = state.Position;
                     s.Angle = state.Angle;
                     interval = 0;
@@ -172,6 +172,15 @@ namespace CoopPlay
             }
         }
 
+        // SetRotation alone turns the name with the hull. Native steering
+        // detaches the label during turns, including while updates are paused.
+        static void Rotate(Drone drone, float angle)
+        {
+            drone.PreRotation();
+            try { drone.SetRotation(Quaternion.Euler(0, 0, angle)); }
+            finally { drone.PostRotation(); }
+        }
+
         // Remote frames blend over one sample interval. A local pilot uses native
         // collision-aware steering and is pulled back to the host's observed path.
         public void Render(Session game)
@@ -203,7 +212,7 @@ namespace CoopPlay
                     if (t < 1 && s.From != state.Position) Interpolations++;
                 }
                 d.MoveToPosition(point);
-                d.SetRotation(Quaternion.Euler(0, 0, angle));
+                Rotate(d, angle);
             }
         }
     }

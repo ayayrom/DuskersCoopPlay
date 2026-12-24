@@ -215,7 +215,7 @@ namespace CoopPlay
 
         void LateUpdate()
         {
-            if (!launched || !sync.Guest || session == null) return;
+            if (!launched || session == null) return;
             try { sync.Render(); }
             catch (Exception error) { ReportError(error); }
         }

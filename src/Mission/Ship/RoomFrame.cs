@@ -11,7 +11,8 @@ namespace CoopPlay
         [Flags]
         enum State
         {
-            Known = 1, Explored = 2, Visible = 4, Scanned = 8, OnMap = 16, Powered = 32,
+            // Reserve 0x04 for compatibility with frames carrying host camera visibility.
+            Known = 1, Explored = 2, Scanned = 8, OnMap = 16, Powered = 32,
             NoScanner = 64, NoMotion = 128, Vacuum = 256, Puncture = 512, LosingAir = 1024, RestoringAir = 2048,
             Warning = 4096, Filling = 8192, Radiation = 16384, Venting = 32768, Pending = 65536,
             Decontaminating = 131072, Possible = 262144, Likely = 524288, Boarding = 1048576,
@@ -48,7 +49,7 @@ namespace CoopPlay
             // Native validates membership in the current mission. Read the flags from
             // that room for this frame instead of repeating the scene lookup for each flag.
             var bits = (d.hasBeenDiscovered ? State.Known : 0) | (d.isExplored ? State.Explored : 0) |
-                (d.IsVisible ? State.Visible : 0) | (d.isScanned ? State.Scanned : 0) |
+                (d.isScanned ? State.Scanned : 0) |
                 (d.onSchematic ? State.OnMap : 0) | (d.isPowered ? State.Powered : 0) |
                 (d.scannerBroken ? State.NoScanner : 0) | (d.motionBroken ? State.NoMotion : 0) |
                 (d.IsDepressurized ? State.Vacuum : 0) | (d.IsPunctured ? State.Puncture : 0) |
@@ -106,9 +107,6 @@ namespace CoopPlay
                 if (d.isScanned != Has(State.Scanned)) Authority.Set(d, "isScanned", Has(State.Scanned));
                 d.RefreshCameraView();
             }
-            // A local drone camera must keep the geometry around its own pilot visible.
-            if (GlobalSettings.cameraMode == CameraMode.Schematic && d.IsVisible != Has(State.Visible))
-                room.SetVisible(Has(State.Visible));
             if (!string.IsNullOrEmpty(label) && d.LabelSimple != label)
             {
                 d.Label = d.LabelSimple = label;

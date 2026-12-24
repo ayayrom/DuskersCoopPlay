@@ -14,6 +14,7 @@ public sealed partial class Probe
     int[] pickupIds;
     int denied;
     bool sawRoute;
+    float aliasTime;
 
     void AliasTest()
     {
@@ -22,19 +23,31 @@ public sealed partial class Probe
         switch (step)
         {
             case 7:
+                // Keep another pilot turning while the host edits.
+                if (index == 1 && Views.Mode != CameraMode.Drone) Focus(1);
+                var pilot = Session.Pilots.Owner(1);
+                if (!AllObserved("piloting", pilot >= 0 && Session.Players[pilot] == "Player 1")) return;
                 if (index > 0 && !Seen("aliases", index - 1))
                 {
+                    if (index == 1) buttons = 4;
                     Check(!AliasUI.Instance.IsShowing, "Another player's editor opened here");
                     return;
                 }
+                buttons = 0;
                 if (!Terminal.Available || Controls.Focus != InputLayer.Mission) return;
                 using (File.Open(GameFileHelper.AliasFullPath(), FileMode.Open, FileAccess.Read, FileShare.None))
                     Check(Aliases.OpenEditor().Status == ActionStatus.Cancelled && !AliasUI.Instance.IsShowing &&
                         Terminal.Available, "Locked alias file trapped the terminal");
                 Ok(Aliases.OpenEditor());
+                aliasTime = MissionControl.Seconds;
+                angle = World.FindDrone(1).Native.transform.eulerAngles.z;
                 Next();
                 break;
             case 8:
+                if (Time.realtimeSinceStartup - started < 0.8f) return;
+                Check(!MissionControl.IsPaused && MissionControl.Seconds > aliasTime, "Alias editor froze mission time");
+                if (Host) Check(Mathf.Abs(Mathf.DeltaAngle(angle, World.FindDrone(1).Native.transform.eulerAngles.z)) > 5,
+                    "Host alias editor blocked guest steering");
                 var field = AliasUI.Instance.inputField;
                 Check(AliasUI.Instance.IsShowing && Controls.Focus == InputLayer.Text && !Terminal.Available,
                     "Alias editor did not capture input");

@@ -46,7 +46,13 @@ public sealed partial class Probe
                     r.Native != terminal.Room.Native && r.Native != gun.Room.Native && r.Native != pump.roomLocation &&
                     Array.TrueForAll(r.Doors, d => d.State == DoorState.Closed));
                 Check(isolated != null && inner != null && outer != null, "Missing mission fixture");
-                if (!Host)
+                // Simulate a drone camera and room still active after switching to the map.
+                if (Host)
+                {
+                    Views.DroneCamera.gameObject.SetActive(true);
+                    Ok(isolated.SetVisible(true));
+                }
+                else
                 {
                     Check(!inlet.SetPower(true).Succeeded && !inner.Open().Succeeded && !MissionControl.Pause().Succeeded &&
                         !drone.Damage(1).Succeeded && !isolated.Radiate("unauthorized").Succeeded, "Guest mutated world");
@@ -54,6 +60,8 @@ public sealed partial class Probe
                 Next();
                 break;
             case 8:
+                Check(Views.Mode == CameraMode.Schematic && !Views.DroneCamera.gameObject.activeInHierarchy &&
+                    !isolated.IsVisible, "Drone view leaked into the schematic");
                 if (!Together("devices", isolated.Label + "/" + inner.Label + "/" + outer.Label)) return;
                 if (Host)
                 {
@@ -79,6 +87,11 @@ public sealed partial class Probe
                     Ok(MissionControl.SetSpeed(0.75f));
                     Ok(MissionControl.SetTimer(123));
                     Ok(MissionControl.Pause());
+                    Focus(3);
+                    Ok(isolated.SetVisible(true));
+                    drone.Native.PreRotation();
+                    drone.Native.SetRotation(Quaternion.Euler(0, 0, 85));
+                    drone.Native.PostRotation();
                 }
                 Next();
                 break;
@@ -92,10 +105,15 @@ public sealed partial class Probe
                 Check(inner.State == DoorState.Open && outer.State == DoorState.Open, "Door or airlock closed");
                 Check(pump.hasBeenAccessedAtLeastOnce && pump.countJumpFuel == 2 && pump.countPropulsionFuel == 4, "Fuel");
                 Check(drone.Health < drone.MaxHealth, "Drone damage");
-                if (!Together("paused", drone.Health + "/" + MissionControl.Seconds + "/" + isolated.IsVisible)) return;
+                Check(isolated.IsVisible == Host, "Room visibility followed the wrong camera");
+                Check(Mathf.Abs(Mathf.DeltaAngle(85, drone.Native.transform.eulerAngles.z)) < 0.1f &&
+                    Mathf.Abs(Mathf.DeltaAngle(0, drone.Native.OverlayLabelObject.transform.eulerAngles.z)) < 0.1f,
+                    "Paused position correction rotated a drone name");
+                if (!Together("paused", drone.Health + "/" + MissionControl.Seconds)) return;
                 Log("Paused at " + MissionControl.Seconds + ", connected terminal, armed defense and powered doors");
                 if (Host)
                 {
+                    Focus(0);
                     Ok(MissionControl.Resume());
                     Ok(MissionControl.SetSpeed(1));
                     Ok(terminal.ControlDefense(gun, false));

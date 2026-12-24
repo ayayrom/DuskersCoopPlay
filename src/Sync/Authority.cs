@@ -23,6 +23,7 @@ namespace CoopPlay
         public static void Install(ModContext mod)
         {
             Simulation.Control(mod, Suspended, NativePiloting.Read);
+            mod.Patch(typeof(AliasInput));
             mod.Patch(typeof(CollectorFrame.Reclaim));
             mod.Patch(typeof(CollectorFrame.Report));
             mod.Patch(typeof(EnemySync.ObservedState));
