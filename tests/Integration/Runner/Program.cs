@@ -254,7 +254,7 @@ else
 {
     string[] scenarios = { "lobby", "mission", "travel", "fleet", "campaign", "motion", "queue", "world", "hazards", "systems", "chat", "legacy", "abilities", "security", "solder", "decontaminate", "overload", "transport", "late", "migration", "transfers", "restart", "loss", "save-loss", "travel-loss", "combat",
         "equipment", "galaxy", "ending", "offline", "impaired", "recovery", "catchup", "soak", "terminal",
-        "cameras", "solo-cameras" };
+        "cameras", "solo-cameras", "profile" };
     var chosen = scenarios.SingleOrDefault(name => args.Contains("--" + name)) ?? "lobby";
     Play(chosen, chosen == "soak" ? 3900 : chosen == "ending" ? 480 : chosen.EndsWith("cameras") ? 320 : 240);
 }

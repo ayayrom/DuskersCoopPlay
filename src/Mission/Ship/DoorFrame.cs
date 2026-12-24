@@ -15,24 +15,24 @@ namespace CoopPlay
         bool partiallyOpen, partiallyClosed, failing, opening, closing, disconnecting;
         float animation, retry, stun;
         int pass;
-        internal static readonly System.Reflection.FieldInfo Disconnecting = AccessTools.Field(typeof(Door), "isDisconnecting");
-        static readonly System.Reflection.FieldInfo animate = AccessTools.Field(typeof(Door), "timerAnimate");
-        static readonly System.Reflection.FieldInfo retryTime = AccessTools.Field(typeof(Door), "timerRetry");
-        static readonly System.Reflection.FieldInfo attempt = AccessTools.Field(typeof(Door), "pryAttemptPass");
+        static readonly AccessTools.FieldRef<Door, bool> Disconnecting = AccessTools.FieldRefAccess<Door, bool>("isDisconnecting");
+        static readonly AccessTools.FieldRef<Door, float> animate = AccessTools.FieldRefAccess<Door, float>("timerAnimate");
+        static readonly AccessTools.FieldRef<Door, float> retryTime = AccessTools.FieldRefAccess<Door, float>("timerRetry");
+        static readonly AccessTools.FieldRef<Door, int> attempt = AccessTools.FieldRefAccess<Door, int>("pryAttemptPass");
         static readonly System.Reflection.FieldInfo blink = AccessTools.Field(typeof(Door), "_blinkManager");
         static readonly System.Reflection.FieldInfo cameraBlink = AccessTools.Field(typeof(Door), "_blinkManagerDroneView");
 
         internal static bool Failing(Door d, out float delay)
         {
-            bool active = (bool)Disconnecting.GetValue(d);
-            delay = active ? (float)animate.GetValue(d) : 0;
+            bool active = Disconnecting(d);
+            delay = active ? animate(d) : 0;
             return active;
         }
-        static readonly System.Reflection.FieldInfo seal = AccessTools.Field(typeof(Door), "isBlinkingAirlockSeal");
+        static readonly AccessTools.FieldRef<Door, bool> seal = AccessTools.FieldRefAccess<Door, bool>("isBlinkingAirlockSeal");
         float health;
         Vector3 a, b;
-        static readonly System.Reflection.FieldInfo partialOpen = AccessTools.Field(typeof(Door), "isPartiallyOpen");
-        static readonly System.Reflection.FieldInfo partialClosed = AccessTools.Field(typeof(Door), "isPartiallyClosed");
+        static readonly AccessTools.FieldRef<Door, bool> partialOpen = AccessTools.FieldRefAccess<Door, bool>("isPartiallyOpen");
+        static readonly AccessTools.FieldRef<Door, bool> partialClosed = AccessTools.FieldRefAccess<Door, bool>("isPartiallyClosed");
         static readonly System.Reflection.FieldInfo hp = AccessTools.Field(typeof(Door), "currentHitPoints");
         static readonly System.Reflection.FieldInfo destroyed = AccessTools.Field(typeof(Door), "isDead");
         static readonly System.Reflection.FieldInfo corridorExplored = AccessTools.Field(typeof(Corridor), "_isExplored");
@@ -41,35 +41,38 @@ namespace CoopPlay
         public static void Write(BinaryWriter w, DoorHandle door)
         {
             var d = door.Native;
-            var c = door.Corridor;
-            w.Write(door.Position.x);
-            w.Write(door.Position.y);
+            var c = d.corridor;
+            var position = d.transform.position;
+            w.Write(position.x);
+            w.Write(position.y);
             w.Text(d.LabelSimple);
-            w.Write(door.IsAirlock);
-            w.Write(door.IsAirlock && (bool)seal.GetValue(d));
-            w.Write(door.State == DoorState.Open);
-            w.Write(door.IsPowered);
-            w.Write(door.IsWelded);
+            w.Write(c.IsAirlock);
+            w.Write(c.IsAirlock && seal(d));
+            w.Write(d.state == DoorState.Open);
+            w.Write(d.powered);
+            w.Write(c.isWelded);
             w.Write(d.IsDead);
-            w.Write(door.IsDisconnected);
+            w.Write(d.IsDisconnected);
             w.Write(c.onSchematic);
             w.Write(c.hasBeenDiscovered);
             w.Write(c.isExplored);
             w.Write(c.isSurroundedByRadiation);
-            w.Write(door.Health);
+            w.Write(d.CurrentHitPoints);
             w.Write(d.IsStunned ? d.TimeStunned : 0f);
-            w.Write((bool)Disconnecting.GetValue(d));
+            w.Write(Disconnecting(d));
             w.Write(d.IsTryingToOpen);
             w.Write(d.IsTryingToClose);
-            w.Write((float)animate.GetValue(d));
-            w.Write((float)retryTime.GetValue(d));
-            w.Write((int)attempt.GetValue(d));
-            w.Write((bool)partialOpen.GetValue(d));
-            w.Write((bool)partialClosed.GetValue(d));
-            w.Write(d.sliderA.localPosition.x);
-            w.Write(d.sliderA.localPosition.y);
-            w.Write(d.sliderB.localPosition.x);
-            w.Write(d.sliderB.localPosition.y);
+            w.Write(animate(d));
+            w.Write(retryTime(d));
+            w.Write(attempt(d));
+            w.Write(partialOpen(d));
+            w.Write(partialClosed(d));
+            var left = d.sliderA.localPosition;
+            var right = d.sliderB.localPosition;
+            w.Write(left.x);
+            w.Write(left.y);
+            w.Write(right.x);
+            w.Write(right.y);
         }
 
         public static DoorFrame Read(BinaryReader r) => new DoorFrame {
@@ -83,8 +86,12 @@ namespace CoopPlay
             a = new Vector3(r.Real(), r.Real(), 0), b = new Vector3(r.Real(), r.Real(), 0)
         };
 
-        public bool Matches(DoorHandle door) => door.Native.IsDead == dead && door.IsWelded == welded &&
-            door.IsDisconnected == disconnected && Mathf.Abs(door.Health - health) < 0.1f;
+        public bool Matches(DoorHandle door)
+        {
+            var d = door.Native;
+            return d.IsDead == dead && d.corridor.isWelded == welded && d.IsDisconnected == disconnected &&
+                Mathf.Abs(d.CurrentHitPoints - health) < 0.1f;
+        }
 
         public void Apply(DoorHandle door)
         {
@@ -109,12 +116,12 @@ namespace CoopPlay
             if ((stun > 0) != d.IsStunned) Authority.Set(d, "IsStunned", stun > 0);
             if (open && d.state != DoorState.Open) d.open(false, false);
             if (!open && d.state != DoorState.Closed) close.Invoke(d, null);
-            if (disconnecting != (bool)Disconnecting.GetValue(d))
+            if (disconnecting != Disconnecting(d))
             {
                 if (disconnecting) d.DisconnectDoor();
                 else
                 {
-                    Disconnecting.SetValue(d, false);
+                    Disconnecting(d) = false;
                     ((ColorBlinkManager)blink.GetValue(d)).Stop();
                     ((ColorBlinkManager)cameraBlink.GetValue(d)).Stop();
                     changed = true;
@@ -122,17 +129,17 @@ namespace CoopPlay
             }
             if (opening != d.IsTryingToOpen) Authority.Set(d, "IsTryingToOpen", opening);
             d.IsTryingToClose = closing;
-            animate.SetValue(d, animation);
-            retryTime.SetValue(d, retry);
-            attempt.SetValue(d, pass);
+            animate(d) = animation;
+            retryTime(d) = retry;
+            attempt(d) = pass;
             if (changed) d.ForceSetDoorColorsRegardlessOfView();
-            if (Airlock && failing != (bool)seal.GetValue(d))
+            if (Airlock && failing != seal(d))
             {
                 if (failing) d.BeginSealFailureVisual();
                 else d.EndSealFailureVisual();
             }
-            if (partiallyOpen != (bool)partialOpen.GetValue(d)) partialOpen.SetValue(d, partiallyOpen);
-            if (partiallyClosed != (bool)partialClosed.GetValue(d)) partialClosed.SetValue(d, partiallyClosed);
+            partialOpen(d) = partiallyOpen;
+            partialClosed(d) = partiallyClosed;
             d.sliderA.localPosition = new Vector3(a.x, a.y, d.sliderA.localPosition.z);
             d.sliderB.localPosition = new Vector3(b.x, b.y, d.sliderB.localPosition.z);
         }

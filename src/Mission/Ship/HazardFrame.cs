@@ -37,7 +37,7 @@ namespace CoopPlay
         bool lost, pending, shown, temporary;
         float timer, restore, duration, elapsed, loss, warnAt, minimum, maximum;
 
-        static ActiveHazard[] Capture(DungeonInfo ship, RoomHandle[] rooms, List<ActiveHazard> list)
+        static ActiveHazard[] Capture(DungeonInfo ship, RoomHandle[] rooms, DoorHandle[] doors, List<ActiveHazard> list)
         {
             float now = MissionControl.Seconds;
             void Add(Danger kind, string location, float seconds = 0)
@@ -63,7 +63,7 @@ namespace CoopPlay
                 if (d.IsDepressurized) Add(Danger.Vacuum, label);
             }
             if (CloseDisabled) Add(Danger.CloseDisabled, "Derelict");
-            foreach (var door in World.Doors)
+            foreach (var door in doors)
                 if (DoorFrame.Failing(door.Native, out var delay))
                     Add(Danger.DoorFailure, door.Corridor.onSchematic ? door.Label : "unknown", delay);
             foreach (var drone in DroneManager.Instance.dronesList)
@@ -80,7 +80,7 @@ namespace CoopPlay
             return list.ToArray();
         }
 
-        internal static void Write(BinaryWriter w, DungeonInfo ship, RoomHandle[] rooms)
+        internal static void Write(BinaryWriter w, DungeonInfo ship, RoomHandle[] rooms, DoorHandle[] doors)
         {
             var warnings = new List<ActiveHazard>();
             foreach (var e in Hazards.NativeEvents) PendingHazards.Describe(e, warnings, MissionControl.Seconds);
@@ -96,7 +96,7 @@ namespace CoopPlay
             w.Write(ship.TimerVideoSignalLostWarning);
             w.Write(ship.TimeOfNextVideoRestore);
             w.Write(ship.VideoLossDuration);
-            Active = Capture(ship, rooms, warnings);
+            Active = Capture(ship, rooms, doors, warnings);
             w.Size(Active.Length, 2048);
             foreach (var record in Active)
             {

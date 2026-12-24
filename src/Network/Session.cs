@@ -49,6 +49,8 @@ namespace CoopPlay
         readonly PlayerState[] states = new PlayerState[PilotTable.Slots];
         readonly Queue<PendingOrder> orders = new Queue<PendingOrder>();
         readonly float[] sentAt = new float[256];
+        readonly MemoryStream worldBuffer = new MemoryStream();
+        readonly BinaryWriter worldWriter;
         byte[] key, snapshot;
         float nextWrite, retryUntil, retryAt;
         int sequence, lastEvent, readyMask, snapshotVersion, currentSystem, currentGalaxy;
@@ -112,6 +114,7 @@ namespace CoopPlay
 
         public Session(bool host, ITransport transport, string player, string password, float now)
         {
+            worldWriter = new BinaryWriter(worldBuffer);
             Hosting = host;
             sampledAt = now;
             this.transport = transport;
@@ -674,12 +677,10 @@ namespace CoopPlay
                 TickNumber++;
                 frames++;
                 sentAt[TickNumber % sentAt.Length] = now;
-                using (var stream = new MemoryStream())
-                using (var w = new BinaryWriter(stream))
-                {
-                    publish(w);
-                    world = stream.ToArray();
-                }
+                worldBuffer.SetLength(0);
+                publish(worldWriter);
+                // Each peer keeps its own last queued revision, including across skipped ticks.
+                world = worldBuffer.ToArray();
             }
             for (int i = peers.Count - 1; i >= 0; i--)
             {
@@ -718,6 +719,7 @@ namespace CoopPlay
 
         public void Dispose()
         {
+            worldWriter.Close();
             foreach (var peer in peers) peer.Dispose();
             peers.Clear();
             transport.Dispose();

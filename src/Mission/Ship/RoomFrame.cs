@@ -24,49 +24,53 @@ namespace CoopPlay
         SensorFrame motion;
         int airlock;
         float factor;
-        static readonly System.Reflection.FieldInfo[] clocks = Array.ConvertAll(new[] {
+        // The same timer fields are read or restored for every room on every tick.
+        static readonly AccessTools.FieldRef<Room, float>[] clocks = Array.ConvertAll(new[] {
             "preNaturalRadiationTimer", "mothershipCreakTimer", "destructionTimer", "destructionTime", "destructionAttackTimer",
             "destructionComtaminationTimer", "timerExposureEvents", "timerDecontaminateEvents"
-        }, name => AccessTools.Field(typeof(Room), name));
-        static readonly System.Reflection.FieldInfo falseAlarm = AccessTools.Field(typeof(Room), "willNaturalRadiationFail");
-        static readonly System.Reflection.FieldInfo initial = AccessTools.Field(typeof(Room), "isInInitialExposure");
-        static readonly System.Reflection.FieldInfo vent = AccessTools.Field(typeof(Room), "isPendingRadiationVenting");
-        static readonly System.Reflection.FieldInfo exposed = AccessTools.Field(typeof(Room), "isRadiatedDueToExposure");
-        static readonly System.Reflection.FieldInfo creak = AccessTools.Field(typeof(Room), "isPendingMothershipCreak");
+        }, name => AccessTools.FieldRefAccess<Room, float>(name));
+        static readonly AccessTools.FieldRef<Room, bool> falseAlarm = AccessTools.FieldRefAccess<Room, bool>("willNaturalRadiationFail");
+        static readonly AccessTools.FieldRef<Room, bool> initial = AccessTools.FieldRefAccess<Room, bool>("isInInitialExposure");
+        static readonly AccessTools.FieldRef<Room, bool> vent = AccessTools.FieldRefAccess<Room, bool>("isPendingRadiationVenting");
+        static readonly AccessTools.FieldRef<Room, bool> exposed = AccessTools.FieldRefAccess<Room, bool>("isRadiatedDueToExposure");
+        static readonly AccessTools.FieldRef<Room, bool> creak = AccessTools.FieldRefAccess<Room, bool>("isPendingMothershipCreak");
         float[] timers;
         bool warningFails;
         static readonly System.Reflection.FieldInfo pressure = AccessTools.Field(typeof(Room), "_blinkManagerPressureLayer");
         static readonly System.Reflection.FieldInfo radiation = AccessTools.Field(typeof(Room), "_blinkManagerRadiationLayer");
-        static readonly System.Reflection.FieldInfo source = AccessTools.Field(typeof(Room), "radiationSourceFactor");
+        static readonly AccessTools.FieldRef<Room, float> source = AccessTools.FieldRefAccess<Room, float>("radiationSourceFactor");
         bool flagged;
         bool Has(State flag) => (state & flag) != 0;
 
         public static void Write(BinaryWriter w, RoomHandle room)
         {
             var d = room.Native;
-            var bits = (room.IsDiscovered ? State.Known : 0) | (room.IsExplored ? State.Explored : 0) |
-                (room.IsVisible ? State.Visible : 0) | (room.IsScanned ? State.Scanned : 0) |
-                (room.IsOnSchematic ? State.OnMap : 0) | (room.IsPowered ? State.Powered : 0) |
+            // Native validates membership in the current mission. Read the flags from
+            // that room for this frame instead of repeating the scene lookup for each flag.
+            var bits = (d.hasBeenDiscovered ? State.Known : 0) | (d.isExplored ? State.Explored : 0) |
+                (d.IsVisible ? State.Visible : 0) | (d.isScanned ? State.Scanned : 0) |
+                (d.onSchematic ? State.OnMap : 0) | (d.isPowered ? State.Powered : 0) |
                 (d.scannerBroken ? State.NoScanner : 0) | (d.motionBroken ? State.NoMotion : 0) |
-                (room.IsVacuum ? State.Vacuum : 0) | (room.IsPunctured ? State.Puncture : 0) |
+                (d.IsDepressurized ? State.Vacuum : 0) | (d.IsPunctured ? State.Puncture : 0) |
                 (d.IsPendingDepressure ? State.LosingAir : 0) | (d.IsPendingPressurize ? State.RestoringAir : 0) |
                 (d.IsInPreNaturalRadiationState ? State.Warning : 0) | (d.IsFillingWithRadiation ? State.Filling : 0) |
                 (d.IsRadiated ? State.Radiation : 0) | (d.IsVentingRadiation ? State.Venting : 0) |
                 (d.IsPendingDecontaminate ? State.Pending : 0) | (d.IsDecontaminating ? State.Decontaminating : 0) |
                 (d.RadiationPossible ? State.Possible : 0) | (d.RadiationLikely ? State.Likely : 0) |
-                ((bool)initial.GetValue(d) ? State.InitialExposure : 0) | ((bool)vent.GetValue(d) ? State.PendingVent : 0) |
-                ((bool)exposed.GetValue(d) ? State.ExposedRadiation : 0) | ((bool)creak.GetValue(d) ? State.Creak : 0) |
-                (room.IsBoardingVessel ? State.Boarding : 0);
-            w.Write(room.Center.x);
-            w.Write(room.Center.y);
+                (initial(d) ? State.InitialExposure : 0) | (vent(d) ? State.PendingVent : 0) |
+                (exposed(d) ? State.ExposedRadiation : 0) | (creak(d) ? State.Creak : 0) |
+                (d.boardingVessel ? State.Boarding : 0);
+            var center = room.Center;
+            w.Write(center.x);
+            w.Write(center.y);
             w.Text(d.LabelSimple);
             w.Write((int)bits);
             SensorFrame.Write(w, room);
             w.Write(d.openAirlock == null ? -1 : Array.IndexOf(DungeonManager.Instance.corridors, d.openAirlock));
-            w.Write(room.RadiationFactor);
+            w.Write(source(d));
             w.Write(d.isFlagged);
-            w.Write((bool)falseAlarm.GetValue(d));
-            foreach (var field in clocks) w.Write((float)field.GetValue(d));
+            w.Write(falseAlarm(d));
+            foreach (var field in clocks) w.Write(field(d));
         }
 
         public static RoomFrame Read(BinaryReader r) => new RoomFrame {
@@ -76,22 +80,26 @@ namespace CoopPlay
             warningFails = r.ReadBoolean(), timers = Array.ConvertAll(clocks, field => r.Real(-10000000, 10000000))
         };
 
-        public bool Matches(RoomHandle room) => room.IsPunctured == Has(State.Puncture) &&
-            room.IsVacuum == Has(State.Vacuum) && room.Native.IsRadiated == Has(State.Radiation) &&
-            room.Native.scannerBroken == Has(State.NoScanner) && room.Native.motionBroken == Has(State.NoMotion);
+        public bool Matches(RoomHandle room)
+        {
+            var d = room.Native;
+            return d.IsPunctured == Has(State.Puncture) && d.IsDepressurized == Has(State.Vacuum) &&
+                d.IsRadiated == Has(State.Radiation) && d.scannerBroken == Has(State.NoScanner) &&
+                d.motionBroken == Has(State.NoMotion);
+        }
 
         public void Apply(RoomHandle room)
         {
             var d = room.Native;
-            if (Has(State.Known) && !room.IsDiscovered) room.Discover();
-            if (room.IsExplored != Has(State.Explored)) room.SetExplored(Has(State.Explored));
-            if (room.IsPowered != Has(State.Powered)) room.SetPower(Has(State.Powered));
-            if (room.IsOnSchematic != Has(State.OnMap))
+            if (Has(State.Known) && !d.hasBeenDiscovered) room.Discover();
+            if (d.isExplored != Has(State.Explored)) room.SetExplored(Has(State.Explored));
+            if (d.isPowered != Has(State.Powered)) room.SetPower(Has(State.Powered));
+            if (d.onSchematic != Has(State.OnMap))
             {
                 if (Has(State.OnMap)) d.ExternallyMarkAsOnSchematic();
                 else Authority.Set(d, "onSchematic", false);
             }
-            if (!Has(State.Known) && room.IsDiscovered) Authority.Set(d, "hasBeenDiscovered", false);
+            if (!Has(State.Known) && d.hasBeenDiscovered) Authority.Set(d, "hasBeenDiscovered", false);
             if (d.isScanned != Has(State.Scanned))
             {
                 if (Has(State.Scanned)) d.scan(false);
@@ -99,7 +107,7 @@ namespace CoopPlay
                 d.RefreshCameraView();
             }
             // A local drone camera must keep the geometry around its own pilot visible.
-            if (GlobalSettings.cameraMode == CameraMode.Schematic && room.IsVisible != Has(State.Visible))
+            if (GlobalSettings.cameraMode == CameraMode.Schematic && d.IsVisible != Has(State.Visible))
                 room.SetVisible(Has(State.Visible));
             if (!string.IsNullOrEmpty(label) && d.LabelSimple != label)
             {
@@ -110,18 +118,17 @@ namespace CoopPlay
             d.motionBroken = Has(State.NoMotion);
             motion.Apply(room);
             if (d.isFlagged != flagged) d.ToggleRoomFlag();
-            ApplyEnvironment(room);
+            ApplyEnvironment(d);
         }
 
-        void ApplyEnvironment(RoomHandle room)
+        void ApplyEnvironment(Room d)
         {
-            var d = room.Native;
             var doors = DungeonManager.Instance.corridors;
             if (airlock >= doors.Length) throw new InvalidDataException("Unknown pressure source.");
-            initial.SetValue(d, Has(State.InitialExposure));
-            vent.SetValue(d, Has(State.PendingVent));
-            exposed.SetValue(d, Has(State.ExposedRadiation));
-            creak.SetValue(d, Has(State.Creak));
+            initial(d) = Has(State.InitialExposure);
+            vent(d) = Has(State.PendingVent);
+            exposed(d) = Has(State.ExposedRadiation);
+            creak(d) = Has(State.Creak);
             var opening = airlock < 0 ? null : doors[airlock];
             if (opening != d.openAirlock) Authority.Set(d, "openAirlock", opening);
             d.RadiationLikely = Has(State.Likely);
@@ -146,7 +153,7 @@ namespace CoopPlay
                 else blink.Stop();
                 refresh = true;
             }
-            if (room.RadiationFactor != factor) source.SetValue(d, factor);
+            source(d) = factor;
             if (d.IsInPreNaturalRadiationState != Has(State.Warning) || d.IsRadiated != Has(State.Radiation) ||
                 d.IsFillingWithRadiation != Has(State.Filling) || d.IsVentingRadiation != Has(State.Venting))
             {
@@ -160,8 +167,8 @@ namespace CoopPlay
                 else blink.Stop();
                 refresh = true;
             }
-            falseAlarm.SetValue(d, warningFails);
-            for (int i = 0; i < clocks.Length; i++) clocks[i].SetValue(d, timers[i]);
+            falseAlarm(d) = warningFails;
+            for (int i = 0; i < clocks.Length; i++) clocks[i](d) = timers[i];
             if (refresh)
             {
                 d.SetSchematicViewMaterial();

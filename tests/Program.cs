@@ -29,6 +29,26 @@ if (args is ["--eos-check", var package])
 }
 
 const string ip = "127.0.0.1";
+using (var link = new PartialLink())
+using (var peer = new Peer(link, 0))
+{
+    byte[] payload = new byte[4096];
+    new Random(7).NextBytes(payload);
+    peer.Write(Packet.World, w => w.Write(payload));
+    peer.Flush();
+    Check(peer.Busy, "Partial send completed too early");
+    Reject<InvalidOperationException>(() => peer.Write(Packet.Input, w => w.Write(1)));
+    while (peer.Busy) peer.Flush();
+    peer.Write(Packet.Input, w => w.Write((byte)42));
+    peer.Flush();
+    link.Data.Position = 0;
+    using var reader = new BinaryReader(link.Data);
+    Check(reader.ReadInt32() == payload.Length + 1 && reader.ReadByte() == (byte)Packet.World &&
+        reader.ReadBytes(payload.Length).SequenceEqual(payload), "Partial send changed payload");
+    Check(reader.ReadInt32() == 2 && reader.ReadByte() == (byte)Packet.Input && reader.ReadByte() == 42 &&
+        link.Data.Position == link.Data.Length && peer.BytesSent == link.Data.Length && !peer.Busy,
+        "Short packet retained previous bytes");
+}
 PilotTests.Run();
 var required = new Compatibility { Game = "1.205", Api = "1" };
 required.Add("example", "1", "hash", "setting", false);
@@ -477,4 +497,18 @@ foreach (int version in new[] { 9, 15, 16, 17 })
     }
     Check(mismatch && !current.Joined, "Old protocol was accepted or failed silently");
     Console.WriteLine($"Explicit protocol {version} mismatch passed.");
+}
+
+sealed class PartialLink : ILink
+{
+    public readonly MemoryStream Data = new();
+    public bool Connected => true;
+    public int Send(byte[] data, int offset, int length)
+    {
+        int count = Math.Min(length, 101);
+        Data.Write(data, offset, count);
+        return count;
+    }
+    public int Receive(byte[] data, int offset, int length) => throw new NotSupportedException();
+    public void Dispose() => Data.Dispose();
 }

@@ -256,9 +256,10 @@ namespace CoopPlay
         internal readonly ILink Link;
         readonly int limit;
         byte[] input = new byte[512];
-        int received, sent;
-        byte[] output;
-        public bool Busy => output != null;
+        int received, sent, length;
+        readonly MemoryStream output = new MemoryStream();
+        readonly BinaryWriter writer;
+        public bool Busy => length != 0;
         public float Deadline;
         public byte[] Challenge;
         public string Name;
@@ -271,6 +272,7 @@ namespace CoopPlay
         public Peer(ILink link, float now, bool guest = false)
         {
             Link = link;
+            writer = new BinaryWriter(output);
             limit = guest ? Protocol.MaxWorld : 2048;
             Deadline = now + 20;
         }
@@ -278,28 +280,26 @@ namespace CoopPlay
         public void Write(Packet type, Action<BinaryWriter> payload)
         {
             if (Busy) throw new InvalidOperationException("Send already in progress.");
-            using (var buffer = new MemoryStream())
-            using (var writer = new BinaryWriter(buffer))
-            {
-                writer.Write(0);
-                writer.Write((byte)type);
-                payload(writer);
-                if (buffer.Length > Protocol.MaxWorld + 4) throw new InvalidOperationException("Session packet too large.");
-                buffer.Position = 0;
-                writer.Write((int)buffer.Length - 4);
-                output = buffer.ToArray();
-                sent = 0;
-            }
+            // A partial send owns this buffer until Flush has delivered its last byte.
+            output.SetLength(0);
+            writer.Write(0);
+            writer.Write((byte)type);
+            payload(writer);
+            if (output.Length > Protocol.MaxWorld + 4) throw new InvalidOperationException("Session packet too large.");
+            output.Position = 0;
+            writer.Write((int)output.Length - 4);
+            length = (int)output.Length;
+            sent = 0;
         }
 
         public void Flush()
         {
-            if (output == null) return;
-            int count = Link.Send(output, sent, output.Length - sent);
+            if (!Busy) return;
+            int count = Link.Send(output.GetBuffer(), sent, length - sent);
             sent += count;
             BytesSent += count;
-            if (sent < output.Length) return;
-            output = null;
+            if (sent < length) return;
+            length = 0;
             if (Rejected) throw new IOException("Login refused.");
         }
 
@@ -336,7 +336,11 @@ namespace CoopPlay
             return received == end;
         }
 
-        public void Dispose() => Link.Dispose();
+        public void Dispose()
+        {
+            writer.Close();
+            Link.Dispose();
+        }
     }
 
     internal struct PilotInput

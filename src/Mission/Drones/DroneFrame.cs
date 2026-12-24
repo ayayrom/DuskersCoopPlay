@@ -18,8 +18,8 @@ namespace CoopPlay
         public bool Pumping, Gathering, Moving;
         bool traveling, pulled, visible, ignored, microphone, micWaiting;
         float micTimer;
-        static readonly System.Reflection.FieldInfo micDelay = AccessTools.Field(typeof(Drone), "timerDelayUntilNextMicSound");
-        static readonly System.Reflection.FieldInfo micWait = AccessTools.Field(typeof(Drone), "isDelayUntilNextMicSound");
+        static readonly AccessTools.FieldRef<Drone, float> micDelay = AccessTools.FieldRefAccess<Drone, float>("timerDelayUntilNextMicSound");
+        static readonly AccessTools.FieldRef<Drone, bool> micWait = AccessTools.FieldRefAccess<Drone, bool>("isDelayUntilNextMicSound");
         Discovery discovery;
         static readonly System.Reflection.FieldInfo visibility = AccessTools.Field(typeof(Drone), "_isVisible");
         Vector3 pullTarget, pullStep;
@@ -32,12 +32,12 @@ namespace CoopPlay
         public bool Automatic => Route != null;
         public EquipmentState[] Gear;
 
-        static readonly System.Reflection.FieldInfo armed = AccessTools.Field(typeof(Drone), "isInSelfDestructMode");
-        static readonly System.Reflection.FieldInfo timer = AccessTools.Field(typeof(Drone), "_selfDestructTimer");
+        static readonly AccessTools.FieldRef<Drone, bool> armed = AccessTools.FieldRefAccess<Drone, bool>("isInSelfDestructMode");
+        static readonly AccessTools.FieldRef<Drone, float> timer = AccessTools.FieldRefAccess<Drone, float>("_selfDestructTimer");
         static readonly System.Reflection.FieldInfo blink = AccessTools.Field(typeof(Drone), "blinkManager");
-        static readonly System.Reflection.FieldInfo snare = AccessTools.Field(typeof(Drone), "_slimeSnareTimer");
+        static readonly AccessTools.FieldRef<Drone, float> snare = AccessTools.FieldRefAccess<Drone, float>("_slimeSnareTimer");
 
-        internal static float DestructTime(Drone d) => (bool)armed.GetValue(d) ? (float)timer.GetValue(d) : 0;
+        internal static float DestructTime(Drone d) => armed(d) ? timer(d) : 0;
 
         static readonly System.Reflection.FieldInfo heading = AccessTools.Field(typeof(Drone), "_heading");
         static readonly System.Reflection.FieldInfo hidden = AccessTools.Field(typeof(Drone), "_isHidden");
@@ -51,8 +51,9 @@ namespace CoopPlay
             w.Text(d.DroneName);
             w.Write(d.CurrentRoom == null ? -1 : Array.IndexOf(dungeon.rooms, d.CurrentRoom));
             w.Write(d.CurrentCorridor == null ? -1 : Array.IndexOf(dungeon.corridors, d.CurrentCorridor));
-            w.Write(d.Position.x);
-            w.Write(d.Position.y);
+            var position = d.Position;
+            w.Write(position.x);
+            w.Write(position.y);
             w.Write(d.transform.eulerAngles.z);
             Vector3 v = d.GetVelocityVectorRawNoDelta(d.CurrentRawSpeed);
             w.Write(v.x);
@@ -71,8 +72,8 @@ namespace CoopPlay
             w.Write(d.InterfaceDisconnected);
             w.Write(d.IsHidden);
             w.Write(d.isMicGlitching);
-            w.Write((bool)micWait.GetValue(d));
-            w.Write((float)micDelay.GetValue(d));
+            w.Write(micWait(d));
+            w.Write(micDelay(d));
             w.Write(d.VideoSignalLost);
             w.Write(d.TimeOfNextVideoRestore);
             w.Write(d.TimeOfNextVideoLoss);
@@ -85,7 +86,7 @@ namespace CoopPlay
             w.Write(d.TraitPermVeer);
             w.Write(d.IsStunned ? d.TimeStunned : 0);
             w.Write(DestructTime(d));
-            w.Write(Mathf.Max(0, (float)snare.GetValue(d)));
+            w.Write(Mathf.Max(0, snare(d)));
             w.Write(d.SlimeDamageTimer);
             w.Write(d.isPumpingFuel);
             w.Write(d.isGatheringLoot);
@@ -205,8 +206,8 @@ namespace CoopPlay
                 else d.EndMoveWithBoardingVessel();
             }
             if (d.isMicGlitching != microphone) Authority.Set(d, "isMicGlitching", microphone);
-            micWait.SetValue(d, micWaiting);
-            micDelay.SetValue(d, micTimer);
+            micWait(d) = micWaiting;
+            micDelay(d) = micTimer;
             d.TimeOfNextVideoRestore = Restore;
             d.TimeOfNextVideoLoss = nextLoss;
             d.TimeOfNextWarningVideoLoss = nextWarning;
@@ -220,19 +221,19 @@ namespace CoopPlay
             if (!Dead && Stun > 0 && !d.IsStunned) d.Stun(Stun, Stun);
             if (Stun <= 0 && d.IsStunned) d.ClearStun();
             if (Stun > 0 && d.IsStunned && d.TimeStunned != Stun) Authority.Set(d, "TimeStunned", Stun);
-            if ((bool)armed.GetValue(d) != (Fuse > 0))
+            if (armed(d) != (Fuse > 0))
             {
-                armed.SetValue(d, Fuse > 0);
+                armed(d) = Fuse > 0;
                 if (Fuse > 0) d.StartColorBlink(d.HitColor, 0.2f, Mathf.Max(1, (int)(Fuse / 0.4f)));
                 else ((ColorBlinkManager)blink.GetValue(d))?.Stop();
             }
-            timer.SetValue(d, Fuse);
-            if (((float)snare.GetValue(d) > 0) != (Snare > 0))
+            timer(d) = Fuse;
+            if ((snare(d) > 0) != (Snare > 0))
             {
                 if (Snare > 0) d.ApplySlimeSnare();
                 else d.RemoveSpeedModifier("slime");
             }
-            snare.SetValue(d, Snare);
+            snare(d) = Snare;
             d.SlimeDamageTimer = SlimeDamage;
             d.isPumpingFuel = Pumping;
             d.isGatheringLoot = Gathering;

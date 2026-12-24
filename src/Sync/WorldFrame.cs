@@ -126,10 +126,10 @@ namespace CoopPlay
             var rooms = World.Rooms;
             SystemsFrame.Write(w);
             BoardingFrame.Write(w, drops);
-            HazardFrame.Write(w, player.MyShip, rooms);
+            var doors = World.Doors;
+            HazardFrame.Write(w, player.MyShip, rooms, doors);
             w.Size(rooms.Length, 256);
             foreach (var room in rooms) RoomFrame.Write(w, room);
-            var doors = World.Doors;
             w.Size(doors.Length, 512);
             foreach (var door in doors) DoorFrame.Write(w, door);
             DeviceFrame.WriteAll(w);

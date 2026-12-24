@@ -74,7 +74,9 @@ public sealed partial class Probe : BaseUnityPlugin
                 return () => sharedMarker = data[0];
             });
         var hooks = new Harmony("test.coopplay.probe");
-        if (Host && !Resume && int.TryParse(Environment.GetEnvironmentVariable("COOP_TEST_SEED"), out int seed) && seed > 0)
+        if (scenario == "profile") hooks.PatchAll(typeof(Timings));
+        string seedText = Environment.GetEnvironmentVariable("COOP_TEST_SEED") ?? (scenario == "profile" ? "610260618" : null);
+        if (Host && !Resume && int.TryParse(seedText, out int seed) && seed > 0)
         {
             Reproduce.Seed = seed;
             hooks.PatchAll(typeof(Reproduce));
@@ -226,6 +228,7 @@ public sealed partial class Probe : BaseUnityPlugin
             if (cameras) CameraTest(scenario == "cameras");
             else if (scenario == "offline" || scenario == "solo-cameras" || scenario == "ending" && step >= 14) Offline();
             else if (step <= 3) Lobby();
+            else if (scenario == "profile" && (step == 4 || step == 7)) Profile();
             else if (MapLoss) InterruptMap();
             else if (scenario == "transfers") Transfers();
             else if (scenario == "travel") Navigation();
