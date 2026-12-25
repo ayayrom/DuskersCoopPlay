@@ -1,5 +1,6 @@
 using System;
 using System.Linq;
+using CoopPlay;
 using DuskersAPI;
 using HarmonyLib;
 using UnityEngine;
@@ -85,6 +86,7 @@ public sealed partial class Probe
                 break;
             case 9:
                 if (Maps.SelectedSystem?.InternalId != systemTarget || !Together("selected")) return;
+                CheckCrew(true);
                 if (Host) Ok(Maps.SwitchTo(GalaxyMapState.Universe));
                 Next();
                 break;
@@ -104,6 +106,7 @@ public sealed partial class Probe
                 break;
             case 11:
                 if (Maps.Universe.selectedViewNode?.InternalID != galaxyTarget || !Together("galaxy")) return;
+                CheckCrew(true);
                 Log("Replicated host universe, system and ship selections");
                 if (Host) Ok(Maps.SwitchTo(GalaxyMapState.StarSystems));
                 Next();
@@ -131,6 +134,26 @@ public sealed partial class Probe
                 Next();
                 break;
             case 14:
+                if (Host) CrewNavigation.Toggle(CrewView.Modifications);
+                Next();
+                break;
+            case 15:
+                if (CrewNavigation.Current != CrewView.Modifications || !Together("following")) return;
+                CheckCrew(false);
+                if (!Host)
+                {
+                    Check(Session.FollowHost, "Guest did not follow host into modifications");
+                    AccessTools.Method(typeof(ModificationUI), "Close").Invoke(ModificationUI.Instance, null);
+                }
+                Next();
+                break;
+            case 16:
+                if (!Host)
+                {
+                    Check(!Session.FollowHost && CrewNavigation.Current == CrewView.System,
+                        "Follow Host reopened a dismissed panel");
+                    CheckCrew(true);
+                }
                 if (Together("finish")) Finish("PASS");
                 break;
         }

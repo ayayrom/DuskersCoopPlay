@@ -5,6 +5,7 @@ using CoopPlay;
 using HarmonyLib;
 using DuskersAPI;
 using UnityEngine;
+using UnityEngine.UI;
 
 public sealed partial class Probe
 {
@@ -69,6 +70,32 @@ public sealed partial class Probe
         index == 2 ? CrewView.Ship : CrewView.Drones;
     readonly List<string> fleetChanges = new List<string>();
 
+    static Transform CrewPanel => SystemOverlayUI.Instance == null ? null :
+        SystemOverlayUI.Instance.transform.FindChild("panelMap/CoopCrew");
+
+    void CheckCrew(bool visible)
+    {
+        var panel = CrewPanel;
+        Check((panel != null && panel.gameObject.activeInHierarchy) == visible,
+            "Wrong crew visibility on " + Session.Stage + " / " + Controls.Focus);
+        Check(CrewNavigation.OnMap(Session) == visible, "Map shortcuts active on wrong screen");
+        if (!visible) return;
+        var native = SystemOverlayUI.Instance.transform.FindChild("PanelRightMask/PanelTargetInfo");
+        Check(panel.FindChild("Frame").GetComponent<Image>().sprite == native.GetComponent<Image>().sprite,
+            "Crew frame does not match the map");
+        var title = panel.FindChild("Title").GetComponent<Text>();
+        Check(title.font == native.FindChild("TextName").GetComponent<Text>().font && title.text == "Crew",
+            "Crew heading does not match the map");
+        foreach (var graphic in panel.GetComponentsInChildren<Graphic>())
+        {
+            Check(!graphic.raycastTarget, "Crew blocks the map");
+            if (graphic is Text label) Check(!label.text.Contains("[M]") && !label.text.Contains("[S]") &&
+                !label.text.Contains("[D]"), "Unexpected configuration shortcuts");
+        }
+        Check(panel.FindChild("Operator" + Session.Slot).GetComponent<Text>().text.StartsWith("> "),
+            "Missing local player marker");
+    }
+
     void FleetTest()
     {
         Check(Session != null, "Session ended");
@@ -76,6 +103,7 @@ public sealed partial class Probe
         {
             case 4:
                 if (!Together("starting", FleetKey())) return;
+                CheckCrew(true);
                 Check(!Session.FollowHost, "Follow should be opt-in");
                 Session.Notification += item =>
                 {
@@ -107,6 +135,18 @@ public sealed partial class Probe
                 if (count == 4 && !AllObserved("roster", Session.Views[0] == CrewView.System &&
                     Session.Views[1] == CrewView.Modifications && Session.Views[2] == CrewView.Ship &&
                     Session.Views[3] == CrewView.Drones)) return;
+                CheckCrew(Host);
+                if (Host && count == 4)
+                {
+                    var screens = new[] { "System Map", "Modifications", "Ship Config", "Drone Config" };
+                    for (int i = 0; i < count; i++)
+                    {
+                        Check(CrewPanel.FindChild("Operator" + i).GetComponent<Text>().text.EndsWith(Session.Players[i]),
+                            "Wrong crew member " + i);
+                        Check(CrewPanel.FindChild("Screen" + i).GetComponent<Text>().text == screens[i],
+                            "Wrong screen for player " + i);
+                    }
+                }
                 if (Host)
                 {
                     int before = Cargo.Items.Length;
@@ -142,6 +182,7 @@ public sealed partial class Probe
                 if (!Seen("opened", index))
                 {
                     if (!Boarding.Preparing || Session.Stage != Stage.Boarding || !Session.AllReady) return;
+                    CheckCrew(false);
                     if (!Host)
                     {
                         AccessTools.Method(typeof(GalaxyMapManager), "CancelButtonPressed").Invoke(GalaxyMapManager.Instance, null);
@@ -376,6 +417,7 @@ public sealed partial class Probe
                 break;
             case 19:
                 if (!World.IsLoaded || !GlobalSettings.MissionStarted || !Session.AllReady || frames < 100) return;
+                CheckCrew(false);
                 var first = World.FindDrone(1);
                 Check(World.Drones.Length == 2 && first.Name == "Pioneer" && first.MaxHealth == first.Health, "Deployment");
                 Check(first.Upgrade(DroneUpgradeType.Sensor) != null && World.FindDrone(3) == null, "Boarded loadout");

@@ -3,7 +3,7 @@
 The development build uses protocol 24 and requires DuskersAPI 1.1.1. The
 command coverage below identifies the builds on which it was recorded.
 
-The left-hand crew panel shows each operator's screen. The arrow marks you and [H] marks the host. Hold F5 during a mission to check the crew.
+The crew panel appears on the left of the system, galaxy and universe maps. It shows each operator's screen. The arrow marks you and [H] marks the host. On the map, guests can press F to follow the host and the host can press F6 to manage the crew. Closing a configuration window opened by Follow Host returns you to independent browsing.
 
 If a guest is still reading the opening briefing, the host can repeat the same mission command to close the briefing. The command runs once everyone has loaded. A different command prompts again.
 

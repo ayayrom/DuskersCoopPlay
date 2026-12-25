@@ -221,7 +221,7 @@ namespace CoopPlay
         internal void ManageCrew()
         {
             var game = session;
-            if (game == null || !game.Hosting || !game.StableMap || Dialogs.Visible) return;
+            if (game == null || !game.Hosting || !game.StableMap || !CrewNavigation.OnMap(game)) return;
             var names = new string[game.Players.Length];
             string text = game.Open ? "O to close admission" : "O to reopen admission";
             for (int i = 0; i < names.Length; i++)

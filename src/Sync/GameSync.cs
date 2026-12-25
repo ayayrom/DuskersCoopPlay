@@ -18,8 +18,11 @@ namespace CoopPlay
             new System.Collections.Generic.List<CollectorFrame.Credit>();
         internal readonly Reconciliation Checks = new Reconciliation();
 
+        readonly CrewPanel crew = new CrewPanel();
+
         public void Render()
         {
+            crew.Display(game);
             if (game.Stage != Stage.Mission || !World.IsLoaded || !GlobalSettings.MissionStarted) return;
             if (Guest) Motion.Render(game);
 
@@ -158,6 +161,7 @@ namespace CoopPlay
 
         public void Clear()
         {
+            crew.Clear();
             if (game != null) game.Notification -= Show;
             Active = null;
             NativePiloting.Game = game = null;
@@ -357,7 +361,7 @@ namespace CoopPlay
             {
                 if (Maps.View == GalaxyMapState.None || Maps.Galaxy == null) return;
                 NavigationGuard.Map = GalaxyMapManager.Instance;
-                game.Views[game.HostSlot] = MissionLog.Reading ? CrewView.Log : CrewNavigation.Current;
+                game.Views[game.HostSlot] = CrewNavigation.MapView;
                 game.Begin(Boarding.Preparing ? Stage.Boarding : Stage.Map,
                     WorldFrame.DockedAt(player), WorldFrame.Destination(player).InternalId, GalaxySaveFile.CurrentGalaxyID);
                 if (!Travel.IsMoving)
@@ -459,10 +463,9 @@ namespace CoopPlay
             if (!World.IsLoaded && (game.Stage == Stage.Map || game.Stage == Stage.Boarding))
             {
                 CrewNavigation.BoardingPanels(game);
-                game.Views[game.Slot] = MissionLog.Reading ? CrewView.Log : CrewNavigation.Current;
-                if (Guest && game.Stage == Stage.Map && game.Views[game.HostSlot] != CrewView.Travel &&
-                    !Travel.IsMoving && !Boarding.Preparing && !game.Reconnecting &&
-                    (DialogUI.Instance == null || !DialogUI.Instance.IsShowing) && Input.GetKeyDown(KeyCode.F))
+                game.Views[game.Slot] = CrewNavigation.MapView;
+                if (Guest && Input.GetKeyDown(KeyCode.F) && CrewNavigation.OnMap(game) &&
+                    !game.Reconnecting && game.Views[game.HostSlot] != CrewView.Travel)
                     game.FollowHost = !game.FollowHost;
                 if (game.FleetNotice != null)
                 {

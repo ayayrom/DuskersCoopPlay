@@ -211,7 +211,6 @@ namespace CoopPlay
 
         void OnGUI()
         {
-            if (launched) CrewNavigation.Display(session);
             if (session == null || !launched && !reloading) return;
             string reason = reloading ? "Host changed. Reloading the shared campaign..." : session.WaitReason();
             if (!reloading && !session.Reconnecting && World.IsLoaded && session.Stage == Stage.Mission)

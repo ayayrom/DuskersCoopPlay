@@ -7,10 +7,6 @@ namespace CoopPlay
 {
     internal sealed class CrewNavigation
     {
-        static readonly string[] labels = { "System Map", "Galaxy Map", "Universe", "Modifications",
-            "Ship Config", "Drone Config", "Boarding", "Travel", "Briefing", "Schematic", "Drone Cam",
-            "Log", "Aliases", "Swap", "Menu", "Loading" };
-
         internal static CrewView MissionView
         {
             get
@@ -24,7 +20,7 @@ namespace CoopPlay
                 return Views.Mode == CameraMode.Drone ? CrewView.Drone : CrewView.Schematic;
             }
         }
-        bool forced, restore;
+        bool forced, restore, followingPanel;
         CrewView prior;
         GalaxyMapState priorMap;
         DungeonInfo ship;
@@ -41,6 +37,17 @@ namespace CoopPlay
                 if (BoardingConfigUi.Instance != null && BoardingConfigUi.Instance.IsVisible) return CrewView.Drones;
                 return Maps.View == GalaxyMapState.Universe ? CrewView.Universe :
                     Maps.View == GalaxyMapState.StarSystems ? CrewView.Galaxy : CrewView.System;
+            }
+        }
+
+        internal static CrewView MapView
+        {
+            get
+            {
+                if (MissionLog.Reading) return CrewView.Log;
+                var view = Current;
+                if (view > CrewView.Universe) return view;
+                return Controls.Focus == InputLayer.Map ? view : CrewView.Menu;
             }
         }
 
@@ -162,6 +169,7 @@ namespace CoopPlay
 
         internal void Override(bool board, bool travel)
         {
+            if (board || travel) followingPanel = false;
             if (board && !forced && !Boarding.Preparing)
             {
                 prior = Current;
@@ -191,15 +199,25 @@ namespace CoopPlay
 
         internal bool Independent(Session game, WorldFrame frame, bool travel)
         {
+            bool wasFollowingPanel = followingPanel;
+            followingPanel = false;
             if (travel || frame.Gate || game.Views[game.HostSlot] == CrewView.Travel || Maps.Universe.IsInTravelMode)
                 return false;
             if (game.FollowHost)
             {
                 restore = false;
                 var target = game.Views[game.HostSlot];
+                // Native Escape can close a followed window without going through
+                // a navigation button. Don't immediately open it again.
+                if (wasFollowingPanel && Current <= CrewView.Universe)
+                {
+                    game.FollowHost = false;
+                    return true;
+                }
                 if (Panel(Current) && (Current != target || Maps.View != frame.View)) Dismiss();
                 if (Panel(target) && Maps.View == frame.View && Current != target) Toggle(target);
-                return Panel(Current);
+                followingPanel = Panel(Current);
+                return followingPanel;
             }
             if (restore)
             {
@@ -221,15 +239,9 @@ namespace CoopPlay
             return true;
         }
 
-        internal static void Display(Session game)
-        {
-            if (game == null) return;
-            if (World.IsLoaded)
-            {
-                if (game.Stage != Stage.Mission || game.AllReady && !Input.GetKey(KeyCode.F5)) return;
-            }
-            else if (game.Stage != Stage.Map && game.Stage != Stage.Boarding) return;
-            CrewHud.Roster(game, labels);
-        }
+        // The campaign stays in Stage.Map while individual players use other windows.
+        internal static bool OnMap(Session game) => game.Stage == Stage.Map && !World.IsLoaded &&
+            Maps.View != GalaxyMapState.None && SystemOverlayUI.Instance != null && SystemOverlayUI.Instance.IsVisible &&
+            !GalaxyMapManager.ShowingUI && Controls.Focus == InputLayer.Map && Current <= CrewView.Universe;
     }
 }
