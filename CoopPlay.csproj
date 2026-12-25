@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <TargetFramework>net35</TargetFramework>
-    <Version>0.15.2</Version>
+    <Version>0.16.0</Version>
     <!-- The helper's self-contained runtime DLLs must never resolve as game references. -->
     <EnableDefaultItems>false</EnableDefaultItems>
   </PropertyGroup>

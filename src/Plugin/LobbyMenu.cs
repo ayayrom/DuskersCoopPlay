@@ -50,8 +50,8 @@ namespace CoopPlay
             protected override void Build()
             {
                 Field("[N]ame", KeyCode.N, "Operator name", 20, () => Owner.playerName, s => Owner.playerName = s);
-                Row(Owner.lan ? "[L] Connection    LAN / Direct" : "[L] Connection    Online (Private)",
-                    KeyCode.L, Owner.lan ? "Switch to private EOS relay." : "Switch to LAN / Direct Connect.", () =>
+                Row(Owner.lan ? "[L] Connection     LAN" : "[L] Connection     Private",
+                    KeyCode.L, Owner.lan ? "Switch to a private lobby code." : "Switch to a LAN or VPN address.", () =>
                     {
                         Owner.lan = !Owner.lan;
                         MenuPanelUI.Instance.Clear();
@@ -61,8 +61,8 @@ namespace CoopPlay
                 Field("Pass[W]ord", KeyCode.W, "Optional lobby password", 48, () => Owner.password, s => Owner.password = s);
                 if (!Owner.lan)
                 {
-                    Row("[H] Host Game", KeyCode.H, "Create a private lobby and press P to copy its code.", () => Owner.Connect(true));
-                    Row("[J] Join with Code   " + Owner.code, KeyCode.J, "Use the host's private lobby code.", () =>
+                    Row("[H]ost Lobby", KeyCode.H, "Create a private lobby and press P to copy its code.", () => Owner.Connect(true));
+                    Row("[J]oin Lobby", KeyCode.J, "Enter the host's private lobby code.", () =>
                         Owner.Prompt("Private lobby code", Owner.code, 20, KeyCode.J, value =>
                         {
                             Owner.code = value;
@@ -79,7 +79,7 @@ namespace CoopPlay
             void Field(string label, KeyCode key, string prompt, int limit, Func<string> get, Action<string> set)
             {
                 bool secret = key == KeyCode.W;
-                Func<string> caption = () => label + "      " +
+                Func<string> caption = () => label.PadRight(19) +
                     (secret ? (get().Length == 0 ? "None" : "Set") : get());
                 DuskersMenuItem item = null;
                 item = Row(caption(), key, prompt, () =>
@@ -145,11 +145,11 @@ namespace CoopPlay
                             });
                     }
                 }
-                if (Owner.lan) Row(Owner.address + ":" + Owner.port, KeyCode.None, "");
+                if (Owner.lan) Row("LAN     " + Owner.address + ":" + Owner.port, KeyCode.None, "");
                 else
                     Row("[P]rivate code    " + Owner.code, KeyCode.P,
                         "Copy the private lobby code to your clipboard.", Owner.CopyPrivateCode);
-                Row("Chat [F4]", KeyCode.F4, "Read recent messages or send a message.", Owner.OpenChat);
+                Row("[F4] Crew Chat", KeyCode.F4, "Read recent messages or send a message.", Owner.OpenChat);
                 if (game.Hosting)
                 {
                     DuskersMenuItem access = null;
@@ -172,12 +172,7 @@ namespace CoopPlay
                         {
                             string player = game.Players[slot];
                             if (player == null) return;
-                            Dialogs.Ask(Owner.mod, "Crew management", player + "   " +
-                                (game.Latency(slot) * 1000).ToString("0") + " ms RTT\nRemove this player?", answer =>
-                            {
-                                if (answer.Button == ModalWindowResult.Yes && game.Players[slot] == player)
-                                    game.Remove(slot);
-                            });
+                            Owner.ConfirmRemoval(game, slot, player);
                         });
                     else roster[i] = Row("", KeyCode.None, "");
                 }
@@ -194,6 +189,7 @@ namespace CoopPlay
                     var player = game.Players[i];
                     if (lastSlot == game.Slot && previous[i] == player) continue;
                     previous[i] = player;
+                    if (game.Hosting && i != game.HostSlot) roster[i].Disabled = player == null;
                     roster[i].Label = (i + 1) + "   " + (player ?? "Available") +
                         (i == game.HostSlot ? "   HOST" : "") + (game.Slot == i ? "   YOU" : "");
                     changed = true;
@@ -218,31 +214,6 @@ namespace CoopPlay
             else CrewHud.Notify(mod, text, 5);
         }
 
-        internal void ManageCrew()
-        {
-            var game = session;
-            if (game == null || !game.Hosting || !game.StableMap || !CrewNavigation.OnMap(game)) return;
-            var names = new string[game.Players.Length];
-            string text = game.Open ? "O to close admission" : "O to reopen admission";
-            for (int i = 0; i < names.Length; i++)
-            {
-                names[i] = game.Reservation(i);
-                if (names[i] == null || i == game.HostSlot) continue;
-                text += "\n" + (i + 1) + "   " + names[i] + "   " + (game.Players[i] == null ? "reserved" :
-                    (game.Latency(i) * 1000).ToString("0") + " ms RTT");
-            }
-            Prompt(text + "\nEnter REMOVE and a seat number to release it.", "", 8, KeyCode.F6, value =>
-            {
-                if (session != game || !game.Hosting || !game.StableMap) return;
-                if (string.Equals(value, "O", StringComparison.OrdinalIgnoreCase)) game.SetOpen(!game.Open);
-                else if (value.StartsWith("REMOVE ", StringComparison.OrdinalIgnoreCase) &&
-                    int.TryParse(value.Substring(7), out var number) && number >= 1 && number <= names.Length &&
-                    names[number - 1] == game.Reservation(number - 1) && game.Remove(number - 1))
-                    CrewHud.Notify(mod, "Seat released.");
-                else CrewHud.Notify(mod, "No change. Check the roster.");
-            });
-        }
-
         internal void OpenChat()
         {
             var game = session;
@@ -250,7 +221,7 @@ namespace CoopPlay
             string[] lines = game.Chat;
             int start = Math.Max(0, lines.Length - 4);
             string recent = string.Join("\n", lines, start, lines.Length - start);
-            Prompt("Crew chat\n" + recent, "", 160, KeyCode.F4, text =>
+            Prompt(recent.Length == 0 ? "No messages yet." : recent, "", 160, KeyCode.F4, text =>
             {
                 if (session == game && !game.Say(text)) CrewHud.Notify(mod, "Wait or enter a shorter message.");
             });
@@ -281,7 +252,8 @@ namespace CoopPlay
                 return c >= ' ' && c <= '~' && c != '<' && c != '>';
             }
 
-            var result = Dialogs.Prompt(mod, "Online Play", prompt, answer =>
+            var result = Dialogs.Prompt(mod, key == KeyCode.F4 ? "Crew Chat" : "Online Play",
+                prompt + "\n\n[Enter] " + (key == KeyCode.F4 ? "Send" : "Accept") + "     [Esc] Cancel", answer =>
             {
                 if (answer.Button != ModalWindowResult.OK || string.IsNullOrEmpty(answer.Input)) return;
                 string value = answer.Input;

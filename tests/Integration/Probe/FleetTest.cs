@@ -73,19 +73,35 @@ public sealed partial class Probe
     static Transform CrewPanel => SystemOverlayUI.Instance == null ? null :
         SystemOverlayUI.Instance.transform.FindChild("panelMap/CoopCrew");
 
-    void CheckCrew(bool visible)
+    void CheckCrew(bool visible, bool boarding = false)
     {
         var panel = CrewPanel;
         Check((panel != null && panel.gameObject.activeInHierarchy) == visible,
             "Wrong crew visibility on " + Session.Stage + " / " + Controls.Focus);
         Check(CrewNavigation.OnMap(Session) == visible, "Map shortcuts active on wrong screen");
-        if (!visible) return;
-        var native = SystemOverlayUI.Instance.transform.FindChild("PanelRightMask/PanelTargetInfo");
+        var loadout = BoardingConfigUi.Instance;
+        var specs = loadout == null ? null : loadout.transform.FindChild("PanelPlayerShip/PanelShipInfo");
+        var boardPanel = specs == null ? null : specs.FindChild("CoopCrew") as RectTransform;
+        Check((boardPanel != null && boardPanel.gameObject.activeInHierarchy) == boarding,
+            "Wrong boarding roster visibility on " + Session.Stage + " / " + Controls.Focus);
+        if (!visible && !boarding) return;
+        if (boarding)
+        {
+            panel = boardPanel;
+            var screen = (RectTransform)loadout.transform;
+            var corners = new Vector3[4];
+            boardPanel.GetWorldCorners(corners);
+            Check(screen.InverseTransformPoint(corners[0]).y > screen.rect.yMin &&
+                specs.InverseTransformPoint(corners[1]).y < ((RectTransform)specs).rect.yMin,
+                "Boarding roster clipped or covering the specs");
+        }
+        var native = boarding ? specs : SystemOverlayUI.Instance.transform.FindChild("PanelRightMask/PanelTargetInfo");
         Check(panel.FindChild("Frame").GetComponent<Image>().sprite == native.GetComponent<Image>().sprite,
             "Crew frame does not match the map");
-        var title = panel.FindChild("Title").GetComponent<Text>();
-        Check(title.font == native.FindChild("TextName").GetComponent<Text>().font && title.text == "Crew",
-            "Crew heading does not match the map");
+        var title = panel.FindChild("Caption/Title").GetComponent<Text>();
+        var heading = boarding ? loadout.transform.FindChild("PanelTitle/Text") : native.FindChild("TextName");
+        Check(title.font == heading.GetComponent<Text>().font && title.text == "Crew  " + count + "/4",
+            "Wrong crew heading");
         foreach (var graphic in panel.GetComponentsInChildren<Graphic>())
         {
             Check(!graphic.raycastTarget, "Crew blocks the map");
@@ -182,7 +198,7 @@ public sealed partial class Probe
                 if (!Seen("opened", index))
                 {
                     if (!Boarding.Preparing || Session.Stage != Stage.Boarding || !Session.AllReady) return;
-                    CheckCrew(false);
+                    CheckCrew(false, true);
                     if (!Host)
                     {
                         AccessTools.Method(typeof(GalaxyMapManager), "CancelButtonPressed").Invoke(GalaxyMapManager.Instance, null);
@@ -199,6 +215,7 @@ public sealed partial class Probe
                 if (!Seen("boarding-panels", index))
                 {
                     Check(CrewNavigation.Current == panel && Boarding.Preparing, "Boarding panel " + panel);
+                    CheckCrew(false);
                     if (panel == CrewView.Ship) BoardingKeys.Press(KeyCode.Escape);
                     else CrewNavigation.Toggle(panel);
                     Mark("boarding-panels");

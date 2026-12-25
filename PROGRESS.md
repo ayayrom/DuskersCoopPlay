@@ -2,12 +2,13 @@
 
 ### Development build (protocol 25)
 
-Use CoopPlay 0.15.2 with DuskersAPI 1.1.1 and its matching profile patcher on every PC. Protocol 24 and earlier clients cannot join.
+Use CoopPlay 0.16.0 with DuskersAPI 1.1.1 and its matching profile patcher on every PC. Protocol 24 and earlier clients cannot join.
 
 - New campaigns use the host's previous co-op upgrade discoveries and first uses, including completed runs. Duskers chooses the starting equipment. The crew shares this progress through host transfers.
 - New campaigns start with procedural ships. Saved games retain their seed and opening type. Session profiles use the installed game version for ship generation and the crew shares ship scrap limits.
 - Guests can execute drone and equipment modifications. Fleet updates preserve local configuration cursors and the selected upgrade slot.
-- The left crew panel shows each player's screen only while you are looking at the campaign map. A host can repeat a command to close outstanding opening briefings while waiting for all players to load.
+- The crew panel shows each player's screen on the campaign map and under the ship specs during boarding. Hosts can manage lobby access and confirm seat removals with F6 on the map.
+- A host can repeat a command to close outstanding opening briefings while waiting for all players to load.
 
 - Everyone can use modifications, ship configuration and drone configuration on the map. Opening a personal panel turns off Follow Host. During boarding, use F7 for modifications and F8 for the ship. The crew sees who made each change.
 - The pause banner explains loading, reconnection, sync and loadout waits and names the players involved when known.

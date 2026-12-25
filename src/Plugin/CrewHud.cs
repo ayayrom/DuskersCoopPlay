@@ -6,53 +6,91 @@ namespace CoopPlay
 {
     internal static class CrewHud
     {
-        static readonly Color background = new Color(0, 0, 0, 0.96f);
-        static readonly Color signal = new Color(0.275f, 0.796f, 0.996f);
-        static readonly Color amber = new Color(1, 0.434f, 0);
-        static Component source;
-        static Font font;
-        static GUIStyle style;
-        static Font Typeface
+        internal static readonly Color Signal = new Color(0.275f, 0.796f, 0.996f);
+        internal static readonly Color Value = new Color(0.769f, 0.925f, 1);
+        static readonly Color warning = new Color(1, 0.434f, 0);
+        static ScreenPanel wait;
+        static int waitWidth;
+
+        internal static RectTransform Child(Transform parent, string name, float x, float y, float w, float h)
         {
-            get
+            var obj = new GameObject(name, typeof(RectTransform)) { layer = parent.gameObject.layer };
+            var rect = (RectTransform)obj.transform;
+            rect.SetParent(parent, false);
+            rect.anchorMin = rect.anchorMax = rect.pivot = Vector2.up;
+            rect.anchoredPosition = new Vector2(x, -y);
+            rect.sizeDelta = new Vector2(w, h);
+            return rect;
+        }
+
+        static PanelStyle Style(Color color)
+        {
+            var dialog = DialogUI.Instance;
+            var font = dialog != null ? dialog.bodyLabel?.label?.font : null;
+            if (font == null && World.IsLoaded && ConsoleWindow3.Instance != null)
+                font = ConsoleWindow3.Instance.GetComponentInChildren<Text>(true)?.font;
+            return new PanelStyle(Color.black, color, Mathf.Clamp(Screen.width / 96, 15, 22), 1, font);
+        }
+
+        static void Frame(ScreenPanel panel, Color color)
+        {
+            if (DialogUI.Instance == null) return;
+            var template = DialogUI.Instance.transform.FindChild("background/border")?.GetComponent<Image>();
+            if (template == null) return;
+            var rect = Child(panel.Background.transform, "Frame", 0, 0, 0, 0);
+            rect.anchorMin = Vector2.zero;
+            rect.anchorMax = Vector2.one;
+            var image = rect.gameObject.AddComponent<Image>();
+            image.sprite = template.sprite;
+            image.type = template.type;
+            image.color = color;
+            image.raycastTarget = false;
+        }
+
+        static void Fit(ScreenPanel panel, bool waiting)
+        {
+            // Leave the top-left notification stack clear even at 1024x768.
+            float notices = Mathf.Min(470, Mathf.Floor(Screen.width * 0.42f));
+            float width = waiting ? Mathf.Min(640, Screen.width - notices - 30) : notices;
+            float x = waiting ? Mathf.Max(notices + 20, (Screen.width - width) / 2) : 10;
+            var label = panel.Label;
+            label.alignment = waiting ? TextAnchor.MiddleCenter : TextAnchor.MiddleLeft;
+            var rect = new Rect(x, 10, width, 50);
+            panel.Bounds = rect;
+            rect.height = Mathf.Ceil(label.preferredHeight) + 24;
+            panel.Bounds = rect;
+        }
+
+        public static ScreenPanel Notify(ModContext mod, string message, float seconds = 4)
+        {
+            var panel = Screens.Notify(mod, "> " + message, seconds, Style(Value));
+            Frame(panel, Signal);
+            Fit(panel, false);
+            return panel;
+        }
+
+        internal static void ClearWait()
+        {
+            wait?.Dispose();
+            wait = null;
+        }
+
+        internal static void Wait(ModContext mod, string reason)
+        {
+            if (reason == null)
             {
-                var root = World.IsLoaded ? (Component)ConsoleWindow3.Instance :
-                    SystemOverlayUI.Instance != null ? (Component)SystemOverlayUI.Instance : MenuPanelUI.Instance;
-                if (root == null) return null;
-                if (source != root || font == null)
-                {
-                    source = root;
-                    font = root.transform.FindChild("panelMap/PanelResources/TextScrap")?.GetComponent<Text>()?.font ??
-                        root.GetComponentInChildren<Text>(true)?.font;
-                }
-                return font;
+                ClearWait();
+                return;
             }
-        }
-
-        public static void Notify(ModContext mod, string message, float seconds = 4) =>
-            Screens.Notify(mod, "> " + message, seconds, new PanelStyle(background, signal, 15, 1, Typeface));
-
-        static void Fill(float x, float y, float width, float height, Color color)
-        {
-            var prior = GUI.color;
-            GUI.color = color;
-            GUI.DrawTexture(new Rect(x, y, width, height), Texture2D.whiteTexture);
-            GUI.color = prior;
-        }
-
-        public static void Wait(string reason)
-        {
-            if (Event.current.type != EventType.Repaint) return;
-            if (style == null) style = new GUIStyle { richText = false, wordWrap = true, alignment = TextAnchor.MiddleCenter };
-            style.font = Typeface;
-            style.fontSize = Mathf.Clamp(Screen.width / 90, 13, 18);
-            style.normal.textColor = amber;
-            var content = new GUIContent("> " + reason);
-            float width = Mathf.Min(600, Screen.width - 24), height = style.CalcHeight(content, width - 20) + 16;
-            float x = (Screen.width - width) / 2, y = 12;
-            Fill(x, y, width, height, amber);
-            Fill(x + 1, y + 1, width - 2, height - 2, background);
-            GUI.Label(new Rect(x + 10, y, width - 20, height), content, style);
+            if (wait == null || !wait.IsCurrent)
+            {
+                wait = Screens.Panel(mod, InputLayer.None, new Rect(10, 10, 400, 50), reason, Style(warning));
+                Frame(wait, warning);
+            }
+            else if (wait.Text == reason && waitWidth == Screen.width) return;
+            waitWidth = Screen.width;
+            wait.Text = reason;
+            Fit(wait, true);
         }
     }
 }

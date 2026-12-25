@@ -46,6 +46,7 @@ namespace CoopPlay
             Authority.Install(mod);
             CombatSync.Install(mod);
             MissionMessages.Install(mod);
+            mod.Patch(typeof(CrewMenu));
             Terminal.Sending.Subscribe(mod, line =>
             {
                 if (session == null || !World.IsLoaded) return;
@@ -162,6 +163,8 @@ namespace CoopPlay
 
         void Leave()
         {
+            CrewMenu.Reset();
+            CrewHud.ClearWait();
             if (session != null) Application.runInBackground = background;
             reloading = false;
             checkpoint = null;
@@ -209,9 +212,8 @@ namespace CoopPlay
                 CrewHud.Notify(mod, error.Message);
         }
 
-        void OnGUI()
+        void ShowWait()
         {
-            if (session == null || !launched && !reloading) return;
             string reason = reloading ? "Host changed. Reloading the shared campaign..." : session.WaitReason();
             if (!reloading && !session.Reconnecting && World.IsLoaded && session.Stage == Stage.Mission)
             {
@@ -221,13 +223,17 @@ namespace CoopPlay
                     reason = session.Hosting || GameMenus.Kind == MenuKind.Pause ? "Mission paused. Resume to continue." :
                         "Mission paused. Waiting for " + session.Players[session.HostSlot] + " to resume.";
             }
-            if (reason != null) CrewHud.Wait(reason);
+            CrewHud.Wait(mod, reason);
         }
 
         void LateUpdate()
         {
-            if (!launched || session == null) return;
-            try { sync.Render(); }
+            if (session == null || !launched && !reloading) return;
+            try
+            {
+                ShowWait();
+                if (launched) sync.Render();
+            }
             catch (Exception error) { ReportError(error); }
         }
 

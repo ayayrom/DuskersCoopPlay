@@ -189,12 +189,56 @@ public sealed partial class Probe : BaseUnityPlugin
         throw new Exception("Missing native menu option " + key);
     }
 
+    void ManageLobby(bool testRemoval)
+    {
+        var dialog = DialogUI.Instance;
+        var finish = AccessTools.Method(typeof(DialogUI), "CloseDialogWithResult");
+        if (testRemoval)
+        {
+            plugin.ManageCrew();
+            var menu = AccessTools.Inner(typeof(CoopPlay.Plugin), "CrewMenu");
+            var active = AccessTools.Field(menu, "active").GetValue(null);
+            AccessTools.Method(menu, "Select").Invoke(active, new object[] { 1 });
+            finish.Invoke(dialog, new object[] { ModalWindowResult.Cancel });
+            Check(Dialogs.Visible && dialog.bodyLabel.label.text.Contains("Player 1") &&
+                dialog.buttonPanel.FocusedButtonIndex() == 1, "Missing safe removal confirmation");
+            finish.Invoke(dialog, new object[] { ModalWindowResult.No });
+            Check(Session.Count == count && Session.Open, "Cancelled removal changed the crew");
+        }
+        plugin.ManageCrew();
+        Canvas.ForceUpdateCanvases();
+        Check(Dialogs.Visible && !dialog.inputBox.gameObject.activeSelf && dialog.titleLabel.label.text == "Crew Management",
+            "Expected native crew controls");
+        var body = dialog.bodyLabel.label.rectTransform;
+        var grid = body.parent.FindChild("CoopSeats") as RectTransform;
+        Check(grid != null && grid.rect.width >= 513 && grid.rect.height >= 132 &&
+            grid.localPosition.y + grid.rect.yMin >= body.localPosition.y + body.rect.yMax - 1,
+            "Crew table does not fit the dialog " + body.rect);
+        Check(grid.FindChild("Operator1").GetComponent<Text>().text == "Player 1" &&
+            grid.FindChild("Ping1").GetComponent<Text>().text.EndsWith(" ms"), "Missing guest details");
+        var buttons = dialog.buttonPanel.GetComponentsInChildren<UIButton>();
+        Check(buttons[buttons.Length - 2].label.text == (Session.Open ? "[O] Close Lobby" : "[O] Open Lobby") &&
+            buttons[buttons.Length - 1].label.text == "[Esc] Back" && dialog.buttonPanel.FocusedButtonIndex() == 1,
+            "Wrong crew management actions");
+        finish.Invoke(dialog, new object[] { ModalWindowResult.OK });
+        if (!testRemoval) return;
+        using (var notice = CrewHud.Notify(probeMod, "Operator > " + new string('A', 160)))
+        {
+            CrewHud.Wait(probeMod, "Waiting for all operators to confirm their loadout.");
+            var pause = (ScreenPanel)AccessTools.Field(typeof(CrewHud), "wait").GetValue(null);
+            Check(notice.Label.font == dialog.bodyLabel.label.font && notice.Bounds.height > 62 &&
+                notice.Background.transform.FindChild("Frame") != null &&
+                !notice.Bounds.Overlaps(pause.Bounds), "Crew notifications clipped or overlapping");
+            CrewHud.ClearWait();
+        }
+    }
+
     void Edit(KeyCode key, string value)
     {
-        if (key == KeyCode.F6 && step == 3) plugin.ManageCrew();
-        else if (key == KeyCode.F4 && step >= 3) plugin.OpenChat();
+        if (key == KeyCode.F4 && step >= 3) plugin.OpenChat();
         else Select(key);
         Check(Dialogs.Visible, "Input dialog missing");
+        if (key == KeyCode.F4) Check(DialogUI.Instance.titleLabel.label.text == "Crew Chat", "Missing chat title");
         var field = DialogUI.Instance.inputBox.inputField;
         Check((field.inputType == InputField.InputType.Password) == (key == KeyCode.W), "Password input mode");
         field.text = "";
@@ -414,12 +458,12 @@ public sealed partial class Probe : BaseUnityPlugin
                     if (Host && !Seen("managed"))
                     {
                         if (!Session.StableMap) return;
-                        Edit(KeyCode.F6, "O");
+                        ManageLobby(true);
                         Check(!Session.Open, "Failed to close admission");
                         Mark("managed");
                     }
                     if (!AllObserved("closed", !Session.Open)) return;
-                    if (Host && !Session.Open) Edit(KeyCode.F6, "O");
+                    if (Host && !Session.Open) ManageLobby(false);
                     if (!Session.Open) return;
                     if (Host && !Seen("map-chat")) { Edit(KeyCode.F4, "prepare"); Mark("map-chat"); }
                     if (Session.Chat.Length < 2) return;

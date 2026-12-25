@@ -1,31 +1,28 @@
+using DuskersAPI;
+using static CoopPlay.CrewHud;
 using UnityEngine;
 using UnityEngine.UI;
 
 namespace CoopPlay
 {
-    // Use the same canvas, artwork and label/value styles as the ship details.
+    // Both rosters live on their own native canvas. Never reparent a native
+    // control or copy its input handlers, layout groups or animations.
     internal sealed class CrewPanel
     {
-        const int Width = 220, Row = 34;
+        const int Row = 35;
         static readonly string[] screens = { "System Map", "Galaxy Map", "Universe", "Modifications",
             "Ship Config", "Drone Config", "Boarding", "Travel", "Briefing", "Schematic", "Drone Cam",
             "Log", "Aliases", "Swap", "Menu", "Loading" };
+        internal static string ScreenName(CrewView view) => screens[(int)view];
+
         readonly Text[] names = new Text[PilotTable.Slots], views = new Text[PilotTable.Slots];
         readonly string[] players = new string[PilotTable.Slots];
-        RectTransform panel, frame, list;
-        Text mode;
+        RectTransform panel, frame, list, button;
+        Text title, mode;
+        Transform owner;
         int host, self;
-
-        static RectTransform Child(Transform parent, string name, int x, int y, int width, int height)
-        {
-            var obj = new GameObject(name, typeof(RectTransform)) { layer = parent.gameObject.layer };
-            var rect = (RectTransform)obj.transform;
-            rect.SetParent(parent, false);
-            rect.anchorMin = rect.anchorMax = rect.pivot = Vector2.up;
-            rect.anchoredPosition = new Vector2(x, -y);
-            rect.sizeDelta = new Vector2(width, height);
-            return rect;
-        }
+        float width;
+        bool boarding;
 
         static RectTransform Box(RectTransform rect, Image source)
         {
@@ -37,9 +34,9 @@ namespace CoopPlay
             return rect;
         }
 
-        Text Label(string name, Text source, TextAnchor alignment)
+        static Text Label(RectTransform rect, Text source, TextAnchor alignment)
         {
-            var label = Child(panel, name, 10, 0, Width - 20, 21).gameObject.AddComponent<Text>();
+            var label = rect.gameObject.AddComponent<Text>();
             label.font = source.font;
             label.fontSize = label.resizeTextMaxSize = source.fontSize;
             label.resizeTextMinSize = 10;
@@ -50,56 +47,70 @@ namespace CoopPlay
             return label;
         }
 
-        bool Create(Transform overlay)
+        bool Create(Transform root, bool board)
         {
-            var map = overlay.FindChild("panelMap");
-            var target = overlay.FindChild("PanelRightMask/PanelTargetInfo");
-            var background = map?.FindChild("PanelResources")?.GetComponent<Image>();
-            var border = target?.GetComponent<Image>();
-            var inner = target?.FindChild("infoTitlesPanel")?.GetComponent<Image>();
-            var heading = target?.FindChild("TextName")?.GetComponent<Text>();
-            var key = target?.FindChild("infoTitlesPanel/ClassLabelText")?.GetComponent<Text>();
-            var value = target?.FindChild("infoTitlesValuesPanel/ClassValueText")?.GetComponent<Text>();
-            if (background == null || border == null || inner == null || heading == null || key == null || value == null)
-                return false;
+            var parent = root.FindChild(board ? "PanelPlayerShip/PanelShipInfo" : "panelMap") as RectTransform;
+            var target = root.FindChild(board ? "PanelPlayerShip" : "PanelRightMask/PanelTargetInfo");
+            var background = root.FindChild(board ? "PanelTitle" : "panelMap/PanelResources")?.GetComponent<Image>();
+            var border = board ? parent?.GetComponent<Image>() : target?.GetComponent<Image>();
+            var inner = board ? root.FindChild("PanelLowerLeft/PanelLoadoutTitle/ImageBorder")?.GetComponent<Image>() :
+                target?.FindChild("infoTitlesPanel")?.GetComponent<Image>();
+            var heading = board ? root.FindChild("PanelTitle/Text")?.GetComponent<Text>() :
+                target?.FindChild("TextName")?.GetComponent<Text>();
+            var key = target?.FindChild(board ? "ShipInfo" : "infoTitlesPanel/ClassLabelText")?.GetComponent<Text>();
+            var value = target?.FindChild(board ? "PanelCTA/BoardingText" : "infoTitlesValuesPanel/ClassValueText")?.GetComponent<Text>();
+            if (parent == null || background == null || border == null || inner == null ||
+                heading == null || key == null || value == null) return false;
 
-            panel = Box(Child(map, "CoopCrew", 7, 7, Width, 0), background);
-            frame = Box(Child(panel, "Frame", 0, 0, Width, 0), border);
-            list = Box(Child(panel, "Players", 4, 26, Width - 8, 0), inner);
-            var title = Label("Title", heading, TextAnchor.MiddleCenter);
-            title.text = "Crew";
-            title.rectTransform.anchoredPosition = new Vector2(10, -3);
+            owner = root;
+            boarding = board;
+            width = board ? parent.rect.width : 220;
+            panel = Box(Child(parent, "CoopCrew", board ? 0 : 7, board ? 18 : 14, width, 0), background);
+            if (board) panel.anchorMin = panel.anchorMax = Vector2.zero;
+            frame = Box(Child(panel, "Frame", 0, 0, width, 0), border);
+            list = Box(Child(panel, "Players", 5, 22, width - 10, 0), inner);
+            var tab = Box(Child(panel, "Caption", (width - 134) / 2, -6, 134, 21), background);
+            Box(Child(tab, "Border", 0, 0, 134, 21), inner);
+            title = Label(Child(tab, "Title", 3, 0, 128, 21), heading, TextAnchor.MiddleCenter);
             for (int i = 0; i < names.Length; i++)
             {
-                names[i] = Label("Operator" + i, key, TextAnchor.MiddleLeft);
-                views[i] = Label("Screen" + i, value, TextAnchor.MiddleRight);
+                names[i] = Label(Child(panel, "Operator" + i, 11, 0, width - 22, 20), key, TextAnchor.MiddleLeft);
+                views[i] = Label(Child(panel, "Screen" + i, 11, 0, width - 22, 20), value, TextAnchor.MiddleRight);
+                if (board)
+                {
+                    names[i].color = Color.white;
+                    views[i].font = key.font;
+                    views[i].fontSize = views[i].resizeTextMaxSize = key.fontSize;
+                }
             }
-            mode = Label("Mode", key, TextAnchor.MiddleCenter);
+            var outline = board ? border : parent.FindChild("PanelButtons/buttonObjectives/border")?.GetComponent<Image>();
+            button = Box(Child(panel, "Shortcut", 5, 0, width - 10, 28), outline ?? border);
+            mode = Label(Child(button, "Mode", 4, 0, width - 18, 28), board ? value : heading, TextAnchor.MiddleCenter);
             host = -1;
             return true;
         }
 
-        static string ActionLabel(Session game)
+        string ActionLabel(Session game)
         {
-            if (game.Hosting)
-            {
-                if (!game.StableMap) return "";
-                return game.Open ? "[F6] Crew Open" : "[F6] Crew Closed";
-            }
+            if (boarding) return game.Finalizing ? "Confirming Loadout" : "[F4] Crew Chat";
+            if (game.Hosting) return game.StableMap ? "[F6] Manage Crew" : "";
             if (game.Reconnecting || game.Views[game.HostSlot] == CrewView.Travel) return "";
-            return game.FollowHost ? "[F] Follow Host On" : "[F] Follow Host Off";
+            return game.FollowHost ? "[F] Stop Following" : "[F] Follow Host";
         }
 
         internal void Display(Session game)
         {
-            if (!CrewNavigation.OnMap(game))
+            bool board = game.Stage == Stage.Boarding && Boarding.Preparing && BoardingConfigUi.Instance != null &&
+                BoardingConfigUi.Instance.IsVisible && CrewNavigation.Current == CrewView.Boarding &&
+                Controls.Focus == InputLayer.Boarding;
+            if (!board && !CrewNavigation.OnMap(game))
             {
                 if (panel != null && panel.gameObject.activeSelf) panel.gameObject.SetActive(false);
                 return;
             }
-            var overlay = SystemOverlayUI.Instance.transform;
-            if (panel != null && panel.parent.parent != overlay) Clear();
-            if (panel == null && !Create(overlay)) return;
+            var root = board ? BoardingConfigUi.Instance.transform : SystemOverlayUI.Instance.transform;
+            if (panel != null && owner != root) Clear();
+            if (panel == null && !Create(root, board)) return;
             if (!panel.gameObject.activeSelf) panel.gameObject.SetActive(true);
 
             int count = 0;
@@ -116,19 +127,21 @@ namespace CoopPlay
                     names[i].gameObject.SetActive(player != null);
                     views[i].gameObject.SetActive(player != null);
                     names[i].text = (i == self ? "> " : "") + (i == host ? "[H] " : "") + player;
-                    names[i].rectTransform.anchoredPosition = new Vector2(10, -29 - count * Row);
-                    views[i].rectTransform.anchoredPosition = new Vector2(10, -45 - count * Row);
+                    names[i].rectTransform.anchoredPosition = new Vector2(11, -25 - count * Row);
+                    views[i].rectTransform.anchoredPosition = new Vector2(11, -42 - count * Row);
                 }
                 if (player == null) continue;
-                views[i].text = screens[(int)game.Views[i]];
+                views[i].text = ScreenName(game.Views[i]);
                 count++;
             }
             string action = ActionLabel(game);
             if (!layout && mode.text == action) return;
+            title.text = "Crew  " + count + "/" + players.Length;
             mode.text = action;
-            mode.rectTransform.anchoredPosition = new Vector2(10, -34 - count * Row);
-            list.sizeDelta = new Vector2(Width - 8, count * Row + 8);
-            panel.sizeDelta = frame.sizeDelta = new Vector2(Width, count * Row + (action == "" ? 38 : 58));
+            button.gameObject.SetActive(action != "");
+            button.anchoredPosition = new Vector2(5, -35 - count * Row);
+            list.sizeDelta = new Vector2(width - 10, count * Row + 8);
+            panel.sizeDelta = frame.sizeDelta = new Vector2(width, count * Row + (action == "" ? 35 : 68));
         }
 
         internal void Clear()

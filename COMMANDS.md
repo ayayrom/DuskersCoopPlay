@@ -1,9 +1,15 @@
 # Duskers 1.205 command and upgrade coverage
 
-The development build uses protocol 24 and requires DuskersAPI 1.1.1. The
+The development build uses protocol 25 and requires DuskersAPI 1.1.1. The
 command coverage below identifies the builds on which it was recorded.
 
-The crew panel appears on the left of the system, galaxy and universe maps. It shows each operator's screen. The arrow marks you and [H] marks the host. On the map, guests can press F to follow the host and the host can press F6 to manage the crew. Closing a configuration window opened by Follow Host returns you to independent browsing.
+The crew panel appears on the left of the system, galaxy and universe maps and below the ship specs during boarding. It shows each operator's screen. The arrow marks you and [H] marks the host.
+
+On the map, press F to follow the host or stop following. Closing a configuration window opened by Follow Host returns you to independent browsing.
+
+Hosts can press F6 on the map to check seats, screens and ping. Press O to close or reopen the lobby, or Esc to go back. Select a bracketed seat number to remove a guest or release a reservation. The confirmation defaults to No.
+
+Press F4 in the lobby, on the map or during boarding to read crew chat. Enter sends a message and Esc cancels it.
 
 If a guest is still reading the opening briefing, the host can repeat the same mission command to close the briefing. The command runs once everyone has loaded. A different command prompts again.
 
