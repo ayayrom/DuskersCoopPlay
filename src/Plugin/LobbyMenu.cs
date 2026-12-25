@@ -189,6 +189,7 @@ namespace CoopPlay
                     var player = game.Players[i];
                     if (lastSlot == game.Slot && previous[i] == player) continue;
                     previous[i] = player;
+                    roster[i].OverridenColor = player == null ? Color.clear : CrewHud.Player(i);
                     if (game.Hosting && i != game.HostSlot) roster[i].Disabled = player == null;
                     roster[i].Label = (i + 1) + "   " + (player ?? "Available") +
                         (i == game.HostSlot ? "   HOST" : "") + (game.Slot == i ? "   YOU" : "");
@@ -211,7 +212,12 @@ namespace CoopPlay
         {
             if (World.IsLoaded && ConsoleWindow3.Instance != null)
                 MissionMessages.Local(text, ConsoleMessageType.Info);
-            else CrewHud.Notify(mod, text, 5);
+            else
+            {
+                int sender = Array.FindIndex(session.Players, name => name != null &&
+                    text.StartsWith(name + " > ", StringComparison.Ordinal));
+                CrewHud.Notify(mod, text, 5, sender);
+            }
         }
 
         internal void OpenChat()

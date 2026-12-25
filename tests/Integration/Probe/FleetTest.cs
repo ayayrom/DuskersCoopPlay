@@ -110,6 +110,39 @@ public sealed partial class Probe
         }
         Check(panel.FindChild("Operator" + Session.Slot).GetComponent<Text>().text.StartsWith("> "),
             "Missing local player marker");
+        var palette = new HashSet<Color>();
+        for (int i = 0; i < count; i++)
+        {
+            var color = panel.FindChild("Operator" + i).GetComponent<Text>().color;
+            Check(color == CrewHud.Player(i) && palette.Add(color), "Missing or duplicated seat color");
+        }
+    }
+
+    bool SharedDroneCursor()
+    {
+        var ui = Traverse.Create(BoardingConfigUi.Instance);
+        if (!Seen("focus-drone", index))
+        {
+            var hovered = ui.Field("_droneSlots").GetValue<BoardingConfigDronePanel[]>()[1].borderImage.rectTransform;
+            var canvas = hovered.GetComponentInParent<Canvas>();
+            var point = RectTransformUtility.WorldToScreenPoint(canvas.worldCamera, hovered.TransformPoint(hovered.rect.center));
+            Check(FleetCursors.Read(CrewView.Boarding, point).Target == 1, "Mouse hover missed drone 2");
+            ui.Field("_currentDroneSlot").SetValue(0);
+            ui.Method("SetFocusOnUpperPanel").GetValue();
+            Mark("focus-drone");
+            return false;
+        }
+        var panel = ui.Field("_droneSlots").GetValue<BoardingConfigDronePanel[]>()[0].borderImage;
+        for (int i = 0; i < count; i++)
+        {
+            var stripe = panel.transform.FindChild("CrewSeat" + i);
+            if (stripe == null || !stripe.gameObject.activeInHierarchy) return false;
+            var mark = stripe.GetComponent<Image>();
+            Check(!mark.raycastTarget && mark.color == CrewHud.Player(i) &&
+                mark.rectTransform.anchorMin.x == i / 4f && mark.rectTransform.anchorMax.x == (i + 1) / 4f,
+                "Overlapping or incorrect color on drone 1");
+        }
+        return true;
     }
 
     void FleetTest()
@@ -119,6 +152,13 @@ public sealed partial class Probe
         {
             case 4:
                 if (!Together("starting", FleetKey())) return;
+                bool pins = true;
+                for (int i = 0; i < count; i++)
+                {
+                    var pin = CrewMarkers()[i];
+                    pins &= pin != null && pin.Visible && pin.Icon.color == CrewHud.Player(i);
+                }
+                if (!AllObserved("map-pins", pins)) return;
                 CheckCrew(true);
                 Check(!Session.FollowHost, "Follow should be opt-in");
                 Session.Notification += item =>
@@ -154,7 +194,7 @@ public sealed partial class Probe
                 CheckCrew(Host);
                 if (Host && count == 4)
                 {
-                    var screens = new[] { "System Map", "Modifications", "Ship Config", "Drone Config" };
+                    var screens = new[] { "System Map", "Modifications", "Ship Config", "Drone Config  D1" };
                     for (int i = 0; i < count; i++)
                     {
                         Check(CrewPanel.FindChild("Operator" + i).GetComponent<Text>().text.EndsWith(Session.Players[i]),
@@ -375,6 +415,7 @@ public sealed partial class Probe
                     Check(!DroneAbilities.Grant(DroneUpgradeType.Scanner, out _).Succeeded, "Guest granted equipment");
                 }
                 if (!Together("prepare")) return;
+                if (!AllObserved("overlap", SharedDroneCursor())) return;
                 if (index == 1 && !Seen("rename", index))
                 {
                     Check(Session.RequestFleet(new FleetEdit(FleetAction.Rename, 1, 0, "Voyager")), "Boarding rename");

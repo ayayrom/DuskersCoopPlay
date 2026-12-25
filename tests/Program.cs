@@ -293,12 +293,20 @@ Reject<InvalidOperationException>(() => first.Start(1));
 host.Start(12345);
 Pump(() => seen.Count == 3);
 Check(guests.All(g => g.Seed == host.Seed), "Different universe seeds");
+host.Cursors[0] = new CrewCursor(FocusKind.Map, 7384);
+first.Views[first.Slot] = CrewView.Drones;
+first.Cursors[first.Slot] = new CrewCursor(FocusKind.Drone, 3, 2);
+Pump(() => host.Cursors[first.Slot].Target == 3 && guests.All(g =>
+    g.Cursors[0].Target == 7384 && g.Views[first.Slot] == CrewView.Drones &&
+    g.Cursors[first.Slot].Kind == FocusKind.Drone && g.Cursors[first.Slot].Detail == 2));
 Refused("private", "Campaign already started.");
 host.Begin(Stage.Mission, 42);
 host.Available = 30;
 host.Ready();
 host.SetSnapshot(BitConverter.GetBytes(77331));
 Pump(() => guests.All(g => g.Stage == Stage.Mission && g.Ship == 42) && snapshots == 3);
+Check(host.Cursors.All(c => c.Kind == FocusKind.None) &&
+    guests.All(g => g.Cursors.All(c => c.Kind == FocusKind.None)), "Stale crew cursor after transition");
 foreach (var guest in guests.Take(2)) guest.Ready();
 Pump(() => host.ReadyCount == 3);
 Check(!host.AllReady, "Started without the fourth operator");
@@ -548,7 +556,7 @@ for (int i = 0; i < 300 && !join.Joined; i++)
 Check(join.Joined && !join.Locked && join.Count == 2, "Open lobby failed");
 Console.WriteLine("Open lobby passed.");
 
-foreach (int version in new[] { 9, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24 })
+foreach (int version in new[] { 9, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25 })
 {
     using var legacy = new TcpListener(IPAddress.Loopback, 0);
     legacy.Start();

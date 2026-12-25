@@ -8,6 +8,25 @@ using UnityEngine;
 public sealed partial class Probe
 {
     static int buttons;
+    readonly System.Collections.Generic.List<string> briefingSteps = new System.Collections.Generic.List<string>();
+
+    ScreenMarker[] CrewMarkers()
+    {
+        var overlays = Traverse.Create(GameSync.Active).Field("highlights").GetValue<CrewHighlights>();
+        return Traverse.Create(overlays).Field("markers").GetValue<ScreenMarker[]>();
+    }
+
+    bool PilotMarker(int seat)
+    {
+        var tags = CrewMarkers();
+        var tag = tags[seat];
+        if (tag == null || !tag.Visible) return false;
+        Check(tag.Icon.color == CrewHud.Player(seat) && tag.Label.text == Session.Players[seat],
+            "Wrong pilot color or name");
+        for (int i = 0; i < tags.Length; i++)
+            if (i != seat) Check(tags[i] == null, "Spectator marked as a pilot");
+        return true;
+    }
     int acquired, queued, requested;
     Vector3 first, second;
     float angle;
@@ -111,6 +130,10 @@ public sealed partial class Probe
         switch (step)
         {
             case 4:
+                // The random opening derelict can require an unavailable bypass.
+                // Keep the isolated alias and pilot fixtures boardable.
+                if ((scenario == "mission" || scenario == "aliases") && Maps.SelectedShip.IsQuarantined)
+                    Ok(Derelicts.Configure(Maps.SelectedShip, quarantined: false));
                 if (scenario == "equipment" && !PrepareSharedItem()) return;
                 if (UpgradeScenario && !InstallShipSystems()) return;
                 if (scenario == "systems")
@@ -145,18 +168,28 @@ public sealed partial class Probe
                 if (scenario == "mission" && Host && World.IsLoaded && Session.LocalReady &&
                     Session.Readers().Length > 0 && !Session.SkipBriefing && !MissionLog.Reading)
                 {
-                    var firstTry = Terminal.Execute("status");
+                    // Use a real player alias with two different steps. Comparing
+                    // expanded commands alternates between them forever.
+                    System.IO.File.WriteAllText(GameFileHelper.AliasFullPath(), "begin=status;time\n");
+                    CommandHelper.ReloadAliasFile(false);
+                    Terminal.Executing.Subscribe(probeMod, item =>
+                    {
+                        if (item.Text == "status" || item.Text == "time") briefingSteps.Add(item.Text);
+                    });
+                    var firstTry = Terminal.Execute("begin");
                     Check(firstTry.Reason?.Contains("Repeat your command") == true && !Session.SkipBriefing,
                         "No warning before forcing start " + firstTry.Reason);
-                    Terminal.Execute("status");
-                    Check(Session.SkipBriefing && Session.FirstOrder == "status", "Repeat command did not force start");
+                    Terminal.Execute("begin");
+                    Check(Session.SkipBriefing && Session.FirstOrder == "begin" && briefingSteps.Count == 0,
+                        "Repeated alias did not force start as one submission");
                     Log("Confirmed force start after warning");
                 }
                 if (!World.IsLoaded || !GlobalSettings.MissionStarted || !Session.AllReady || frames < 120 ||
                     MissionControl.IsPaused || Controls.Focus != InputLayer.Mission) return;
                 Check(!Session.Reconnecting, "Disconnected while loading mission");
-                if (scenario == "mission" && Host) Check(Session.SkipBriefing && Session.FirstOrder == null,
-                    "First command was not consumed");
+                if (scenario == "mission" && Host) Check(Session.SkipBriefing && Session.FirstOrder == null &&
+                    string.Join(",", briefingSteps.ToArray()) == "status,time", "Alias did not execute exactly once: " +
+                    string.Join(",", briefingSteps.ToArray()));
                 Check(!Simulation.Faulted && (Host ? Simulation.Suspended == SimulationSystem.None :
                     Simulation.Suspended == SimulationSystem.All && sharedMarker == 93), "Mission authority or mod state");
                 Check(MissionEntities.Resolve(World.Drones[0].Key) == World.Drones[0].Native, "Missing shared drone identity");
@@ -177,6 +210,7 @@ public sealed partial class Probe
                 break;
             case 8:
                 if (seats.Owner(2) != 0) return;
+                if (!Host && !PilotMarker(0)) return;
                 if (!Host) Focus(2);
                 initialTick = Session.TickNumber;
                 Next();
@@ -213,6 +247,7 @@ public sealed partial class Probe
                 if (!Seen("transferred", index))
                 {
                     if (seats.Owner(2) != 1) return;
+                    if (Host && !PilotMarker(1)) return;
                     if (slot == 1) Check(acquired == 1, "Missing handoff message");
                     Check(Host ? Views.Mode == CameraMode.Schematic : Views.Mode == CameraMode.Drone,
                         "Cameras not independent");

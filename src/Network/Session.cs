@@ -648,6 +648,7 @@ namespace CoopPlay
                 if (p.Name == null) return;
                 Pilots.Disconnect(p.Slot);
                 Players[p.Slot] = null;
+                Cursors[p.Slot] = default(CrewCursor);
                 readyMask &= ~(1 << p.Slot);
                 states[p.Slot].Confirmed = 0;
                 states[p.Slot].Input = new PilotInput();

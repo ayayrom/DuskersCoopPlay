@@ -91,12 +91,12 @@ namespace CoopPlay
                     bool selectable = !host && seats[i] != null;
                     cells[i, 0].text = selectable ? "[" + (i + 1) + "]" : (i + 1).ToString();
                     cells[i, 1].text = seats[i] ?? "Available";
-                    cells[i, 2].text = present ? host ? "Host" : CrewPanel.ScreenName(game.Views[i]) :
+                    cells[i, 2].text = present ? host ? "Host" : CrewPanel.ScreenName(game, i) :
                         selectable ? "Reserved" : "";
                     cells[i, 3].text = present && !host ? (game.Latency(i) * 1000).ToString("0") + " ms" : "";
                     for (int col = 0; col < 4; col++)
                         cells[i, col].color = !present ? dialog.bodyLabel.label.color :
-                            col == 0 || col == 2 ? CrewHud.Signal : CrewHud.Value;
+                            col <= 1 ? CrewHud.Player(i) : CrewHud.Value;
                 }
             }
 

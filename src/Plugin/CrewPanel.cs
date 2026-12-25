@@ -13,7 +13,19 @@ namespace CoopPlay
         static readonly string[] screens = { "System Map", "Galaxy Map", "Universe", "Modifications",
             "Ship Config", "Drone Config", "Boarding", "Travel", "Briefing", "Schematic", "Drone Cam",
             "Log", "Aliases", "Swap", "Menu", "Loading" };
-        internal static string ScreenName(CrewView view) => screens[(int)view];
+        internal static string ScreenName(Session game, int slot)
+        {
+            var view = game.Views[slot];
+            string screen = screens[(int)view];
+            var cursor = game.Cursors[slot];
+            if (view == CrewView.Drones || view == CrewView.Boarding)
+            {
+                int drone = cursor.Kind == FocusKind.Drone ? cursor.Target :
+                    cursor.Kind == FocusKind.Inventory ? cursor.Detail : -1;
+                if (drone >= 0 && drone < 7) return screen + "  D" + (drone + 1);
+            }
+            return screen;
+        }
 
         readonly Text[] names = new Text[PilotTable.Slots], views = new Text[PilotTable.Slots];
         readonly string[] players = new string[PilotTable.Slots];
@@ -75,10 +87,10 @@ namespace CoopPlay
             for (int i = 0; i < names.Length; i++)
             {
                 names[i] = Label(Child(panel, "Operator" + i, 11, 0, width - 22, 20), key, TextAnchor.MiddleLeft);
+                names[i].color = Player(i);
                 views[i] = Label(Child(panel, "Screen" + i, 11, 0, width - 22, 20), value, TextAnchor.MiddleRight);
                 if (board)
                 {
-                    names[i].color = Color.white;
                     views[i].font = key.font;
                     views[i].fontSize = views[i].resizeTextMaxSize = key.fontSize;
                 }
@@ -131,7 +143,7 @@ namespace CoopPlay
                     views[i].rectTransform.anchoredPosition = new Vector2(11, -42 - count * Row);
                 }
                 if (player == null) continue;
-                views[i].text = ScreenName(game.Views[i]);
+                views[i].text = ScreenName(game, i);
                 count++;
             }
             string action = ActionLabel(game);

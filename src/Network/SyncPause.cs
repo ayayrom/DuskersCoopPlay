@@ -57,6 +57,7 @@ namespace CoopPlay
 
         void ResetPause()
         {
+            System.Array.Clear(Cursors, 0, Cursors.Length);
             appliedTick = pauseTick = 0;
             pausedAt = nextPause = 0;
             pauseRequested = false;

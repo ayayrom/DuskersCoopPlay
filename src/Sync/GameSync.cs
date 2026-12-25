@@ -19,10 +19,12 @@ namespace CoopPlay
         internal readonly Reconciliation Checks = new Reconciliation();
 
         readonly CrewPanel crew = new CrewPanel();
+        CrewHighlights highlights;
 
         public void Render()
         {
             crew.Display(game);
+            highlights.Render(game);
             if (game.Stage != Stage.Mission || !World.IsLoaded || !GlobalSettings.MissionStarted) return;
             if (Guest) Motion.Render(game);
 
@@ -56,6 +58,7 @@ namespace CoopPlay
         public void Join(ModContext mod, Session session)
         {
             Active = this;
+            highlights = new CrewHighlights(mod);
             NativePiloting.Game = game = session;
             Guest = !game.Hosting;
             navigation = new CrewNavigation();
@@ -105,7 +108,7 @@ namespace CoopPlay
                 if (string.Equals(command.Name, "coop", StringComparison.OrdinalIgnoreCase))
                     Checks.Command(command, game, Motion);
                 else if (!game.AllReady || resuming != null || game.Stage != Stage.Mission)
-                    command.Cancel(game.RequestStart(command.Text) ?? "Waiting for players.");
+                    command.Cancel("Waiting for players.");
                 else controls.Command(command, game, mod);
             });
             exit = MissionControl.ExitRequested.Subscribe(mod, request =>
@@ -162,6 +165,8 @@ namespace CoopPlay
         public void Clear()
         {
             crew.Clear();
+            highlights?.Clear();
+            highlights = null;
             if (game != null) game.Notification -= Show;
             Active = null;
             NativePiloting.Game = game = null;
@@ -223,7 +228,7 @@ namespace CoopPlay
 
         string[] hostEdits;
         byte[] beforeHostEdit;
-        readonly System.Collections.Generic.Queue<string> fleetUpdates = new System.Collections.Generic.Queue<string>();
+        readonly System.Collections.Generic.Queue<WorldEvent> fleetUpdates = new System.Collections.Generic.Queue<WorldEvent>();
         float nextNotice;
 
         internal void TrackHostEdits(FleetEdit[] edits)
@@ -314,7 +319,7 @@ namespace CoopPlay
         {
             if (value.Kind == EventKind.FleetChange)
             {
-                fleetUpdates.Enqueue(value.Message);
+                fleetUpdates.Enqueue(value);
                 return;
             }
             if (value.Native)
@@ -452,7 +457,8 @@ namespace CoopPlay
             {
                 game.Views[game.Slot] = CrewNavigation.MissionView;
                 if (game.FirstOrder != null && GlobalSettings.MissionStarted && Terminal.Available &&
-                    Terminal.InputText.Length == 0 && !MissionControl.IsPaused)
+                    Terminal.InputText.Length == 0 && !MissionControl.IsPaused && !Dialogs.Visible &&
+                    !GlobalSettings.ShowingGameOverlayWindow && AliasUI.Instance?.IsShowing != true)
                 {
                     var order = game.TakeFirstOrder();
                     if (order != null) Terminal.Execute(order);
@@ -475,7 +481,8 @@ namespace CoopPlay
                 }
                 else if (fleetUpdates.Count != 0 && Time.realtimeSinceStartup >= nextNotice)
                 {
-                    CrewHud.Notify(mod, fleetUpdates.Dequeue(), 3);
+                    var edit = fleetUpdates.Dequeue();
+                    CrewHud.Notify(mod, edit.Message, 3, edit.Slot);
                     nextNotice = Time.realtimeSinceStartup + 3;
                 }
             }

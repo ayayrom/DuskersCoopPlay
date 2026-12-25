@@ -1,9 +1,13 @@
 # Duskers 1.205 command and upgrade coverage
 
-The development build uses protocol 25 and requires DuskersAPI 1.1.1. The
+The development build uses protocol 26 and requires DuskersAPI 1.1.1. The
 command coverage below identifies the builds on which it was recorded.
 
 The crew panel appears on the left of the system, galaxy and universe maps and below the ship specs during boarding. It shows each operator's screen. The arrow marks you and [H] marks the host.
+
+Each seat has a color that stays with it through host changes. Map pins show the seat number. In boarding and drone configuration, move the mouse over a drone or use the keyboard to mark it. Colored segments along the frame show everyone pointing at the same slot. Ship equipment, inventory, modifications and swap selections appear when you can see the corresponding panel. Your selection stays independent.
+
+On the mission schematic, the colored name beside a drone identifies its pilot. Spectators and queued operators get the marker when they take control.
 
 On the map, press F to follow the host or stop following. Closing a configuration window opened by Follow Host returns you to independent browsing.
 
@@ -11,7 +15,7 @@ Hosts can press F6 on the map to check seats, screens and ping. Press O to close
 
 Press F4 in the lobby, on the map or during boarding to read crew chat. Enter sends a message and Esc cancels it.
 
-If a guest is still reading the opening briefing, the host can repeat the same mission command to close the briefing. The command runs once everyone has loaded. A different command prompts again.
+If a guest is still reading the opening briefing, the host can repeat the same mission command to close the briefing. For an alias such as `begin`, type `begin` again. CoopPlay submits the original line once everyone has loaded. A different command prompts again.
 
 You can steer with the arrow keys while typing a mission command. Switching to the schematic holds your drone for 1.5 seconds. Return to the same drone within that time to keep control. Switching directly to another drone releases the first one immediately. Only queued pilots see a control acquisition message.
 

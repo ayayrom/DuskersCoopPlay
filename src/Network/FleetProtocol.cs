@@ -7,6 +7,43 @@ namespace CoopPlay
         Briefing, Schematic, Drone, Log, Aliases, Swap, Menu, Loading }
     internal enum FleetAction : byte { Assign, Equip, Store, InstallShip, StoreShip, Modify, Craft, Scrap, Rename }
 
+    // A cursor identifies a native object or list position, never screen
+    // coordinates, text being edited, or an instruction to move another cursor.
+    internal enum FocusKind : byte { None, Map, Board, Drone, Inventory, Ship, Stores, Category, Item, Queue, Swap }
+
+    internal struct CrewCursor
+    {
+        internal readonly FocusKind Kind;
+        internal readonly int Target, Detail, Page, Action;
+
+        internal CrewCursor(FocusKind kind, int target, int detail = 0, int page = 0, int action = 0)
+        {
+            Kind = kind;
+            Target = target;
+            Detail = detail;
+            Page = page;
+            Action = action;
+        }
+
+        internal void Write(BinaryWriter w)
+        {
+            w.Write((byte)Kind);
+            if (Kind == FocusKind.None) return;
+            w.Write(Target);
+            w.Write((byte)Detail);
+            w.Write((byte)Page);
+            w.Write((byte)Action);
+        }
+
+        internal static CrewCursor Read(BinaryReader r)
+        {
+            var kind = (FocusKind)r.ReadByte();
+            if (kind > FocusKind.Swap) throw new InvalidDataException("Invalid crew cursor.");
+            return kind == FocusKind.None ? default(CrewCursor) :
+                new CrewCursor(kind, r.ReadInt32(), r.ReadByte(), r.ReadByte(), r.ReadByte());
+        }
+    }
+
     // References are indices into one particular fleet revision. Never accept
     // equipment definitions, prices, balances or arbitrary methods from a guest.
     internal struct FleetEdit
@@ -42,6 +79,7 @@ namespace CoopPlay
     internal sealed partial class Session
     {
         public readonly CrewView[] Views = new CrewView[PilotTable.Slots];
+        internal readonly CrewCursor[] Cursors = new CrewCursor[PilotTable.Slots];
         public bool FollowHost { get; set; }
         public int FleetRevision { get; private set; }
         public int FleetEditor { get; private set; }
@@ -113,6 +151,7 @@ namespace CoopPlay
         void WriteEdit(BinaryWriter w)
         {
             w.Write((byte)Views[Slot]);
+            Cursors[Slot].Write(w);
             w.Write(confirmedRevision);
             w.Write(Editing ? transaction : 0);
             if (!Editing) return;
@@ -123,7 +162,13 @@ namespace CoopPlay
 
         void ReceiveEdit(int slot, int epoch, BinaryReader r)
         {
-            Views[slot] = ReadView(r);
+            var view = ReadView(r);
+            var cursor = CrewCursor.Read(r);
+            if (epoch == Epoch)
+            {
+                Views[slot] = view;
+                Cursors[slot] = cursor;
+            }
             int confirmed = r.Range(0, FleetRevision);
             if (epoch == Epoch && Finalizing) states[slot].Confirmed = confirmed;
             int id = r.Range(0);
@@ -168,7 +213,11 @@ namespace CoopPlay
 
         void PublishFleet(int slot, BinaryWriter w)
         {
-            for (int i = 0; i < Views.Length; i++) w.Write((byte)Views[i]);
+            for (int i = 0; i < Views.Length; i++)
+            {
+                w.Write((byte)Views[i]);
+                Cursors[i].Write(w);
+            }
             w.Write(FleetRevision);
             w.Write(Finalizing);
             w.Write((byte)FleetEditor);
@@ -180,7 +229,10 @@ namespace CoopPlay
             for (int i = 0; i < Views.Length; i++)
             {
                 var view = ReadView(r);
-                if (i != Slot) Views[i] = view;
+                var cursor = CrewCursor.Read(r);
+                if (i == Slot) continue;
+                Views[i] = view;
+                Cursors[i] = cursor;
             }
             FleetRevision = r.Range(FleetRevision);
             Finalizing = r.ReadBoolean();

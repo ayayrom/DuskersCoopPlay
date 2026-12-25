@@ -20,6 +20,8 @@ namespace CoopPlay
         string code = "";
         string Setting(string name) => Config.Bind("EOS", name, "", "EOS game client configuration").Value;
         string playerName = "Operator", address = "127.0.0.1", port = "27835", password = "";
+        internal static bool Focused { get; private set; } = true;
+        void OnApplicationFocus(bool focused) => Focused = focused;
 
         void Awake()
         {
@@ -49,11 +51,21 @@ namespace CoopPlay
             mod.Patch(typeof(CrewMenu));
             Terminal.Sending.Subscribe(mod, line =>
             {
-                if (session == null || !World.IsLoaded) return;
-                string text = line.Text.TrimStart();
-                if (!text.StartsWith("say ", StringComparison.OrdinalIgnoreCase) &&
-                    !string.Equals(text, "say", StringComparison.OrdinalIgnoreCase)) return;
-                line.Cancel(session.Say(text.Substring(3).Trim()) ? "Message sent." : "Wait or enter a shorter message.");
+                if (session == null || !World.IsLoaded || line.IsCancelled) return;
+                string text = line.Text.Trim();
+                if (text.StartsWith("say ", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(text, "say", StringComparison.OrdinalIgnoreCase))
+                {
+                    line.Cancel(session.Say(text.Substring(3).Trim()) ? "Message sent." : "Wait or enter a shorter message.");
+                    return;
+                }
+                // Sending observes a single submission. Executing sees each
+                // expanded step, which must never count as another confirmation.
+                if (!session.Hosting || session.AllReady || session.Stage != Stage.Mission ||
+                    text.Equals("coop", StringComparison.OrdinalIgnoreCase) ||
+                    text.StartsWith("coop ", StringComparison.OrdinalIgnoreCase)) return;
+                var reason = session.RequestStart(text);
+                if (reason != null) line.Cancel(reason);
             });
             GameMenus.Opening.Subscribe(mod, menu =>
             {

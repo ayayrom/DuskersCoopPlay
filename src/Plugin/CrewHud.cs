@@ -8,6 +8,12 @@ namespace CoopPlay
     {
         internal static readonly Color Signal = new Color(0.275f, 0.796f, 0.996f);
         internal static readonly Color Value = new Color(0.769f, 0.925f, 1);
+        // Seat order survives host migration. Keep the same identity on all screens.
+        static readonly Color[] colors = {
+            new Color32(68, 213, 255, 255), new Color32(255, 183, 54, 255),
+            new Color32(240, 115, 218, 255), new Color32(135, 244, 91, 255)
+        };
+        internal static Color Player(int slot) => slot >= 0 && slot < colors.Length ? colors[slot] : Signal;
         static readonly Color warning = new Color(1, 0.434f, 0);
         static ScreenPanel wait;
         static int waitWidth;
@@ -61,10 +67,10 @@ namespace CoopPlay
             panel.Bounds = rect;
         }
 
-        public static ScreenPanel Notify(ModContext mod, string message, float seconds = 4)
+        public static ScreenPanel Notify(ModContext mod, string message, float seconds = 4, int slot = -1)
         {
             var panel = Screens.Notify(mod, "> " + message, seconds, Style(Value));
-            Frame(panel, Signal);
+            Frame(panel, Player(slot));
             Fit(panel, false);
             return panel;
         }
