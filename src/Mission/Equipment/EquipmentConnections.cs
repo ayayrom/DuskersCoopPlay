@@ -29,6 +29,16 @@ namespace CoopPlay
         bool approaching, collecting, wasActive, pickup, gatherAll;
         int[] monitored, failed;
 
+        // The native gatherer only sets this flag if scrap was visible when
+        // the order started. Keep "all" through the pump approach so EndPumpFuel
+        // checks the room again, including piles discovered during the trip.
+        internal static void KeepGathering(BaseDroneUpgrade item)
+        {
+            if (item is GathererUpgrade gear && gear.drone != null &&
+                (gear.drone.isPumpingFuel || (bool)pumping.GetValue(gear)))
+                gear.drone.isGatheringLoot = true;
+        }
+
         static void WriteList(BinaryWriter w, List<Room> rooms)
         {
             w.Size(rooms.Count, 256);

@@ -12,6 +12,9 @@ public sealed partial class Probe
     DoorHandle inner, outer;
     DoorHandle[] toggleDoors;
     int salvageCount, scanner;
+    int scrapBefore;
+    bool sawPump;
+    LootHandle firstPile, secondPile;
 
     void ConfigureDevices()
     {
@@ -251,6 +254,77 @@ public sealed partial class Probe
             case 20:
                 Check(denied == 0, "Chained door toggle failed");
                 if (results.Count != 10 || !DoorPattern(false) || !Together("doors-restored")) return;
+                var collector = World.FindDrone(1);
+                scrapBefore = collector.Scrap;
+                if (Host)
+                {
+                    var room = Array.Find(World.Rooms, r => r.Native == pump.roomLocation);
+                    Ok(room.Discover());
+                    Ok(room.SetExplored(true));
+                    pump.Scanned();
+                    var center = NavigationHelper.GetMainRoomWaypoint(room.Native).transform.position;
+                    collector.Native.MoveToPosition(center);
+                    collector.Native.CurrentRoom = room.Native;
+                    Ok(Loot.Place(room, center, out firstPile));
+                    Ok(Loot.Place(room, center + Vector3.right * 0.7f, out secondPile));
+                    Log("Pump " + pump.transform.position + " scrap " + center + " room " + room.Label);
+                }
+                if (index == 1) Focus(1);
+                Next();
+                break;
+            case 21:
+                var unit = World.FindDrone(1);
+                if (Host)
+                {
+                    firstPile.Native.Scanned();
+                    secondPile.Native.Scanned();
+                    Check(pump.HasBeenSeen() && pump.hasFuel && firstPile.CanGather && secondPile.CanGather,
+                        "Expected a discovered fuel pump and two visible scrap piles");
+                }
+                if (Session.Pilots.Owner(1) < 0 || unit.Room?.Native != pump.roomLocation ||
+                    !Together("at-pump")) return;
+                if (index == 1) Issue("gather all");
+                Next();
+                break;
+            case 22:
+                var carrier = World.FindDrone(1);
+                Check(denied == 0, "Gather all rejected");
+                if (carrier.Native.isPumpingFuel) sawPump = true;
+                if (!sawPump || carrier.PropulsionFuel != 4 || carrier.JumpFuel != 2 || carrier.Native.isPumpingFuel ||
+                    carrier.Native.isGatheringLoot || carrier.Scrap < scrapBefore + 2) return;
+                if (!Seen("gathered", index)) Check(!pump.hasFuel && results.Count == 11, "Fuel or gather command count");
+                if (!Together("gathered", carrier.Scrap.ToString())) return;
+                Log("Gather all collected fuel and " + (carrier.Scrap - scrapBefore) + " scrap");
+                scrapBefore = carrier.Scrap;
+                if (Host) pump.countJumpFuel = 1;
+                Next();
+                break;
+            case 23:
+                if (!AllObserved("refill", pump.countJumpFuel == 1)) return;
+                if (index == 1) Issue("gather all; gather 1 list");
+                Next();
+                break;
+            case 24:
+                var gathering = World.FindDrone(1);
+                if (!gathering.Native.isPumpingFuel) return;
+                if (Host)
+                {
+                    var point = NavigationHelper.GetMainRoomWaypoint(gathering.Room.Native).transform.position;
+                    Ok(Loot.Place(gathering.Room, point, out firstPile));
+                }
+                Next();
+                break;
+            case 25:
+                var final = World.FindDrone(1);
+                Check(denied == 0, "Rejected follow-up during gather all");
+                if (Host && final.Native.isPumpingFuel && !firstPile.CanGather) firstPile.Native.Scanned();
+                if (final.Native.isPumpingFuel || final.JumpFuel != 3 || final.Native.isGatheringLoot) return;
+                Check(final.Scrap == scrapBefore + 1, "Gather all stopped after fuel despite discovered scrap");
+                if (results.Count < 13) return;
+                Check(results.Count == 13 && results[12].Contains("list  " + final.Scrap + " scrap"),
+                    "Follow-up ran before scrap was loaded");
+                if (!Together("new-scrap", final.Scrap.ToString())) return;
+                Log("Gather all collected scrap discovered during pumping");
                 Finish("PASS");
                 break;
         }

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Reflection;
 using HarmonyLib;
@@ -105,6 +106,33 @@ namespace CoopPlay
             return item;
         }
 
+        // Native swap UI refreshes both panels, but terminal transfers and
+        // incoming snapshots use the slot setters directly on each machine.
+        [HarmonyPatch]
+        internal static class SlotChanges
+        {
+            static IEnumerable<MethodBase> TargetMethods()
+            {
+                yield return AccessTools.Method(typeof(Drone), nameof(Drone.AddDroneUpgrade),
+                    new[] { typeof(int), typeof(BaseDroneUpgrade) });
+                yield return AccessTools.Method(typeof(Drone), nameof(Drone.RemoveDroneUpgrade),
+                    new[] { typeof(int), typeof(bool) });
+            }
+
+            static void Postfix(Drone __instance)
+            {
+                if (NativePiloting.Game != null && GlobalSettings.MissionStarted) RefreshPanels(__instance);
+            }
+        }
+
+        static void RefreshPanels(Drone drone)
+        {
+            var manager = DroneManager.Instance;
+            SchematicViewCanvas.Instance?.RefreshDrone(drone.DroneNumber);
+            if (manager != null && manager.CurrentDrone == drone && manager.currentDronePanel != null)
+                manager.currentDronePanel.UpgradesChanged = true;
+        }
+
         public void Apply(BaseUpgrade item)
         {
             if (item.BrokenState != Condition) item.OverrideBrokenState(Condition);
@@ -141,9 +169,7 @@ namespace CoopPlay
             if (refresh && d.drone != null && DroneManager.Instance != null)
             {
                 if (d is IUpdateCameraView view) view.UpdateCameraView();
-                SchematicViewCanvas.Instance?.RefreshDrone(d.drone.DroneNumber);
-                if (DroneManager.Instance.CurrentDrone == d.drone && DroneManager.Instance.currentDronePanel != null)
-                    DroneManager.Instance.currentDronePanel.UpgradesChanged = true;
+                RefreshPanels(d.drone);
             }
             if (d is IStorageUpgrade storage && storage.Quantity != Quantity) storage.OverrideQuantity(Quantity);
             if (d is IPoweredObject battery && battery.CurrentPower != Power) battery.OverridePower(Power);

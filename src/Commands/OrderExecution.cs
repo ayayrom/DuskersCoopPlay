@@ -241,10 +241,12 @@ namespace CoopPlay
                 drone.Native.IsBeingSwapped || drone.Native.IsUnderShipControl || drone.Native.IsBeingTowed ||
                 drone.Native.isBeingPulledOut) return ActionResult.Reject("Drone unavailable.");
             var action = input.Option;
+            // A rejected order during pumping must not cancel the scrap leg.
+            if (drone.Native.isPumpingFuel && input.Command != Order.Stop)
+                return ActionResult.Reject("Drone gathering fuel.");
             if (input.Command != Order.Gather && input.Command != Order.Pickup) drone.Native.isGatheringLoot = false;
             if (input.Command == Order.Stop)
                 return action == Option.Default ? drone.CancelMovement() : invalid;
-            if (drone.Native.isPumpingFuel) return ActionResult.Reject("Drone gathering fuel.");
             if (input.Command == Order.Navigate || input.Command == Order.NavigateDoor)
             {
                 if (action != Option.Default) return invalid;
@@ -289,6 +291,8 @@ namespace CoopPlay
                     args, new List<int>(),
                     name + " " + string.Join(" ", args.ToArray())) { RequestConfirmed = destruct && !cancel };
                 drone.Native.ExecuteCommand(command, false);
+                if (!destruct && action == Option.All && command.Handled)
+                    EquipmentState.KeepGathering(drone.Upgrade(DroneUpgradeType.Gatherer));
                 return command.Handled ? ActionResult.Success : invalid;
             }
             var type = Upgrade(input.Command);
@@ -308,7 +312,9 @@ namespace CoopPlay
                     }
                     if (drone.Room == null || drone.Native.isGatheringLoot || action != Option.Default && action != Option.All)
                         return invalid;
-                    return Native(item, action == Option.All ? "all" : null);
+                    var result = Native(item, action == Option.All ? "all" : null);
+                    if (result.Succeeded && action == Option.All) EquipmentState.KeepGathering(item);
+                    return result;
                 case Order.Tow:
                 case Order.TowEquipment:
                     return Tow(input, drone, item);

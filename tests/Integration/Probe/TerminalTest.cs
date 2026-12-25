@@ -18,6 +18,21 @@ public sealed partial class Probe
     Drone swapPartner;
     bool watchedRoute;
 
+    static bool SchematicMatches(Drone drone)
+    {
+        var panel = Array.Find(SchematicViewCanvas.Instance.dronePanels, p => p != null && ReferenceEquals(p.ThisDrone, drone));
+        if (panel == null || panel.UpgradesChanged) return false;
+        for (int i = 0; i < drone.NumberOfUpgradeSlots; i++)
+        {
+            var item = drone.Upgrades[i];
+            string expected = item == null ? "---" : DroneManager.GetDroneUpgradeText(item);
+            string actual = panel.upgradeSlots[i].label.text;
+            Check(actual == expected, "Schematic drone " + drone.DroneNumber + " slot " + i +
+                " shows " + actual + " instead of " + expected);
+        }
+        return true;
+    }
+
     static int PendingOrders(DroneHandle drone)
     {
         var pending = (List<ExecutedCommand>)AccessTools.Field(typeof(Drone), "queuedCommands").GetValue(drone.Native);
@@ -173,7 +188,8 @@ public sealed partial class Probe
                 Next();
                 break;
             case 16:
-                if (!AllObserved("panel-change", results.Count == 11 && one.Upgrade(DroneUpgradeType.AreaSensor) == null)) return;
+                if (!AllObserved("panel-change", results.Count == 11 && one.Upgrade(DroneUpgradeType.AreaSensor) == null &&
+                    (index == 1 || SchematicMatches(one.Native) && SchematicMatches(two.Native) && SchematicMatches(three.Native)))) return;
                 if (index == 1)
                 {
                     DroneManager.Instance.HideUpgradeSwapUI();
@@ -187,7 +203,8 @@ public sealed partial class Probe
                 Next();
                 break;
             case 18:
-                if (Session.Pilots.Owner(1) >= 0 || !Together("unlocked")) return;
+                if (Session.Pilots.Owner(1) >= 0 || !SchematicMatches(one.Native) || !SchematicMatches(two.Native) ||
+                    !SchematicMatches(three.Native) || !Together("unlocked")) return;
                 if (index == 1) Issue("st a1");
                 Next();
                 break;
@@ -460,12 +477,14 @@ public sealed partial class Probe
                 Next();
                 break;
             case 23:
-                if (!AllObserved("looted", two.Upgrade(DroneUpgradeType.Scanner) != null && results.Count >= 10)) return;
+                if (!AllObserved("looted", two.Upgrade(DroneUpgradeType.Scanner) != null && results.Count >= 10 &&
+                    SchematicMatches(two.Native) && SchematicMatches(three.Native))) return;
                 if (pilot) Issue("swap 2 2 3 3");
                 Next();
                 break;
             case 24:
-                if (three.Upgrade(DroneUpgradeType.Scanner) == null || results.Count < 11 || !Together("swap")) return;
+                if (three.Upgrade(DroneUpgradeType.Scanner) == null || results.Count < 11 ||
+                    !SchematicMatches(two.Native) || !SchematicMatches(three.Native) || !Together("swap")) return;
                 if (pilot) Issue("stop 1");
                 Next();
                 break;

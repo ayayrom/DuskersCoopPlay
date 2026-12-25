@@ -34,14 +34,37 @@ namespace CoopPlay
             var pending = queue(drone);
             if (!input.Chained)
             {
-                pending.RemoveAll(command => command is QueuedOrder);
+                if (!drone.isPumpingFuel || input.Command == Order.Stop)
+                    pending.RemoveAll(command => command is QueuedOrder);
                 return false;
             }
-            if (!busy(drone)) return false;
+            if (!busy(drone) && !Gathering(drone)) return false;
             if (pending.Count < PilotInput.MaxOrders) pending.Add(new QueuedOrder(game, slot, input));
             else game.Notify(slot, new WorldEvent(EventKind.CommandResult, slot: slot, position: 1,
                 message: "Too many pending orders for this drone."));
             return true;
+        }
+
+        static bool Gathering(Drone drone) => drone.isPumpingFuel || drone.isGatheringLoot;
+
+        // Vanilla clears its movement flag at the pump and at each pile.
+        // Let the gatherer finish the whole job before releasing follow-ups.
+        [HarmonyPatch(typeof(GathererUpgrade), nameof(GathererUpgrade.Update))]
+        internal static class GatherFinished
+        {
+            static void Prefix(GathererUpgrade __instance, out bool __state)
+            {
+                __state = NativePiloting.Game?.Hosting == true && __instance.drone != null &&
+                    Gathering(__instance.drone);
+            }
+
+            static void Postfix(GathererUpgrade __instance, bool __state)
+            {
+                if (!__state) return;
+                var drone = __instance.drone;
+                if (drone == null || Gathering(drone) || busy(drone)) return;
+                if (queue(drone).Exists(command => command is QueuedOrder)) drone.ArrivedAtDestination();
+            }
         }
 
         static bool Prefix(Drone __instance, ExecutedCommand __0)

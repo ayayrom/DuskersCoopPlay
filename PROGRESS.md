@@ -2,9 +2,13 @@
 
 ### Development build (protocol 22)
 
-Use CoopPlay 0.13.5 on every PC. Shared orders in an alias now travel together
+Use CoopPlay 0.13.6 on every PC. Shared orders in an alias travel together
 in one input. Protocol 21 and earlier clients cannot join.
 
+- `gather all` checks for scrap again after pumping fuel. Queued orders
+  wait for the gatherer to finish collecting the remaining piles.
+- Swapping or looting an upgrade refreshes both drones’ equipment slots
+  on the host and each guest, including slots that become empty.
 - The host checks pilot ownership when accepting and running each drone order.
   Switching your own view keeps pending orders. A takeover cancels them.
 

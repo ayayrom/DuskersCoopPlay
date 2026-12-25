@@ -21,7 +21,7 @@ The world probe checks command routing on both players against all 38 groups in 
 | flag | Shared room list or clear | Systems |
 | navigate, nav, stop | Specify a room, door, home or another drone. `navigate 1 2 3` sends 1 and 2 to drone 3. In drone view, `navigate 2` calls 2 to the selected drone. | Terminal interrupted sequence, Aliases `begin`, `end`, abbreviated rendezvous and round trip |
 | dock | Shared airlock | Security redock |
-| generator, gather, pickup | Shared drone number, power on/off, gather list/all, pickup all | Terminal power and gathering, Abilities pickup |
+| generator, gather, pickup | Shared drone number, power on/off, gather list/all, pickup all | Terminal power and gathering, World fuel followed by scrap and a queued cargo list, Abilities pickup |
 | scan, motion, stealth, shield, sonic | Shared drone number and toggles where applicable | Abilities scan, activation and deactivation |
 | turret | Shared on, off or safety. Brute or legacy swarm turret | Terminal brute turret and Legacy swarm turret on/off |
 | interface, shipscan, defense, survey | Shared interface, room scan, defenses and survey | Security |
