@@ -17,6 +17,9 @@ namespace CoopPlay
         static readonly System.Reflection.FieldInfo upgrades = AccessTools.Field(typeof(BoardingConfigShipPanel), "_upgradeSlots");
         static readonly System.Reflection.FieldInfo list = AccessTools.Field(typeof(ModificationUI), "selectedList");
         static readonly System.Reflection.FieldInfo visible = AccessTools.Field(typeof(ModificationUI), "visibleList");
+        static readonly System.Reflection.FieldInfo swapCursor = AccessTools.Field(typeof(DroneSwapUi2), "_cursorPos");
+        static readonly System.Reflection.FieldInfo swapPanels = AccessTools.Field(typeof(DroneSwapUi2), "_dronePanels");
+        static readonly System.Reflection.FieldInfo swapSlots = AccessTools.Field(typeof(DroneSwapUi2), "_slots");
 
         sealed class Inventory
         {
@@ -110,9 +113,8 @@ namespace CoopPlay
         static CrewCursor Swap(DroneSwapUi2 ui)
         {
             if (ui == null || !ui.IsVisible) return none;
-            var swap = Traverse.Create(ui);
-            var pos = swap.Field("_cursorPos").GetValue<Vector2>();
-            var panel = At(swap.Field("_dronePanels").GetValue<DroneSwapDroneInfoPanel[]>(), (int)pos.y);
+            var pos = (Vector2)swapCursor.GetValue(ui);
+            var panel = At((DroneSwapDroneInfoPanel[])swapPanels.GetValue(ui), (int)pos.y);
             return panel == null || panel.Drone == null ? none :
                 new CrewCursor(FocusKind.Swap, panel.Drone.DroneNumber, (int)pos.x);
         }
@@ -177,9 +179,8 @@ namespace CoopPlay
                 return ModItem(ModificationUI.Instance, cursor, ref detail);
             if (view == CrewView.Swap && cursor.Kind == FocusKind.Swap && DroneSwapUi2.Instance != null)
             {
-                var swap = Traverse.Create(DroneSwapUi2.Instance);
-                var panels = swap.Field("_dronePanels").GetValue<DroneSwapDroneInfoPanel[]>();
-                var slots = swap.Field("_slots").GetValue<DroneSwapUpgradeSlot[,]>();
+                var panels = (DroneSwapDroneInfoPanel[])swapPanels.GetValue(DroneSwapUi2.Instance);
+                var slots = (DroneSwapUpgradeSlot[,])swapSlots.GetValue(DroneSwapUi2.Instance);
                 if (slots == null || panels == null || cursor.Detail >= slots.GetLength(0)) return null;
                 for (int i = 0; i < panels.Length && i < slots.GetLength(1); i++)
                     if (panels[i]?.Drone?.DroneNumber == cursor.Target) return slots[cursor.Detail, i];

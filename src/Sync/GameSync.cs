@@ -19,6 +19,7 @@ namespace CoopPlay
         internal readonly Reconciliation Checks = new Reconciliation();
 
         readonly CrewPanel crew = new CrewPanel();
+        readonly BinaryWriter missionHistory = new BinaryWriter(new MemoryStream(8192));
         CrewHighlights highlights;
 
         public void Render()
@@ -183,7 +184,7 @@ namespace CoopPlay
             if (pausedHere && World.IsLoaded) MissionControl.Resume();
             ClearAttempt();
             Guest = following = false;
-            latest = restoring = null;
+            latest = restoring = cachedMap = null;
             resuming = null;
             primed = false;
             nextCheckpoint = 0;
@@ -215,10 +216,24 @@ namespace CoopPlay
                 if (game.Stage == Stage.Exiting) game.MissionData = Departure.Locked;
                 else if (game.Stage == Stage.Mission && resuming == null && GlobalSettings.MissionStarted &&
                     World.IsLoaded && DroneManager.Instance != null && GameplayManager.Instance != null)
-                    game.MissionData = MissionMemory.Capture(game.MissionData);
+                    game.MissionData = MissionMemory.Capture(game.MissionData, missionHistory);
             }
         }
-        public void Read(BinaryReader reader) => latest = WorldFrame.Read(reader);
+        WorldFrame cachedMap;
+        public void Read(BinaryReader reader)
+        {
+            latest = WorldFrame.Read(reader);
+            cachedMap = latest.Stage == Stage.Map || latest.Stage == Stage.Boarding ? latest : null;
+        }
+
+        // Only the immutable decoded map is reusable. FollowMap must still run
+        // for local travel, boarding, new snapshots and acknowledgements.
+        internal bool ReuseMap()
+        {
+            if (cachedMap == null) return false;
+            latest = cachedMap;
+            return true;
+        }
         public void ReadSnapshot(BinaryReader reader)
         {
             pendingFleet = CampaignSnapshot.Read(reader);

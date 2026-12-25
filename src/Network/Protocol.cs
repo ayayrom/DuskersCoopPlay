@@ -9,7 +9,7 @@ namespace CoopPlay
 
     internal static class Protocol
     {
-        public const int Version = 26;
+        public const int Version = 27;
         public const int MaxMissionData = 128 * 1024;
         public const int MaxExitData = 256 * 1024;
         public const int MaxWorld = 1024 * 1024;
@@ -18,6 +18,9 @@ namespace CoopPlay
         public const int MaxPacket = MaxWorld + MaxWorld / 2 + MaxWorld / 8 +
             MaxExitData + MaxWorld / 8 + 512 * 1024;
         static readonly Encoding Utf8 = new UTF8Encoding(false, true);
+        static readonly char[] invalidGameName = { '|', '=', ':', '<', '>', '\n', '\r', '\0' };
+        static readonly char[] invalidName = { '<', '>', '\n', '\r', '\0' };
+        [ThreadStatic] static byte[] textBuffer;
 
         public static int Range(this BinaryReader reader, int min, int max = int.MaxValue)
         {
@@ -56,7 +59,7 @@ namespace CoopPlay
         public static string GameName(this BinaryReader reader, int max = 100)
         {
             string name = reader.Text();
-            if (name.Length > max || name.IndexOfAny(new[] { '|', '=', ':', '<', '>', '\n', '\r', '\0' }) >= 0)
+            if (name.Length > max || name.IndexOfAny(invalidGameName) >= 0)
                 throw new InvalidDataException("Invalid gameplay name.");
             return name;
         }
@@ -78,18 +81,27 @@ namespace CoopPlay
 
         public static void Text(this BinaryWriter writer, string value)
         {
-            byte[] bytes = Utf8.GetBytes(value ?? "");
-            if (bytes.Length > 255) throw new InvalidDataException("Text too long.");
-            writer.Write((byte)bytes.Length);
-            writer.Write(bytes);
+            if (string.IsNullOrEmpty(value)) { writer.Write((byte)0); return; }
+            if (value.Length > 255) throw new InvalidDataException("Text too long.");
+            var bytes = textBuffer ?? (textBuffer = new byte[Utf8.GetMaxByteCount(255)]);
+            int size = Utf8.GetBytes(value, 0, value.Length, bytes, 0);
+            if (size > 255) throw new InvalidDataException("Text too long.");
+            writer.Write((byte)size);
+            writer.Write(bytes, 0, size);
         }
 
         public static string Text(this BinaryReader reader)
         {
             int size = reader.ReadByte();
-            byte[] bytes = reader.ReadBytes(size);
-            if (bytes.Length != size) throw new EndOfStreamException();
-            return Utf8.GetString(bytes);
+            if (size == 0) return "";
+            var bytes = textBuffer ?? (textBuffer = new byte[Utf8.GetMaxByteCount(255)]);
+            for (int read = 0; read < size;)
+            {
+                int n = reader.Read(bytes, read, size - read);
+                if (n == 0) throw new EndOfStreamException();
+                read += n;
+            }
+            return Utf8.GetString(bytes, 0, size);
         }
 
         public static void Display(this BinaryWriter writer, string text)
@@ -110,35 +122,61 @@ namespace CoopPlay
             return value;
         }
 
-        // A world can change in several small, widely separated places. Keep
-        // the unchanged blocks between the clock, moving actors and timers.
-        const int SparseRevision = int.MinValue;
-        const int BlockSize = 16;
+        // The clock, moving actors and timers often change only a few bytes
+        // each. Describe changed runs by the gap from the prior run and length.
+        const int SparseRevision = int.MinValue, MaxRuns = 1024;
+        [ThreadStatic] static int[] runs;
+
+        static void WriteDistance(BinaryWriter w, int value)
+        {
+            if (value < 255) w.Write((byte)value);
+            else { w.Write((byte)255); w.Write(value); }
+        }
+
+        static int ReadDistance(BinaryReader r, int maximum)
+        {
+            int value = r.ReadByte();
+            if (value == 255) return r.Range(255, maximum);
+            if (value > maximum) throw new InvalidDataException("Invalid revision distance.");
+            return value;
+        }
 
         static bool WriteChanges(BinaryWriter w, byte[] previous, byte[] data, int prefix, int suffix)
         {
             int end = data.Length - suffix;
             if (data.Length != previous.Length || end - prefix < 64) return false;
             int budget = Math.Min(data.Length + 4, end - prefix + 12);
-            var mask = new byte[(data.Length + 8 * BlockSize - 1) / (8 * BlockSize)];
-            int size = 8 + mask.Length;
-            for (int i = prefix; i < end; i++)
+            var spans = runs ?? (runs = new int[MaxRuns * 2]);
+            int size = 10, count = 0, offset = 0;
+            for (int i = prefix; i < end;)
             {
-                if (previous[i] == data[i]) continue;
-                int block = i / BlockSize;
-                mask[block / 8] |= (byte)(1 << (block % 8));
-                size += Math.Min(BlockSize, data.Length - block * BlockSize);
+                if (count == MaxRuns) return false;
+                int start = i, gap = start - offset;
+                // Two separator bytes cost as much as sending a short gap.
+                do { i++; } while (i < end && (previous[i] != data[i] ||
+                    i + 1 < end && previous[i + 1] != data[i + 1] ||
+                    i + 2 < end && previous[i + 2] != data[i + 2]));
+                int length = i - start;
+                size += length + (gap < 255 ? 1 : 5) + (length < 255 ? 1 : 5);
                 if (size >= budget) return false;
-                i = (block + 1) * BlockSize - 1;
+                spans[count * 2] = gap;
+                spans[count * 2 + 1] = length;
+                count++;
+                offset = i;
+                while (i < end && previous[i] == data[i]) i++;
             }
             w.Write(SparseRevision);
             w.Write(data.Length);
-            w.Write(mask);
-            for (int block = 0; block * BlockSize < data.Length; block++)
+            w.Write((ushort)count);
+            offset = 0;
+            for (int i = 0; i < count; i++)
             {
-                if ((mask[block / 8] & (1 << (block % 8))) == 0) continue;
-                int offset = block * BlockSize;
-                w.Write(data, offset, Math.Min(BlockSize, data.Length - offset));
+                int gap = spans[i * 2], length = spans[i * 2 + 1];
+                WriteDistance(w, gap);
+                WriteDistance(w, length);
+                offset += gap;
+                w.Write(data, offset, length);
+                offset += length;
             }
             return true;
         }
@@ -147,18 +185,18 @@ namespace CoopPlay
         {
             int length = r.Range(1, maximum);
             if (previous == null || length != previous.Length)
-                throw new InvalidDataException("Missing matching mission revision.");
-            int count = (length + 8 * BlockSize - 1) / (8 * BlockSize);
-            var mask = r.ReadBytes(count);
-            if (mask.Length != count) throw new EndOfStreamException();
+                throw new InvalidDataException("Missing matching world revision.");
+            int count = r.Size(MaxRuns);
+            if (count == 0) throw new InvalidDataException("Empty revision.");
             var data = (byte[])previous.Clone();
-            for (int block = 0; block < count * 8; block++)
+            int offset = 0;
+            for (int i = 0; i < count; i++)
             {
-                if ((mask[block / 8] & (1 << (block % 8))) == 0) continue;
-                int offset = block * BlockSize;
-                if (offset >= length) throw new InvalidDataException("Invalid revision block.");
-                int bytes = Math.Min(BlockSize, length - offset);
+                offset += ReadDistance(r, length - offset);
+                int bytes = ReadDistance(r, length - offset);
+                if (bytes == 0) throw new InvalidDataException("Empty revision run.");
                 if (r.Read(data, offset, bytes) != bytes) throw new EndOfStreamException();
+                offset += bytes;
             }
             return data;
         }
@@ -217,7 +255,7 @@ namespace CoopPlay
         public static string Name(string name)
         {
             name = name.Trim();
-            if (name.Length == 0 || name.Length > 20 || name.IndexOfAny(new[] {'<','>','\n','\r','\0'}) >= 0)
+            if (name.Length == 0 || name.Length > 20 || name.IndexOfAny(invalidName) >= 0)
                 throw new InvalidDataException("Enter a player name (1-20 characters).");
             return name;
         }
@@ -270,7 +308,8 @@ namespace CoopPlay
         public bool Rejected, Welcomed, Full;
         public int Slot;
         public int SentEvent, Snapshot, ChatId;
-        public byte[] MissionData, World;
+        public byte[] MissionData, World, Roster;
+        public bool ReceivedRoster;
         public long BytesSent, BytesReceived;
 
         public Peer(ILink link, float now, bool guest = false)
@@ -307,7 +346,9 @@ namespace CoopPlay
             if (Rejected) throw new IOException("Login refused.");
         }
 
-        public void Pump(float now, Action<Packet, BinaryReader> handle)
+        internal delegate void PacketHandler(Peer peer, Packet type, BinaryReader reader, Action<BinaryReader> receive);
+
+        public void Pump(float now, PacketHandler handle, Action<BinaryReader> receive)
         {
             if (now > Deadline) throw new IOException("Connection timed out.");
             if (!Link.Connected) return;
@@ -323,7 +364,7 @@ namespace CoopPlay
                 received = 0;
                 using (var reader = new BinaryReader(new MemoryStream(input, 4, size, false)))
                 {
-                    handle((Packet)reader.ReadByte(), reader);
+                    handle(this, (Packet)reader.ReadByte(), reader, receive);
                     if (reader.BaseStream.Position != reader.BaseStream.Length)
                         throw new InvalidDataException("Unexpected packet data.");
                 }

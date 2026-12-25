@@ -15,6 +15,8 @@ namespace CoopPlay
         readonly CrewView[] views = new CrewView[PilotTable.Slots];
         Vector2 lastPointer;
         bool hovering;
+        bool showing;
+        float nextSelection;
         CrewView prior;
 
         internal CrewHighlights(ModContext mod) { this.mod = mod; }
@@ -126,6 +128,15 @@ namespace CoopPlay
             bool campaign = !World.IsLoaded && (game.Stage == Stage.Map || game.Stage == Stage.Boarding);
             bool map = campaign && CrewNavigation.OnMap(game);
             bool schematic = mission && view == CrewView.Schematic && Schematic.Visible;
+            bool selecting = campaign && !map || mission && view == CrewView.Swap;
+            if (!map && !selecting && !schematic && !showing) return;
+            // A UI list can rebuild its rows in place. Re-resolve at 30 Hz,
+            // immediately on keyboard input or a view change, without retaining
+            // references to native rows beyond their lifetime.
+            float now = Time.realtimeSinceStartup;
+            if (selecting && showing && view == prior && now < nextSelection && !Input.anyKeyDown) return;
+            nextSelection = selecting ? now + 1f / 30 : 0;
+            showing = map || selecting || schematic;
             game.Cursors[game.Slot] = campaign || mission && view == CrewView.Swap ? Read(view) : default(CrewCursor);
             for (int slot = 0; slot < game.Players.Length; slot++)
             {

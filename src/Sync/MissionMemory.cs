@@ -10,24 +10,15 @@ namespace CoopPlay
         MissionLoadout loadout;
         internal byte[] Data { get; private set; }
 
-        internal static byte[] Capture(byte[] previous)
+        internal static byte[] Capture(byte[] previous, BinaryWriter w)
         {
-            using (var buffer = new MemoryStream(previous?.Length ?? 8192))
-            using (var w = new BinaryWriter(buffer))
-            {
-                CampaignJournal.WriteMission(w);
-                w.Write(Departure.HullChanged);
-                if (Departure.HullChanged) MissionLoadout.Write(w, true);
-                if (buffer.Length > Protocol.MaxMissionData) throw new InvalidDataException("Mission history is too large.");
-                if (previous != null && buffer.Length == previous.Length)
-                {
-                    var data = buffer.GetBuffer();
-                    int i = 0;
-                    while (i < previous.Length && previous[i] == data[i]) i++;
-                    if (i == previous.Length) return previous;
-                }
-                return buffer.ToArray();
-            }
+            var buffer = (MemoryStream)w.BaseStream;
+            buffer.SetLength(0);
+            CampaignJournal.WriteMission(w);
+            w.Write(Departure.HullChanged);
+            if (Departure.HullChanged) MissionLoadout.Write(w, true);
+            if (buffer.Length > Protocol.MaxMissionData) throw new InvalidDataException("Mission history is too large.");
+            return Session.Freeze(buffer, previous);
         }
 
         internal static MissionMemory Read(byte[] data)

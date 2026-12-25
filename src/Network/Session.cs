@@ -51,6 +51,10 @@ namespace CoopPlay
         readonly float[] sentAt = new float[256];
         readonly MemoryStream worldBuffer = new MemoryStream();
         readonly BinaryWriter worldWriter;
+        readonly MemoryStream delta = new MemoryStream();
+        readonly BinaryWriter deltaWriter;
+        readonly Peer.PacketHandler handlePacket;
+        byte[] roster, lastWorld;
         byte[] key, snapshot;
         float nextWrite, retryUntil, retryAt;
         int sequence, lastEvent, readyMask, snapshotVersion, currentSystem, currentGalaxy;
@@ -65,6 +69,7 @@ namespace CoopPlay
         int resumeTick;
         public event Action<WorldEvent> Notification;
         public event Action<BinaryReader> ReceivedSnapshot;
+        internal Func<bool> ReuseMap;
         // Immutable for the lifetime of this revision. Per-peer tracking keeps a
         // busy connection from missing an infrequent update between world frames.
         internal byte[] MissionData { get; set; }
@@ -117,6 +122,8 @@ namespace CoopPlay
         public Session(bool host, ITransport transport, string player, string password, float now)
         {
             worldWriter = new BinaryWriter(worldBuffer);
+            deltaWriter = new BinaryWriter(delta);
+            handlePacket = HandlePacket;
             Hosting = host;
             sampledAt = now;
             this.transport = transport;
@@ -155,6 +162,7 @@ namespace CoopPlay
             Stage = stage;
             Ship = ship;
             Epoch++;
+            lastWorld = null;
             MissionData = null;
             foreach (var peer in peers) peer.MissionData = peer.World = null;
             Finalizing = Launching = false;
@@ -306,6 +314,12 @@ namespace CoopPlay
             nextWrite = 0;
         }
 
+        void HandlePacket(Peer peer, Packet type, BinaryReader reader, Action<BinaryReader> receive)
+        {
+            if (Hosting) ReceiveGuest(peer, type, reader, clock);
+            else ReceiveHost(peer, type, reader, receive);
+        }
+
         void ReceiveGuest(Peer p, Packet type, BinaryReader r, float now)
         {
             if (type == Packet.Login && p.Name == null && !p.Busy) { Login(p, r); return; }
@@ -392,14 +406,18 @@ namespace CoopPlay
             if (!p.Welcomed || (type != Packet.Lobby && type != Packet.World))
                 throw new InvalidDataException("Unexpected lobby message.");
             Locked = r.ReadBoolean();
-            for (int i = 0; i < Players.Length; i++)
+            if (r.ReadBoolean())
             {
-                string name = r.Text();
-                Players[i] = name.Length == 0 ? null : Protocol.Name(name);
+                for (int i = 0; i < Players.Length; i++)
+                {
+                    string name = r.Text();
+                    Players[i] = name.Length == 0 ? null : Protocol.Name(name);
+                }
+                ReadMembership(r);
+                p.ReceivedRoster = true;
             }
-            if (!Joined || Players[Slot] != player) throw new InvalidDataException("Invalid player roster.");
+            if (!p.ReceivedRoster || !Joined || Players[Slot] != player) throw new InvalidDataException("Invalid player roster.");
             ReadChat(r);
-            ReadMembership(r);
             if (type == Packet.Lobby)
             {
                 if (Started) throw new InvalidDataException("Game already started.");
@@ -463,23 +481,39 @@ namespace CoopPlay
             }
             if (stage == Stage.Mission || stage == Stage.Exiting)
                 MissionData = r.ReadRevision(MissionData, stage == Stage.Mission ? Protocol.MaxMissionData : Protocol.MaxExitData);
-            if (stage != Stage.Mission) { receive(r); return; }
             var world = r.ReadRevision(p.World, Protocol.MaxWorld);
-            if (world == null) throw new InvalidDataException("Missing mission frame.");
+            if (world == null) throw new InvalidDataException("Missing world frame.");
+            if (world == p.World && (stage == Stage.Map || stage == Stage.Boarding) && ReuseMap?.Invoke() == true)
+                return;
             using (var frame = new BinaryReader(new MemoryStream(world, false)))
             {
                 receive(frame);
-                if (frame.BaseStream.Position != world.Length) throw new InvalidDataException("Unexpected mission data.");
+                if (frame.BaseStream.Position != world.Length) throw new InvalidDataException("Unexpected world data.");
             }
             p.World = world;
+        }
+
+        // Snapshots are immutable once queued. Return the same reference for an
+        // unchanged buffer so each peer can independently skip a repeated value.
+        internal static byte[] Freeze(MemoryStream buffer, byte[] previous)
+        {
+            if (previous != null && previous.Length == buffer.Length)
+            {
+                var bytes = buffer.GetBuffer();
+                int i = 0;
+                while (i < previous.Length && previous[i] == bytes[i]) i++;
+                if (i == previous.Length) return previous;
+            }
+            return buffer.ToArray();
         }
 
         void Publish(Peer p, BinaryWriter w, byte[] world)
         {
             w.Write(Locked);
-            foreach (string name in Players) w.Text(name);
+            bool changed = p.Full || p.Roster != roster;
+            w.Write(changed);
+            if (changed) { w.Write(roster); p.Roster = roster; }
             WriteChat(p, w);
-            WriteMembership(w);
             if (!Started) return;
             w.Write(Seed);
             w.Write(TickNumber);
@@ -531,14 +565,15 @@ namespace CoopPlay
                 w.WriteRevision(p.MissionData, MissionData);
                 p.MissionData = MissionData;
             }
-            // Checkpoints end with RNG and registered mod state, often identical
-            // for many ticks. Delta against this connection's last queued frame.
-            if (Stage == Stage.Mission)
+            // Fast peers usually share a baseline. A new, resyncing or backed-up
+            // connection must still encode from its own last queued frame.
+            if (p.World == lastWorld && lastWorld != null && world != lastWorld && peers.Count > 1)
             {
-                w.WriteRevision(p.World, world);
-                p.World = world;
+                if (delta.Length == 0) deltaWriter.WriteRevision(lastWorld, world);
+                w.Write(delta.GetBuffer(), 0, (int)delta.Length);
             }
-            else w.Write(world);
+            else w.WriteRevision(p.World, world);
+            p.World = world;
         }
 
         PilotInput Capture(Func<PilotInput> controls)
@@ -705,11 +740,7 @@ namespace CoopPlay
                 var p = peers[i];
                 try
                 {
-                    p.Pump(now, (type, r) =>
-                    {
-                        if (Hosting) ReceiveGuest(p, type, r, now);
-                        else ReceiveHost(p, type, r, receive);
-                    });
+                    p.Pump(now, handlePacket, receive);
                     i++;
                 }
                 catch (Exception e) when (Hosting && (SocketFailure(e) || e is InvalidDataException ||
@@ -721,19 +752,37 @@ namespace CoopPlay
             }
             if (Hosting && Started && Stage == Stage.Mission && AllReady) Submit(Slot, Capture(controls), now);
             if (now < nextWrite || Reconnecting || Restoring) return;
-            float interval = Started ? (Hosting ? 1f / 40 : 1f / 60) : 0.2f;
+            float interval = !Started ? 0.2f : Hosting ? 1f / 40 :
+                Stage == Stage.Map || Stage == Stage.Boarding ? 1f / 20 : 1f / 60;
             nextWrite = nextWrite < now - interval ? now + interval : nextWrite + interval;
             byte[] world = null;
+            if (Hosting)
+            {
+                // Local piloting and pause deadlines still need a ticking clock
+                // when every link is busy or there are no connected guests.
+                if (Started)
+                {
+                    TickNumber++;
+                    frames++;
+                    sentAt[TickNumber % sentAt.Length] = now;
+                }
+                bool canSend = false;
+                foreach (var peer in peers)
+                    if (peer.Name != null && !peer.Busy && !peer.Rejected) { canSend = true; break; }
+                if (!canSend) return;
+                worldBuffer.SetLength(0);
+                foreach (string name in Players) worldWriter.Text(name);
+                WriteMembership(worldWriter);
+                roster = Freeze(worldBuffer, roster);
+                delta.SetLength(0);
+            }
             if (Hosting && Started)
             {
-                TickNumber++;
-                frames++;
-                sentAt[TickNumber % sentAt.Length] = now;
                 worldBuffer.SetLength(0);
                 publish(worldWriter);
                 if (worldBuffer.Length > Protocol.MaxWorld) throw new InvalidOperationException("World frame too large.");
                 // Each peer keeps its own last queued revision, including across skipped ticks.
-                world = worldBuffer.ToArray();
+                world = Stage == Stage.Mission ? worldBuffer.ToArray() : Freeze(worldBuffer, lastWorld);
             }
             for (int i = peers.Count - 1; i >= 0; i--)
             {
@@ -769,11 +818,13 @@ namespace CoopPlay
                 try { p.Flush(); }
                 catch (Exception e) when ((Hosting || Started) && SocketFailure(e)) { Drop(p, now); }
             }
+            lastWorld = world;
         }
 
         public void Dispose()
         {
             worldWriter.Close();
+            deltaWriter.Close();
             foreach (var peer in peers) peer.Dispose();
             peers.Clear();
             transport.Dispose();

@@ -118,7 +118,15 @@ namespace CoopPlay
             readonly IntPtr peer;
             internal IntPtr Member => peer;
             readonly byte[] output = new byte[PacketSize];
-            readonly Queue<byte[]> queue = new Queue<byte[]>();
+            struct Fragment
+            {
+                public byte[] Data;
+                public int Length;
+            }
+            // The receive buffer belongs to Poll. Keep a small pool per link
+            // and only recycle a fragment after its final byte is consumed.
+            readonly Queue<Fragment> queue = new Queue<Fragment>();
+            readonly Stack<byte[]> free = new Stack<byte[]>();
             int sent, received, offset, queued;
             public readonly int Generation;
             public bool Failed;
@@ -141,10 +149,11 @@ namespace CoopPlay
                     Failed = true;
                     return;
                 }
-                var copy = new byte[length - Header];
-                Buffer.BlockCopy(packet, Header, copy, 0, copy.Length);
-                queue.Enqueue(copy);
-                queued += copy.Length;
+                int count = length - Header;
+                var copy = free.Count == 0 ? new byte[PacketSize - Header] : free.Pop();
+                Buffer.BlockCopy(packet, Header, copy, 0, count);
+                queue.Enqueue(new Fragment { Data = copy, Length = count });
+                queued += count;
             }
 
             public int Send(byte[] data, int start, int length)
@@ -153,7 +162,11 @@ namespace CoopPlay
                 for (int i = 0; i < 32 && written < length; i++)
                 {
                     int count = Math.Min(PacketSize - Header, length - written);
-                    BitConverter.GetBytes(sent + 1).CopyTo(output, 4);
+                    int sequence = sent + 1;
+                    output[4] = (byte)sequence;
+                    output[5] = (byte)(sequence >> 8);
+                    output[6] = (byte)(sequence >> 16);
+                    output[7] = (byte)(sequence >> 24);
                     Buffer.BlockCopy(data, start + written, output, Header, count);
                     if (!transport.relay.Send(peer, output, Header + count)) break;
                     sent++;
@@ -169,11 +182,16 @@ namespace CoopPlay
                 {
                     var chunk = queue.Peek();
                     int count = Math.Min(length - copied, chunk.Length - offset);
-                    Buffer.BlockCopy(chunk, offset, data, start + copied, count);
+                    Buffer.BlockCopy(chunk.Data, offset, data, start + copied, count);
                     offset += count;
                     copied += count;
                     queued -= count;
-                    if (offset == chunk.Length) { queue.Dequeue(); offset = 0; }
+                    if (offset == chunk.Length)
+                    {
+                        queue.Dequeue();
+                        offset = 0;
+                        if (free.Count < 32) free.Push(chunk.Data);
+                    }
                 }
                 return copied;
             }

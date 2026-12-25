@@ -101,7 +101,9 @@ namespace CoopPlay
             bool refresh = false;
             foreach (var location in ships)
             {
-                var ship = parent.Dungeons.Find(d => d.InternalId == location.Id);
+                DungeonInfo ship = null;
+                foreach (var candidate in parent.Dungeons)
+                    if (candidate.InternalId == location.Id) { ship = candidate; break; }
                 if (ship == null) throw new IOException("Ship IDs differ. Check installed mods.");
                 if (ship.Name != location.Name) { ship.Name = location.Name; refresh = true; }
                 if (ship.HaveVisited != location.Visited)
@@ -112,11 +114,13 @@ namespace CoopPlay
                 }
                 if (ship.Age != location.Age)
                     AccessTools.PropertySetter(typeof(DungeonInfo), "Age").Invoke(ship, new object[] { location.Age });
-                ship.HullIntegrity = location.Hull;
+                if (ship.HullIntegrity != location.Hull) ship.HullIntegrity = location.Hull;
                 if (ship.ScrapMax != location.Scrap) ship.ScrapMax = location.Scrap;
-                ship.IsQuarantined = location.Quarantined;
-                ship.IsDesignedShip = location.Designed;
-                ship.Coordinates = new Vector3(location.Coordinates.x, location.Coordinates.y, ship.Coordinates.z);
+                if (ship.IsQuarantined != location.Quarantined) ship.IsQuarantined = location.Quarantined;
+                if (ship.IsDesignedShip != location.Designed) ship.IsDesignedShip = location.Designed;
+                var position = ship.Coordinates;
+                if (position.x != location.Coordinates.x || position.y != location.Coordinates.y)
+                    ship.Coordinates = new Vector3(location.Coordinates.x, location.Coordinates.y, position.z);
                 int n = 0;
                 bool same = (ship.InfestationType?.Count ?? 0) == location.Threats.Length;
                 if (same) foreach (var threat in location.Threats) same &= ship.InfestationType[n++] == threat;

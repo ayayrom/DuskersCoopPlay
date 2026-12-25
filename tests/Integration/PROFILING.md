@@ -21,6 +21,33 @@ cover the whole game process. Sent bytes include all of that player's
 connections. These headless results measure local simulation and networking.
 Use a rendered game for frame rate and separate computers for live latency.
 
+## Protocol 27 comparison
+
+The baseline was CoopPlay 0.17.0 (`111a4f1`). Both optimized runs used the same
+seed, four isolated copies, `--no-steam --profile --four --fast`, and the same
+480-tick windows. Byte counts measure CoopPlay packets on loopback. Host counts
+include all three connections. Guest ranges cover all three guests.
+
+| Measurement | Baseline | Optimized 1 | Optimized 2 |
+| --- | ---: | ---: | ---: |
+| Map host bytes per tick | 2,009.3 | 464.3 | 464.2 |
+| Map guest bytes per tick | 133.1 | 44.3–44.5 | 44.3–44.5 |
+| Mission host bytes per tick | 2,381.2 | 1,381.1 | 1,428.9 |
+| Map host Plugin.Update total (ms) | 173.89 | 174.77 | 173.52 |
+| Map guest Plugin.Update total (ms) | 134.16–135.62 | 94.39–98.60 | 97.89–102.28 |
+| Mission host Plugin.Update total (ms) | 341.30 | 323.18 | 317.86 |
+| Mission guest Plugin.Update total (ms) | 270.39–274.44 | 259.73–264.32 | 259.82–280.85 |
+| Mission host Protocol.WriteRevision total (ms) | 9.58 | 4.15 | 4.03 |
+
+The host sustained 40.1 Hz on the map and 40.0 Hz in the mission with zero
+resyncs in all three samples. Idle maps previously resent their manifest and
+roster every tick. Guests now reuse the decoded map while continuing to apply
+local transitions and checkpoints. Map and boarding traffic from guests runs
+at 20 Hz with immediate sends for edits. Mission input stayed at 60 Hz.
+Mission updates encode changed byte ranges once for peers with the same
+previous frame. Host map time and guest mission time showed no consistent
+improvement. The samples do not measure rendered FPS or live EOS latency.
+
 ## First four-player comparison
 
 The baseline used `dfe041d` with the same timing hooks as the two optimized

@@ -1,6 +1,6 @@
 # Duskers 1.205 command and upgrade coverage
 
-The development build uses protocol 26 and requires DuskersAPI 1.1.1. The
+The development build uses protocol 27 and requires DuskersAPI 1.1.1. The
 command coverage below identifies the builds on which it was recorded.
 
 The crew panel appears on the left of the system, galaxy and universe maps and below the ship specs during boarding. It shows each operator's screen. The arrow marks you and [H] marks the host.

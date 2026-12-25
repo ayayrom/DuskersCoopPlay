@@ -13,6 +13,7 @@ namespace CoopPlay
         static readonly string[] screens = { "System Map", "Galaxy Map", "Universe", "Modifications",
             "Ship Config", "Drone Config", "Boarding", "Travel", "Briefing", "Schematic", "Drone Cam",
             "Log", "Aliases", "Swap", "Menu", "Loading" };
+        static readonly string[,] droneLabels = new string[2, 7];
         internal static string ScreenName(Session game, int slot)
         {
             var view = game.Views[slot];
@@ -22,7 +23,11 @@ namespace CoopPlay
             {
                 int drone = cursor.Kind == FocusKind.Drone ? cursor.Target :
                     cursor.Kind == FocusKind.Inventory ? cursor.Detail : -1;
-                if (drone >= 0 && drone < 7) return screen + "  D" + (drone + 1);
+                if (drone >= 0 && drone < 7)
+                {
+                    int row = view == CrewView.Boarding ? 1 : 0;
+                    return droneLabels[row, drone] ?? (droneLabels[row, drone] = screen + "  D" + (drone + 1));
+                }
             }
             return screen;
         }

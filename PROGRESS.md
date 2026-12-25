@@ -1,8 +1,8 @@
 # CoopPlay — Multiplayer Progression Checklist
 
-### Development build (protocol 26)
+### Development build (protocol 27)
 
-Use CoopPlay 0.17.0 with DuskersAPI 1.1.1 and its matching profile patcher on every PC. Protocol 25 and earlier clients cannot join.
+Use CoopPlay 0.17.1 with DuskersAPI 1.1.1 and its matching profile patcher on every PC. Protocol 26 and earlier clients cannot join.
 
 - New campaigns use the host's previous co-op upgrade discoveries and first uses, including completed runs. Duskers chooses the starting equipment. The crew shares this progress through host transfers.
 - New campaigns start with procedural ships. Saved games retain their seed and opening type. Session profiles use the installed game version for ship generation and the crew shares ship scrap limits.
@@ -78,8 +78,14 @@ campaign and mission frames. Older clients are rejected at login.
 - Mission frames carry versioned API checkpoints for hazard schedules,
   random streams, routes, projectiles, cooldowns, timers and mod state. The new
   host binds live entities and resumes the checkpoint after rebuilding.
-  Each connection reuses unchanged ranges or 16-byte blocks from its last mission frame.
-  Rejoining or resynchronizing starts with a full update.
+  Each connection reuses unchanged bytes from its last queued world frame.
+  Guests with the same baseline share one calculation of changed byte ranges.
+  Rejoining or resynchronizing starts with a full update. Roster updates include
+  EOS reservations and edit acknowledgements whenever they change.
+- The host targets 40 world updates per second. Guest input targets 60 per second
+  in missions and 20 on maps and boarding screens. Fleet edits, chat and readiness
+  changes can trigger an earlier send. Repeated maps reuse decoded state while
+  travel, boarding and recovery checks keep running.
 - Transport, pilot permissions, the boarding barrier, host selection and
   recovery policy remain in CoopPlay. A rejected checkpoint must use the
   existing recovery path. Native save files never cross the connection.

@@ -14,6 +14,9 @@ namespace CoopPlay
         Session session;
         CampaignSlot resume;
         readonly GameSync sync = new GameSync();
+        Func<PilotInput> readInput;
+        Action<BinaryWriter> writeWorld;
+        Action<BinaryReader> readWorld;
         bool launched, leftMenu, background;
         string disconnected;
         bool lan;
@@ -25,6 +28,9 @@ namespace CoopPlay
 
         void Awake()
         {
+            readInput = sync.ReadInput;
+            writeWorld = sync.Write;
+            readWorld = sync.Read;
             if (!File.Exists(EosConfig.BundledPath(Paths.GameRootPath)))
                 foreach (string name in EosConfig.Keys) Setting(name);
             mod = Mods.Register(this, "ayayrom", "Online co-op", start: Initialize);
@@ -138,6 +144,7 @@ namespace CoopPlay
                 session.Manifest = manifest;
                 session.ChatReceived += DisplayChat;
                 session.ReceivedSnapshot += sync.ReadSnapshot;
+                session.ReuseMap = sync.ReuseMap;
                 background = Application.runInBackground;
                 Application.runInBackground = true;
                 password = "";
@@ -287,7 +294,7 @@ namespace CoopPlay
                     sync.PrepareHost();
                     if (Input.GetKeyDown(KeyCode.F6)) ManageCrew();
                 }
-                session.Tick(now, sync.ReadInput, sync.Write, sync.Read);
+                session.Tick(now, readInput, writeWorld, readWorld);
                 if (reloading) return;
                 if (!launched)
                 {

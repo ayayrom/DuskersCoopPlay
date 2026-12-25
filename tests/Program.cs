@@ -144,10 +144,10 @@ using (var delta = new MemoryStream())
     var writer = new BinaryWriter(delta);
     var reader = new BinaryReader(delta);
     writer.WriteRevision(before, after);
-    Check(delta.Length < 256, "Sparse updates resent the whole checkpoint");
+    Check(delta.Length < 40, "Sparse updates resent unchanged blocks");
     delta.Position = 0;
     Check(reader.ReadRevision(before, before.Length).SequenceEqual(after) && delta.Position == delta.Length,
-        "Lost sparse update or partial last block");
+        "Lost sparse update or partial last run");
     delta.Position = 0;
     Reject<InvalidDataException>(() => reader.ReadRevision(null, before.Length));
     delta.Position = 0;
@@ -157,11 +157,39 @@ using (var delta = new MemoryStream())
     delta.SetLength(delta.Length - 1);
     delta.Position = 0;
     Reject<EndOfStreamException>(() => reader.ReadRevision(before, before.Length));
-    delta.Position = 8 + 128;
-    writer.Write((byte)0x80);
+    delta.Position = 11;
+    writer.Write((byte)0); // invalid empty run
+    delta.Position = 0;
+    Reject<InvalidDataException>(() => reader.ReadRevision(before, before.Length));
+    delta.Position = 10;
+    writer.Write((byte)255);
+    writer.Write(int.MaxValue);
     delta.Position = 0;
     Reject<InvalidDataException>(() => reader.ReadRevision(before, before.Length));
     Check(before.All(b => b == 0), "Failed sparse update damaged the prior checkpoint");
+}
+using (var delta = new MemoryStream())
+{
+    var random = new Random(413);
+    var writer = new BinaryWriter(delta);
+    var reader = new BinaryReader(delta);
+    foreach (int length in new[] { 1, 63, 64, 254, 255, 256, 500, 8192, 65536 })
+    {
+        var before = new byte[length];
+        random.NextBytes(before);
+        foreach (int spacing in new[] { 1, 2, 3, 4, 15, 254, 255, 256, 4096 })
+        {
+            var after = before.ToArray();
+            for (int pos = 0; pos < length; pos += spacing) after[pos] ^= 63;
+            if (length > 4096) Array.Clear(after, 320, 511);
+            delta.SetLength(0);
+            writer.WriteRevision(before, after);
+            Check(delta.Length <= length + 4, "Revision larger than full frame");
+            delta.Position = 0;
+            Check(reader.ReadRevision(before, length).SequenceEqual(after) && delta.Position == delta.Length,
+                "Revision lost data at length " + length + ", spacing " + spacing);
+        }
+    }
 }
 RelayTests.Run();
 RecoveryTests.Run();
@@ -180,6 +208,15 @@ using (var input = new BinaryReader(stream))
     Reject<EndOfStreamException>(() => input.Display());
 }
 int port = FreePort();
+using (var alone = new Session(true, ip, port, "Solo", "", 0))
+{
+    alone.Tick(0, () => default, null, null);
+    alone.Start(44);
+    alone.Begin(Stage.Mission, 2);
+    alone.Ready();
+    alone.Tick(1, () => default, _ => throw new Exception("Serialized world without a receiver"), null);
+    Check(alone.TickNumber == 1 && alone.LocalInput.Sequence > 0, "Solo host clock or controls stalled");
+}
 float now = 0;
 var controls = new PilotInput[PilotTable.Slots];
 var events = new List<WorldEvent>[PilotTable.Slots];
@@ -213,6 +250,7 @@ void Pump(Func<bool> until)
         host.Tick(now, () => controls[0], w =>
         {
             w.Write(7788);
+            if (host.Stage == Stage.Loading) { w.Write(steadyState); return; }
             if (host.Stage != Stage.Mission) return;
             w.Write(host.TickNumber);
             w.Write(steadyState);
@@ -225,6 +263,8 @@ void Pump(Func<bool> until)
                 return next;
             }, null, r => {
                 Check(r.ReadInt32() == 7788, "Bad world frame");
+                if (guest.Stage == Stage.Loading)
+                    Check(r.ReadBytes(steadyState.Length).SequenceEqual(steadyState), "Missing stable world data");
                 if (guest.Stage == Stage.Mission)
                     Check(r.ReadInt32() == guest.TickNumber && r.ReadBytes(steadyState.Length).SequenceEqual(steadyState) &&
                         r.ReadInt32() == ~guest.TickNumber,
@@ -292,6 +332,9 @@ Pump(() => guests.All(g => g.Count == 4));
 Reject<InvalidOperationException>(() => first.Start(1));
 host.Start(12345);
 Pump(() => seen.Count == 3);
+int settled = host.TickNumber;
+Pump(() => host.TickNumber >= settled + 85);
+Check(host.SendRate < steadyState.Length * 2, "Unchanged loading payload sent every tick");
 Check(guests.All(g => g.Seed == host.Seed), "Different universe seeds");
 host.Cursors[0] = new CrewCursor(FocusKind.Map, 7384);
 first.Views[first.Slot] = CrewView.Drones;
@@ -513,6 +556,16 @@ Pump(() => now > heldAt + 7.9f);
 Check(host.SyncPauses == priorPauses + 1, "Recovery stole a manual pause");
 host.Begin(Stage.Map, 43);
 Pump(() => guests.All(g => g.Stage == Stage.Map && !g.AllReady && g.Pilots.Owner(2) == -1));
+int reused = 0, initialSequence = first.LocalInput.Sequence;
+first.ReuseMap = () => { reused++; return true; };
+start = now;
+Pump(() => now >= start + 1);
+Check(reused >= 35 && first.LocalInput.Sequence - initialSequence is >= 18 and <= 22,
+    "Expected unchanged maps to reuse decoded state and send 20 guest updates per second");
+refreshes = first.FullUpdates;
+first.RequestResync();
+Pump(() => first.FullUpdates > refreshes);
+first.ReuseMap = null;
 
 // Wait for the loading barrier, then stall before applying the very first
 // world. A manual pause interrupting recovery must still start the cooldown.
@@ -556,7 +609,7 @@ for (int i = 0; i < 300 && !join.Joined; i++)
 Check(join.Joined && !join.Locked && join.Count == 2, "Open lobby failed");
 Console.WriteLine("Open lobby passed.");
 
-foreach (int version in new[] { 9, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25 })
+foreach (int version in new[] { 9, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26 })
 {
     using var legacy = new TcpListener(IPAddress.Loopback, 0);
     legacy.Start();
