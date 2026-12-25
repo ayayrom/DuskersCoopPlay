@@ -27,14 +27,42 @@ namespace CoopPlay
 
         static bool Local(string path) => (File.GetAttributes(path) & FileAttributes.ReparsePoint) == 0;
 
-        static CampaignSlot Open(string directory)
+        static int HostedSeed(string directory)
         {
             string id = Path.GetFileName(directory);
-            if (id.Length != 32 || !Local(directory) || File.Exists(Path.Combine(directory, Completed))) return null;
-            foreach (char c in id) if (!Uri.IsHexDigit(c)) return null;
+            if (id.Length != 32 || !Local(directory)) return 0;
+            foreach (char c in id) if (!Uri.IsHexDigit(c)) return 0;
             string marker = Path.Combine(directory, Marker);
             if (!File.Exists(marker) || !Local(marker) || new FileInfo(marker).Length > 16 ||
-                !int.TryParse(File.ReadAllText(marker), out int seed) || seed <= 0) return null;
+                !int.TryParse(File.ReadAllText(marker), out int seed) || seed <= 0) return 0;
+            return seed;
+        }
+
+        // Completed campaigns still count towards the host's upgrade history.
+        internal static IEnumerable<string[]> HostedSettings()
+        {
+            if (!Directory.Exists(Root) || !Local(Root)) yield break;
+            var folders = Directory.GetDirectories(Root);
+            Array.Sort(folders, StringComparer.Ordinal);
+            foreach (var folder in folders)
+            {
+                string[] lines;
+                try
+                {
+                    if (HostedSeed(folder) == 0) continue;
+                    string path = Path.Combine(folder, "gamesave.txt");
+                    if (!File.Exists(path) || !Local(path) || new FileInfo(path).Length > 1024 * 1024) continue;
+                    lines = File.ReadAllLines(path);
+                }
+                catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { continue; }
+                yield return lines;
+            }
+        }
+
+        static CampaignSlot Open(string directory)
+        {
+            int seed = HostedSeed(directory);
+            if (seed == 0 || File.Exists(Path.Combine(directory, Completed))) return null;
             string path = directory;
             foreach (string child in new[] { "data", "udata", "DEFAULT", "universedata.txt" })
             {

@@ -1,9 +1,10 @@
 # CoopPlay — Multiplayer Progression Checklist
 
-### Development build (protocol 24)
+### Development build (protocol 25)
 
-Use CoopPlay 0.15.1 with DuskersAPI 1.1.1 and its matching profile patcher on every PC. Protocol 23 and earlier clients cannot join.
+Use CoopPlay 0.15.2 with DuskersAPI 1.1.1 and its matching profile patcher on every PC. Protocol 24 and earlier clients cannot join.
 
+- New campaigns use the host's previous co-op upgrade discoveries and first uses, including completed runs. Duskers chooses the starting equipment. The crew shares this progress through host transfers.
 - New campaigns start with procedural ships. Saved games retain their seed and opening type. Session profiles use the installed game version for ship generation and the crew shares ship scrap limits.
 - Guests can execute drone and equipment modifications. Fleet updates preserve local configuration cursors and the selected upgrade slot.
 - The left crew panel shows each player's screen only while you are looking at the campaign map. A host can repeat a command to close outstanding opening briefings while waiting for all players to load.

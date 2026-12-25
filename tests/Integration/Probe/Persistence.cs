@@ -7,6 +7,22 @@ using UnityEngine;
 
 public sealed partial class Probe
 {
+    void PrepareUpgradeHistory()
+    {
+        // Only the host's completed run should contribute. A local guest copy
+        // and solo history must not skip the guaranteed Stealth start.
+        GlobalSettings.StealthUsedOnce = true;
+        string guest = Directory.CreateDirectory(Path.Combine(CampaignSlot.Root, Guid.NewGuid().ToString("N"))).FullName;
+        File.WriteAllText(Path.Combine(guest, "gamesave.txt"), "STEALTH_USED=True\nDiscoveredUpgrades=Sonic\n");
+        if (!Host) return;
+        string prior = Directory.CreateDirectory(Path.Combine(CampaignSlot.Root, Guid.NewGuid().ToString("N"))).FullName;
+        CampaignSlot.Record(prior, 7351);
+        CampaignSlot.Finish(prior);
+        File.WriteAllText(Path.Combine(prior, "gamesave.txt"),
+            "AREASENSOR_USED=True\nINTERFACE_USED=True\nDiscoveredUpgrades=Interface,Pry,Pry,Unknown\n" +
+            "DiscoveredUpgradesExploring=AreaSensor,StealthField,Lure\nMISSIONS=50\n");
+    }
+
     string SaveKey()
     {
         var player = GlobalSettings.GameState.ThePlayer;
@@ -51,7 +67,20 @@ public sealed partial class Probe
         switch (step)
         {
             case 4:
-                if (!Together("loaded")) return;
+                if (!Seen("loaded", index))
+                {
+                    Check(GlobalSettings.AreaSensorUsedOnce && GlobalSettings.InterfaceUsedOnce &&
+                        !GlobalSettings.StealthUsedOnce && GameSaveFile.Get("MISSIONS", 0) == 0,
+                        "Unexpected first-use history or inherited missions");
+                    Check(Member(1).Upgrades[0].Definition.Type == DroneUpgradeType.StealthField &&
+                        Campaign.Knows(DroneUpgradeType.Lure) && !Campaign.Knows(DroneUpgradeType.Sonic) &&
+                        GlobalSettings.DiscoveredUpgrades.Count(t => t == DroneUpgradeType.Pry) == 1,
+                        "Starting fleet or upgrade discoveries did not follow hosted progress");
+                    Mark("loaded", SaveKey());
+                }
+                string opening = ReadMarker("loaded", index);
+                if (!Together("loaded", opening)) return;
+                Log("Starting fleet " + opening);
                 if (Host)
                 {
                     GameSaveFile.Save("HNT_DISABLE", true);

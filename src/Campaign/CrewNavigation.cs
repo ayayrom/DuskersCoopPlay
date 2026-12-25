@@ -44,6 +44,9 @@ namespace CoopPlay
         {
             get
             {
+                // On resume the host can reach the map while a guest still has
+                // the previous scene's destroyed manual in Controls.Focus.
+                if (Maps.View == GalaxyMapState.None) return CrewView.Loading;
                 if (MissionLog.Reading) return CrewView.Log;
                 var view = Current;
                 if (view > CrewView.Universe) return view;

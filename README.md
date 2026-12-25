@@ -37,6 +37,8 @@ LAN works independently of the online service. Use a trusted network because the
 
 The host can close or reopen the lobby with **O**. Once everyone's in, press **S** for a new campaign or **R** to resume the displayed save. Use **C** to switch saves.
 
+New campaigns use upgrade history from games hosted on this computer, including completed campaigns. Under the default Duskers rules, you start with Motion until you use it, then Stealth until you use it. Interface is also guaranteed until first use. After that, Duskers rolls from discovered upgrades, so repeats are possible. Gather, Generator and Tow remain standard equipment. Solo saves and games you only joined stay separate.
+
 - **Pilot a drone** by selecting it. If someone else is flying it, try moving to join the queue. Switch drones or enter schematic view to give up control.
 - **Chat** with **F4** in the lobby, on the map or during boarding. In a mission, type `say I found a generator`.
 - **Check who's flying** with `coop pilots`. If your game falls out of sync, type `coop sync`.

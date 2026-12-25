@@ -46,7 +46,10 @@ namespace CoopPlay
             "isMedicalQueueIntalized", "isMilitaryQueueIntalized", "isGreyGooQueueIntalized",
             "isCosmicEventQueueIntalized", "isSingularityQueueIntalized",
         }, name => AccessTools.Field(typeof(LogManager), name));
-        static readonly string[] flags = { "OBSAMSTD", "OBSAMFIRST", "OBSAMCMPLTE", "FIRST_CLR_LG" };
+        static readonly string[] flags = {
+            "OBSAMSTD", "OBSAMFIRST", "OBSAMCMPLTE", "FIRST_CLR_LG",
+            "AREASENSOR_USED", "STEALTH_USED", "INTERFACE_USED"
+        };
         static readonly string[] values = { "OBSAMNXT", "OBSAMLSTENTRY", "LAST_LOG_ID", "LAST_NOTICE_ID" };
         static readonly int[] group = { 0, 0, 1, 1, 1, 1, 2, 2, 3, 3, 4, 4 };
         static readonly Dictionary<string, int> indices = new Dictionary<string, int>(StringComparer.Ordinal);
@@ -141,6 +144,7 @@ namespace CoopPlay
             var file = LogManager.LogDataFile;
             for (int i = 0; i < flags.Length; i++)
                 if (GameSaveFile.Get(flags[i], false) != settings[i]) GameSaveFile.Save(flags[i], settings[i]);
+            GlobalSettings.InterfaceUsedOnce = GameSaveFile.Get("INTERFACE_USED", false);
             for (int i = 0; i < 2; i++)
                 if (GameSaveFile.Get(values[i], -i) != numbers[i]) GameSaveFile.Save(values[i], numbers[i]);
             for (int i = 2; i < values.Length; i++)

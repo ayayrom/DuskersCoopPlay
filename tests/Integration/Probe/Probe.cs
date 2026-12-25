@@ -298,6 +298,7 @@ public sealed partial class Probe : BaseUnityPlugin
             case 0:
                 if (Controls.Focus != InputLayer.MainMenu || frames < 100) return;
                 InstallHooks();
+                if (scenario == "save") PrepareUpgradeHistory();
                 new Harmony("test.coopplay.loading").PatchAll(typeof(Loading));
                 if (scenario == "ending") GameSaveFile.Save("COOP_VERIFY_PROFILE", 7351);
                 if (scenario == "aliases")

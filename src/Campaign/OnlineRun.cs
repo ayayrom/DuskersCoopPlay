@@ -10,6 +10,7 @@ namespace CoopPlay
         static SessionProfile profile;
         static IDisposable generation;
         static int seed;
+        static bool soloInterfaceUsed;
         static string directory => profile?.Directory;
         public static bool Active => profile?.IsActive == true;
 
@@ -33,7 +34,11 @@ namespace CoopPlay
             var slot = resume == null ? Guid.NewGuid() : new Guid(Path.GetFileName(resume.Folder));
             try
             {
+                soloInterfaceUsed = GlobalSettings.InterfaceUsedOnce;
                 profile = SessionProfile.Open(owner, "CoopPlay", slot);
+                if (!guest && resume == null) UpgradeHistory.Inherit();
+                // Unlike Motion and Stealth, Interface is cached across profile switches.
+                GlobalSettings.InterfaceUsedOnce = GameSaveFile.Get("INTERFACE_USED", false);
                 // Pre-0.15 universes were generated without GAME_VER. Changing
                 // that also changes galaxy topology and breaks guest joins.
                 // Preserve their generator and repair legacy cargo limits separately.
@@ -93,8 +98,11 @@ namespace CoopPlay
             generation?.Dispose();
             generation = null;
             previous?.Dispose();
-            // CommandHelper caches aliases across profile switches.
-            if (previous != null && !previous.IsActive) CommandHelper.ReloadAliasFile(false);
+            if (previous != null && !previous.IsActive)
+            {
+                GlobalSettings.InterfaceUsedOnce = soloInterfaceUsed;
+                CommandHelper.ReloadAliasFile(false);
+            }
         }
     }
 }
