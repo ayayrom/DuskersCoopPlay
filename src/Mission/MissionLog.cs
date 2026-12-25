@@ -85,7 +85,17 @@ namespace CoopPlay
         {
             static void Postfix(LogUI __instance, ref bool __result)
             {
-                if (Game == null || !GlobalSettings.GameIsOver || __instance.Tag != 3 || !__result) return;
+                if (Game == null) return;
+                // Let the game's caller finish the normal opening transition.
+                // Never dismiss a story choice, extraction or game-over report.
+                if (!__result && Game.SkipBriefing && !Game.Hosting && Game.Stage == Stage.Mission &&
+                    !GlobalSettings.MissionStarted && __instance.Tag == 1 && __instance.IsShowing)
+                {
+                    __instance.CloseWindow();
+                    AccessTools.Method(typeof(LogUI), "Reset").Invoke(__instance, null);
+                    __result = true;
+                }
+                if (!GlobalSettings.GameIsOver || __instance.Tag != 3 || !__result) return;
                 read = true;
                 __result = false;
             }

@@ -3,7 +3,8 @@ using System.IO;
 
 namespace CoopPlay
 {
-    internal enum CrewView : byte { System, Galaxy, Universe, Modifications, Ship, Drones, Boarding, Travel }
+    internal enum CrewView : byte { System, Galaxy, Universe, Modifications, Ship, Drones, Boarding, Travel,
+        Briefing, Schematic, Drone, Log, Aliases, Swap, Menu, Loading }
     internal enum FleetAction : byte { Assign, Equip, Store, InstallShip, StoreShip, Modify, Craft, Scrap, Rename }
 
     // References are indices into one particular fleet revision. Never accept
@@ -105,7 +106,7 @@ namespace CoopPlay
         static CrewView ReadView(BinaryReader r)
         {
             var view = (CrewView)r.ReadByte();
-            if (view > CrewView.Travel) throw new InvalidDataException("Unknown crew view.");
+            if (view > CrewView.Loading) throw new InvalidDataException("Unknown crew view.");
             return view;
         }
 

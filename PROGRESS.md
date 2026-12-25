@@ -1,8 +1,12 @@
 # CoopPlay — Multiplayer Progression Checklist
 
-### Development build (protocol 23)
+### Development build (protocol 24)
 
-Use CoopPlay 0.14.0 on every PC. Protocol 22 and earlier clients cannot join.
+Use CoopPlay 0.15.0 with DuskersAPI 1.1.1 and its matching profile patcher on every PC. Protocol 23 and earlier clients cannot join.
+
+- New campaigns start with procedural ships. Saved games retain their seed and opening type. Session profiles use the installed game version for ship generation and the crew shares ship scrap limits.
+- Guests can execute drone and equipment modifications. Fleet updates preserve local configuration cursors and the selected upgrade slot.
+- The left crew panel shows each player's screen. Hold F5 during a mission to see it. A host can repeat a command to close outstanding opening briefings while waiting for all players to load.
 
 - Everyone can use modifications, ship configuration and drone configuration on the map. Opening a personal panel turns off Follow Host. During boarding, use F7 for modifications and F8 for the ship. The crew sees who made each change.
 - The pause banner explains loading, reconnection, sync and loadout waits and names the players involved when known.

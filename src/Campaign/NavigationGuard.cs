@@ -19,7 +19,9 @@ namespace CoopPlay
         internal static void Install(ModContext mod)
         {
             mod.Patch(typeof(CrewNavigation.BoardingWindow));
+            mod.Patch(typeof(CrewNavigation.ReturnToLoadout));
             mod.Patch(typeof(BoardConfirmation));
+            mod.Patch(typeof(FleetMenus.ExecuteKey));
             NativeActions.EditingFleet.Subscribe(mod, FleetMenus.Before);
             NativeActions.Navigating.Subscribe(mod, request =>
             {

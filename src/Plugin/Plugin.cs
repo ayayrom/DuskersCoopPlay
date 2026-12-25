@@ -7,7 +7,7 @@ using UnityEngine;
 namespace CoopPlay
 {
     [BepInPlugin("ayayrom.duskers.coopplay", "CoopPlay", BuildVersion.Number)]
-    [BepInDependency(DuskersAPI.Plugin.PluginId, "1.1.0")]
+    [BepInDependency(DuskersAPI.Plugin.PluginId, "1.1.1")]
     public sealed partial class Plugin : BaseUnityPlugin
     {
         ModContext mod;
@@ -138,7 +138,8 @@ namespace CoopPlay
         {
             if (session == null || !session.Hosting || !session.Connected || session.Started) return;
             resume = selected;
-            session.Start(selected?.Seed ?? new System.Random().Next(1, int.MaxValue));
+            int seed = selected?.Seed ?? (BitConverter.ToInt32(Guid.NewGuid().ToByteArray(), 0) & int.MaxValue);
+            session.Start(Math.Max(1, seed), selected?.ScriptedOpening == true);
         }
 
         GameSync.MissionCheckpoint checkpoint;
@@ -150,7 +151,7 @@ namespace CoopPlay
             reloading = true;
             reloadDeadline = Time.realtimeSinceStartup + 45;
             checkpoint = sync.PromotionCheckpoint();
-            Screens.Notify(mod, session.RestartMission ? "Host changed. Recovering the mission." :
+            CrewHud.Notify(mod, session.RestartMission ? "Host changed. Recovering the mission." :
                 "Host changed. Restoring the campaign.", 6);
             sync.Clear();
             leftMenu = launched = false;
@@ -205,10 +206,8 @@ namespace CoopPlay
                 return;
             }
             if (!Dialogs.Warn("Online Play", error.Message).Succeeded)
-                Screens.Notify(mod, error.Message);
+                CrewHud.Notify(mod, error.Message);
         }
-
-        GUIStyle waitStyle;
 
         void OnGUI()
         {
@@ -223,13 +222,7 @@ namespace CoopPlay
                     reason = session.Hosting || GameMenus.Kind == MenuKind.Pause ? "Mission paused. Resume to continue." :
                         "Mission paused. Waiting for " + session.Players[session.HostSlot] + " to resume.";
             }
-            if (reason == null) return;
-            if (waitStyle == null) waitStyle = new GUIStyle(GUI.skin.box) {
-                wordWrap = true, alignment = TextAnchor.MiddleCenter, richText = false
-            };
-            float width = Mathf.Min(580, Screen.width - 20);
-            float height = waitStyle.CalcHeight(new GUIContent(reason), width) + 16;
-            GUI.Box(new Rect((Screen.width - width) / 2, Screen.height * 0.15f, width, height), reason, waitStyle);
+            if (reason != null) CrewHud.Wait(reason);
         }
 
         void LateUpdate()
@@ -250,7 +243,7 @@ namespace CoopPlay
                 {
                     string message = disconnected;
                     disconnected = null;
-                    if (!Dialogs.Warn("Disconnected", message).Succeeded) Screens.Notify(mod, message);
+                    if (!Dialogs.Warn("Disconnected", message).Succeeded) CrewHud.Notify(mod, message);
                 }
                 if (reloading)
                 {

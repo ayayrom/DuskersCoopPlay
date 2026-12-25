@@ -17,6 +17,8 @@ public sealed partial class Probe
         {
             yield return AccessTools.Method(typeof(BoardingConfigUi), "Update");
             yield return AccessTools.Method(typeof(BoardingConfigUi), "ProcessKeyPressesForBoardSection");
+            yield return AccessTools.Method(typeof(BoardingConfigUi), "ProcessKeyPressesForUpperSection");
+            yield return AccessTools.Method(typeof(BoardingConfigUi), "CheckForKeyPressForNumericIndexSelect");
             yield return AccessTools.Method(typeof(BoardingConfigShipUpgradeUi), "Update");
         }
 
@@ -102,6 +104,9 @@ public sealed partial class Probe
             case 5:
                 if (!AllObserved("panels", Cargo.Get(Supply.Scrap) == 8)) return;
                 Check(CrewNavigation.Current == Panel, "Wrong independent view");
+                if (count == 4 && !AllObserved("roster", Session.Views[0] == CrewView.System &&
+                    Session.Views[1] == CrewView.Modifications && Session.Views[2] == CrewView.Ship &&
+                    Session.Views[3] == CrewView.Drones)) return;
                 if (Host)
                 {
                     int before = Cargo.Items.Length;
@@ -199,12 +204,112 @@ public sealed partial class Probe
                 Log("Independent panels, concurrent crafting, forced loadout, rejoin and cancellation passed");
                 if (Host)
                 {
+                    Ok(Cargo.Set(Supply.Scrap, 12));
+                    Member(2).OverrideCurrentHitpoints(30);
+                }
+                Next();
+                break;
+            case 11:
+                if (!AllObserved("ready-repair", Member(2).CurrentHitPoints == 30 && Cargo.Get(Supply.Scrap) == 12)) return;
+                if (index == 1)
+                {
+                    var mods = ModificationUI.Instance;
+                    var list = mods.DroneList;
+                    list.MoveToTop();
+                    list.MoveDown();
+                    var target = (UIDroneItem)list.SelectHighlightedItem();
+                    Check(target.Drone.DroneNumber == 2, "Wrong repair target");
+                    mods.ModificationContainer.modList.Clear(false);
+                    mods.ModificationContainer.SetItem(target, false);
+                    var choices = mods.ModificationContainer.modList;
+                    choices.MoveToTop();
+                    var repair = (UIModItem)choices.GetHighlightedItem();
+                    Check(repair.ModificationList[0] is RepairHpMod, "Missing repair option");
+                    mods.QueueContainer.SetItem(repair, false);
+                    FleetMenus.ExecuteKey.Execute(mods);
+                    Check(Session.Editing, "Repair not submitted");
+                }
+                Next();
+                break;
+            case 12:
+                if (Session.Editing || !fleetChanges.Exists(s => s.Contains("Repair Hp"))) return;
+                Check(Member(2).CurrentHitPoints == 40 && Cargo.Get(Supply.Scrap) == 11, "Wrong repair or cost");
+                if (index == 1) Check(ModificationUI.Instance.DroneList.CurrentHighlightedIndex == 1, "Repair lost selection");
+                if (!Together("repaired", FleetKey())) return;
+                if (count == 4)
+                {
+                    if (Host)
+                    {
+                        Ok(DroneAbilities.Grant(DroneUpgradeType.Lure, out var lure));
+                        ((IStorageUpgrade)lure).OverrideQuantity(0);
+                        Ok(Cargo.Equip(Member(2), 1, lure));
+                    }
+                    Next();
+                    break;
+                }
+                step += 2;
+                goto case 14;
+            case 13:
+                if (!AllObserved("equipped", Member(2).Upgrades[1] is LureUpgrade)) return;
+                if (index == 1 && !Seen("refill-request", index))
+                {
+                    var mods = ModificationUI.Instance;
+                    var rows = Traverse.Create(mods.DroneUpgradeList).Field("itemList").GetValue<UIUpgradeItem[]>();
+                    var lure = Array.Find(rows, row => row.InventoryItem == Member(2).Upgrades[1]);
+                    Check(lure != null, "No installed lure in modifications");
+                    var choices = mods.ModificationContainer.modList;
+                    choices.Clear(false);
+                    mods.ModificationContainer.SetItem(lure, false);
+                    choices.MoveToTop();
+                    for (int i = 0; i < choices.ItemCount; i++)
+                    {
+                        var choice = (UIModItem)choices.GetHighlightedItem();
+                        if (choice.ModificationList[0] is AddLuresMod)
+                        {
+                            mods.QueueContainer.SetItem(choice, false);
+                            break;
+                        }
+                        choices.MoveDown();
+                    }
+                    FleetMenus.ExecuteKey.Execute(mods);
+                    Check(Session.Editing, "Equipment refill not submitted");
+                    Mark("refill-request");
+                }
+                if (!AllObserved("refilled", Member(2).Upgrades[1] is IStorageUpgrade storage &&
+                    storage.Quantity == 3 && Cargo.Get(Supply.Scrap) == 9)) return;
+                if (index == 3)
+                {
+                    BoardingKeys.Press(KeyCode.Alpha2);
+                    BoardingKeys.Press(KeyCode.Return);
+                    var ui = Traverse.Create(BoardingConfigUi.Instance);
+                    var selected = ui.Field("_selectedDrone").GetValue<BoardingConfigSelectedDrone>();
+                    Check(selected.ThisDrone?.DroneNumber == 2, "Drone 2 not selected");
+                    selected.SetCursorAtSlot(1);
+                    ui.Method("RemoveCurrentUpgradeAndMoveToInventory").GetValue();
+                    Check(Session.Editing, "Guest lure removal not submitted");
+                }
+                Next();
+                break;
+            case 14:
+                if (count == 4)
+                {
+                    if (Member(2).Upgrades[1] != null || !Together("unequipped", FleetKey())) return;
+                    if (index == 3)
+                    {
+                        var ui = Traverse.Create(BoardingConfigUi.Instance);
+                        var selected = ui.Field("_selectedDrone").GetValue<BoardingConfigSelectedDrone>();
+                        Check(selected.ThisDrone == Member(2) && selected.CurrentSlotIndex == 1 &&
+                            !ui.Field("_upperSectionHasFocus").GetValue<bool>(), "Unequipping reset loadout cursor");
+                    }
+                }
+                if (Host)
+                {
                     Check(!Boarding.Preparing && !GalaxyMapManager.ShowingUI, "Map still blocked after Escape");
                     Ok(Boarding.Open());
                 }
                 Next();
                 break;
-            case 11:
+            case 15:
                 if (!Boarding.Preparing || Session.Stage != Stage.Boarding || !Session.AllReady) return;
                 if (!Host)
                 {
@@ -222,7 +327,7 @@ public sealed partial class Probe
                 if (Host) Refit();
                 Next();
                 break;
-            case 12:
+            case 16:
                 if (Member(1)?.DroneName != "Pioneer" || Member(5) == null || Cargo.Get(Supply.Scrap) != 31) return;
                 var sensor = Member(1).Upgrades[1];
                 Check(Member(1).CurrentHitPoints == 45 && sensor.NumMissions == 3 &&
@@ -234,8 +339,8 @@ public sealed partial class Probe
                         FleetOperations.Index(ShipSystems.Get(ShipUpgradeType.RemotePower)))), "Guest ship removal");
                 Next();
                 break;
-            case 13:
-                if (ShipSystems.Get(ShipUpgradeType.RemotePower) != null || !Together("stored", FleetKey())) return;
+            case 17:
+                if (!AllObserved("stored", ShipSystems.Get(ShipUpgradeType.RemotePower) == null)) return;
                 Check(fleetChanges.Exists(s => s.StartsWith("Player " + (count - 1) + " removed ") &&
                     s.EndsWith(" from the ship")), "Missing ship removal notice");
                 if (index == 1)
@@ -247,7 +352,7 @@ public sealed partial class Probe
                 }
                 Next();
                 break;
-            case 14:
+            case 18:
                 if (ShipSystems.Get(ShipUpgradeType.RemotePower) == null || !Together("installed", FleetKey())) return;
                 Check(fleetChanges.Exists(s => s.StartsWith("Player 1 installed ") && s.EndsWith(" on the ship")),
                     "Missing ship install notice");
@@ -269,7 +374,7 @@ public sealed partial class Probe
                 Log("Matching ships, resources, cargo, reserve, repairs and loadouts");
                 Next();
                 break;
-            case 15:
+            case 19:
                 if (!World.IsLoaded || !GlobalSettings.MissionStarted || !Session.AllReady || frames < 100) return;
                 var first = World.FindDrone(1);
                 Check(World.Drones.Length == 2 && first.Name == "Pioneer" && first.MaxHealth == first.Health, "Deployment");

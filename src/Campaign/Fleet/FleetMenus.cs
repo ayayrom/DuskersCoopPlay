@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using DuskersAPI;
+using HarmonyLib;
 
 namespace CoopPlay
 {
@@ -9,6 +10,30 @@ namespace CoopPlay
         static Session Game => NativePiloting.Game;
         static bool Local => Game == null || Game.Hosting || NavigationGuard.Applying;
         static bool Locked => Game?.Finalizing == true || GameSync.Rebuilding && !NavigationGuard.Applying;
+
+        // Native E treats submission as completion and immediately rebuilds
+        // every list. Guests must keep the selection until the host commits.
+        [HarmonyPatch(typeof(ModificationUI), "Update")]
+        internal static class ExecuteKey
+        {
+            static bool Prefix(ModificationUI __instance)
+            {
+                if (Game == null || Dialogs.Visible || !UnityEngine.Input.GetKeyDown(UnityEngine.KeyCode.E)) return true;
+                Execute(__instance);
+                UnityEngine.Input.ResetInputAxes();
+                return false;
+            }
+
+            internal static void Execute(ModificationUI window)
+            {
+                if (!window.QueueContainer.modList.Execute()) CommonAudioHelper.Instance.PlayErrorSound();
+                else
+                {
+                    GameAudio.Play2DSFX(GameAudio.SoundEnum.UIDialogShow);
+                    if (Game.Hosting) FleetFocus.RefreshMods(window, true);
+                }
+            }
+        }
 
         static bool Send(params FleetEdit[] edits)
         {
@@ -89,7 +114,16 @@ namespace CoopPlay
                 bool craft = mod is CraftGeneratorMod || mod is CraftGathererMod || mod is CraftTowMod;
                 var action = craft ? FleetAction.Craft : mod is ScrapMod ? FleetAction.Scrap : FleetAction.Modify;
                 object target = row.InventoryItem;
-                if (row.OriginalUIItem is UIDroneItem drone) target = drone.Drone;
+                // The queue wraps the modification row, which wraps the drone.
+                // The UI pools both rows as soon as the selection changes. The
+                // copied modification retains the actual target throughout.
+                if (target == null && !craft)
+                {
+                    var field = AccessTools.GetDeclaredFields(mod.GetType()).Find(f =>
+                        typeof(IDrone).IsAssignableFrom(f.FieldType));
+                    target = field?.GetValue(mod);
+                    if (target == null && row.OriginalUIItem is UIDroneItem drone) target = drone.Drone;
+                }
                 if (target is TempInventoryItem temp) target = temp.OriginalItem;
                 if (mod is RepairShipSlotMod || mod is RepairShipVisualMod) target = ShipSystems.Ship;
                 int index = craft ? 0 : FleetOperations.Index(target);

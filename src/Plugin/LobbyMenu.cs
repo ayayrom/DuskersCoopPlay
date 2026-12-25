@@ -215,7 +215,7 @@ namespace CoopPlay
         {
             if (World.IsLoaded && ConsoleWindow3.Instance != null)
                 MissionMessages.Local(text, ConsoleMessageType.Info);
-            else Screens.Notify(mod, text, 5);
+            else CrewHud.Notify(mod, text, 5);
         }
 
         internal void ManageCrew()
@@ -238,8 +238,8 @@ namespace CoopPlay
                 else if (value.StartsWith("REMOVE ", StringComparison.OrdinalIgnoreCase) &&
                     int.TryParse(value.Substring(7), out var number) && number >= 1 && number <= names.Length &&
                     names[number - 1] == game.Reservation(number - 1) && game.Remove(number - 1))
-                    Screens.Notify(mod, "Seat released.");
-                else Screens.Notify(mod, "No change. Check the roster.");
+                    CrewHud.Notify(mod, "Seat released.");
+                else CrewHud.Notify(mod, "No change. Check the roster.");
             });
         }
 
@@ -252,7 +252,7 @@ namespace CoopPlay
             string recent = string.Join("\n", lines, start, lines.Length - start);
             Prompt("Crew chat\n" + recent, "", 160, KeyCode.F4, text =>
             {
-                if (session == game && !game.Say(text)) Screens.Notify(mod, "Wait or enter a shorter message.");
+                if (session == game && !game.Say(text)) CrewHud.Notify(mod, "Wait or enter a shorter message.");
             });
         }
 
@@ -269,7 +269,7 @@ namespace CoopPlay
 
             string message = copied ? "Private code copied to your clipboard."
                 : "Could not copy the private code. Select it again to retry.";
-            if (!Dialogs.Warn("Private Lobby", message).Succeeded) Screens.Notify(mod, message);
+            if (!Dialogs.Warn("Private Lobby", message).Succeeded) CrewHud.Notify(mod, message);
         }
 
         void Prompt(string prompt, string initial, int limit, KeyCode key, Action<string> save)
@@ -287,7 +287,7 @@ namespace CoopPlay
                 string value = answer.Input;
                 if (value.Trim().Length > 0) save(key == KeyCode.W ? value : value.Trim());
             }, limit, key == KeyCode.W, initial, Accept);
-            if (!result.Succeeded && !Dialogs.Visible) Screens.Notify(mod, result.Reason);
+            if (!result.Succeeded && !Dialogs.Visible) CrewHud.Notify(mod, result.Reason);
         }
     }
 }

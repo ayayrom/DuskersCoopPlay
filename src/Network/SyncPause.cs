@@ -11,6 +11,44 @@ namespace CoopPlay
         int requestedMask, syncingMask, waitingMask;
         public bool Synchronizing => pauseTick > 0;
         public int SyncPauses { get; private set; }
+        internal bool SkipBriefing { get; private set; }
+        string startRequest;
+        internal string FirstOrder { get; private set; }
+
+        internal string Readers()
+        {
+            if (Stage != Stage.Mission || AllReady) return "";
+            var names = new System.Collections.Generic.List<string>();
+            for (int i = 0; i < Players.Length; i++)
+                if (i != HostSlot && Players[i] != null && Views[i] == CrewView.Briefing &&
+                    (readyMask & 1 << i) == 0) names.Add(Players[i]);
+            return string.Join(", ", names.ToArray());
+        }
+
+        internal string RequestStart(string line)
+        {
+            if (!Hosting || !ready || Restoring || string.IsNullOrEmpty(line)) return null;
+            if (SkipBriefing) return "Starting mission. Waiting for the crew to finish loading.";
+            string names = Readers();
+            if (names.Length == 0) return null;
+            if (!string.Equals(startRequest, line, System.StringComparison.OrdinalIgnoreCase))
+            {
+                startRequest = line;
+                return "Reading briefing / " + names + ". Repeat your command to force start.";
+            }
+            SkipBriefing = true;
+            FirstOrder = line;
+            nextWrite = 0;
+            return "Closing briefings. Your command will run when everyone is loaded.";
+        }
+
+        internal string TakeFirstOrder()
+        {
+            if (!Hosting || Stage != Stage.Mission || !AllReady) return null;
+            var order = FirstOrder;
+            FirstOrder = null;
+            return order;
+        }
 
         public void AppliedWorld()
         {
@@ -23,6 +61,8 @@ namespace CoopPlay
             pausedAt = nextPause = 0;
             pauseRequested = false;
             requestedMask = syncingMask = waitingMask = 0;
+            SkipBriefing = false;
+            startRequest = FirstOrder = null;
         }
 
         // Publish the host's view of the barrier, including loadout acknowledgements
@@ -44,6 +84,10 @@ namespace CoopPlay
             if (Restoring || expected != 0) return "Host changed. Restoring the session and reconnecting the crew...";
             if (Stage == Stage.Loading) return "Loading the campaign...";
             if (AllReady && !Synchronizing && !Finalizing) return null;
+            string readers = Readers();
+            if (readers.Length > 0)
+                return SkipBriefing ? "Closing mission briefings..." : "Reading briefing / " + readers +
+                    (Hosting && startRequest != null ? "\nRepeat your command to force start." : "");
             int mask = Hosting ? WaitingMask() : waitingMask;
             var names = new System.Collections.Generic.List<string>();
             for (int i = 0; i < Players.Length; i++)

@@ -136,10 +136,13 @@ namespace CoopPlay
         public bool Connected => transport.Ready && Joined;
         void Connect(float now) => peers.Add(new Peer(transport.Connect(), now, true));
 
-        public void Start(int seed)
+        public bool ScriptedOpening { get; private set; }
+
+        public void Start(int seed, bool scriptedOpening = false)
         {
             if (!Hosting || !Connected || Started || seed <= 0) throw new InvalidOperationException("Only the host can start.");
             Seed = seed;
+            ScriptedOpening = scriptedOpening;
             nextWrite = 0;
         }
 
@@ -403,6 +406,7 @@ namespace CoopPlay
                 return;
             }
             int seed = r.ReadInt32(), tick = r.ReadInt32(), epoch = r.ReadInt32();
+            ScriptedOpening = r.ReadBoolean();
             Stage stage = (Stage)r.ReadByte();
             if (seed <= 0 || Started && seed != Seed || tick <= TickNumber || epoch < Epoch || stage > Stage.Ended)
                 throw new InvalidDataException("Invalid world sequence.");
@@ -416,6 +420,7 @@ namespace CoopPlay
             Ship = r.ReadInt32();
             readyMask = r.ReadByte();
             waitingMask = r.ReadByte();
+            SkipBriefing = r.ReadBoolean();
             int checkpoint = r.Range(0, tick);
             if (checkpoint != 0 && pauseTick != checkpoint) SyncPauses++;
             pauseTick = checkpoint;
@@ -479,11 +484,13 @@ namespace CoopPlay
             w.Write(Seed);
             w.Write(TickNumber);
             w.Write(Epoch);
+            w.Write(ScriptedOpening);
             w.Write((byte)Stage);
             PublishFleet(p.Slot, w);
             w.Write(Ship);
             w.Write((byte)readyMask);
             w.Write((byte)WaitingMask());
+            w.Write(SkipBriefing);
             w.Write(pauseTick);
             w.Write(states[p.Slot].Latency);
             w.Write(p.Full);

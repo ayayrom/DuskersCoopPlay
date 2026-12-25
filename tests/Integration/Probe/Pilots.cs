@@ -51,6 +51,12 @@ public sealed partial class Probe
         static float until;
         static bool Prefix(LogUI __instance, ref bool __result)
         {
+            if (__instance.Tag == 1 && World.IsLoaded && NativePiloting.Game?.Slot == 1 &&
+                Environment.GetEnvironmentVariable("COOP_SCENARIO") == "mission")
+            {
+                __result = false;
+                return false;
+            }
             if (__instance.Tag == 3 && GlobalSettings.GameIsOver && MissionLog.Report != null)
             {
                 finalReport = MissionLog.Report;
@@ -136,9 +142,21 @@ public sealed partial class Probe
                 Next();
                 break;
             case 6:
+                if (scenario == "mission" && Host && World.IsLoaded && Session.LocalReady &&
+                    Session.Readers().Length > 0 && !Session.SkipBriefing && !MissionLog.Reading)
+                {
+                    var firstTry = Terminal.Execute("status");
+                    Check(firstTry.Reason?.Contains("Repeat your command") == true && !Session.SkipBriefing,
+                        "No warning before forcing start " + firstTry.Reason);
+                    Terminal.Execute("status");
+                    Check(Session.SkipBriefing && Session.FirstOrder == "status", "Repeat command did not force start");
+                    Log("Confirmed force start after warning");
+                }
                 if (!World.IsLoaded || !GlobalSettings.MissionStarted || !Session.AllReady || frames < 120 ||
                     MissionControl.IsPaused || Controls.Focus != InputLayer.Mission) return;
                 Check(!Session.Reconnecting, "Disconnected while loading mission");
+                if (scenario == "mission" && Host) Check(Session.SkipBriefing && Session.FirstOrder == null,
+                    "First command was not consumed");
                 Check(!Simulation.Faulted && (Host ? Simulation.Suspended == SimulationSystem.None :
                     Simulation.Suspended == SimulationSystem.All && sharedMarker == 93), "Mission authority or mod state");
                 Check(MissionEntities.Resolve(World.Drones[0].Key) == World.Drones[0].Native, "Missing shared drone identity");

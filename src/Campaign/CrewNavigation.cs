@@ -8,7 +8,22 @@ namespace CoopPlay
     internal sealed class CrewNavigation
     {
         static readonly string[] labels = { "System Map", "Galaxy Map", "Universe", "Modifications",
-            "Ship Config", "Drone Config", "Boarding", "Travel" };
+            "Ship Config", "Drone Config", "Boarding", "Travel", "Briefing", "Schematic", "Drone Cam",
+            "Log", "Aliases", "Swap", "Menu", "Loading" };
+
+        internal static CrewView MissionView
+        {
+            get
+            {
+                if (MissionLog.Reading) return !GlobalSettings.MissionStarted && LogUI.Instance.Tag == 1 ?
+                    CrewView.Briefing : CrewView.Log;
+                if (!GlobalSettings.MissionStarted) return CrewView.Loading;
+                if (AliasUI.Instance?.IsShowing == true) return CrewView.Aliases;
+                if (DroneSwapUi2.Instance?.IsVisible == true) return CrewView.Swap;
+                if (GameMenus.Current != null) return CrewView.Menu;
+                return Views.Mode == CameraMode.Drone ? CrewView.Drone : CrewView.Schematic;
+            }
+        }
         bool forced, restore;
         CrewView prior;
         GalaxyMapState priorMap;
@@ -31,6 +46,20 @@ namespace CoopPlay
 
         internal static bool Switching { get; private set; }
         static BoardingConfigUi covered;
+
+        // The loadout was only hidden by F7/F8. Reopen it through the native
+        // map so its visibility flags agree, but keep the current drone and slot.
+        [HarmonyPatch(typeof(BoardingConfigUi), "SetLatestData", typeof(bool))]
+        internal static class ReturnToLoadout
+        {
+            internal static bool Returning;
+            static bool Prefix(BoardingConfigUi __instance, int ____currentDroneSlot, bool ____needsInitialData)
+            {
+                if (!Returning || ____currentDroneSlot < 0 || ____needsInitialData) return true;
+                FleetFocus.RefreshDrones(__instance);
+                return false;
+            }
+        }
 
         // The map treats an invisible loadout as Escape. F7/F8 temporarily cover
         // it with a different window, which can stay open for many frames.
@@ -75,8 +104,13 @@ namespace CoopPlay
         {
             if (covered == null || covered != BoardingConfigUi.Instance || !Boarding.Preparing || Current != CrewView.Boarding) return;
             covered = null;
-            AccessTools.Method(typeof(GalaxyMapManager), "ShowDroneBoardingConfigWindow", new[] { typeof(bool), typeof(bool) })
-                .Invoke(GalaxyMapManager.Instance, new object[] { true, true });
+            ReturnToLoadout.Returning = true;
+            try
+            {
+                AccessTools.Method(typeof(GalaxyMapManager), "ShowDroneBoardingConfigWindow", new[] { typeof(bool), typeof(bool) })
+                    .Invoke(GalaxyMapManager.Instance, new object[] { true, true });
+            }
+            finally { ReturnToLoadout.Returning = false; }
         }
 
         internal static void Toggle(CrewView view)
@@ -121,20 +155,9 @@ namespace CoopPlay
         {
             var view = Current;
             if (!Panel(view) && view != CrewView.Boarding) return;
-            if (editor != game.Slot)
-            {
-                if (DialogUI.Instance != null && DialogUI.Instance.IsShowing) DialogUI.Instance.CloseDialog();
-            }
-            if (view == CrewView.Modifications)
-            {
-                var mods = ModificationUI.Instance;
-                mods.QueueContainer.modList.Clear(false);
-                mods.Refresh();
-                mods.RefreshScrap();
-                AccessTools.Method(typeof(ModificationUI), "ResetToInitialState").Invoke(mods, new object[] { true });
-            }
-            else if (view == CrewView.Ship) BoardingConfigShipUpgradeUi.Instance.SetLatestData();
-            else BoardingConfigUi.Instance.SetLatestData(Boarding.Preparing);
+            if (view == CrewView.Modifications) FleetFocus.RefreshMods(ModificationUI.Instance, editor == game.Slot);
+            else if (view == CrewView.Ship) FleetFocus.RefreshShip(BoardingConfigShipUpgradeUi.Instance);
+            else FleetFocus.RefreshDrones(BoardingConfigUi.Instance);
         }
 
         internal void Override(bool board, bool travel)
@@ -200,19 +223,13 @@ namespace CoopPlay
 
         internal static void Display(Session game)
         {
-            if (game == null || World.IsLoaded || Maps.View == GalaxyMapState.None ||
-                (game.Stage != Stage.Map && game.Stage != Stage.Boarding)) return;
-            string text = "CREW   " + game.Count + "/4";
-            if (game.Stage == Stage.Boarding) text += game.Finalizing ?
-                "\nConfirming final loadout..." : "\n[F7] Modifications    [F8] Ship";
-            else text += "\n[M] Mods    [S] Ship    [D] Drones";
-            for (int i = 0; i < game.Players.Length; i++)
-                if (game.Players[i] != null)
-                    text += "\n" + game.Players[i] + (i == game.HostSlot ? " [HOST]" : "") + "   " + labels[(int)game.Views[i]];
-            if (!game.Hosting && game.Stage == Stage.Map && game.Views[game.HostSlot] != CrewView.Travel)
-                text += "\n[F] Follow Host   " + (game.FollowHost ? "ON" : "OFF");
-            if (game.Hosting && game.StableMap) text += "\n[F6] Crew   " + (game.Open ? "OPEN" : "CLOSED");
-            GUI.Box(new Rect(Screen.width - 294, 6, 288, 68 + game.Count * 17), text);
+            if (game == null) return;
+            if (World.IsLoaded)
+            {
+                if (game.Stage != Stage.Mission || game.AllReady && !Input.GetKey(KeyCode.F5)) return;
+            }
+            else if (game.Stage != Stage.Map && game.Stage != Stage.Boarding) return;
+            CrewHud.Roster(game, labels);
         }
     }
 }

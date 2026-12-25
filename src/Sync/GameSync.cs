@@ -102,7 +102,7 @@ namespace CoopPlay
                 if (string.Equals(command.Name, "coop", StringComparison.OrdinalIgnoreCase))
                     Checks.Command(command, game, Motion);
                 else if (!game.AllReady || resuming != null || game.Stage != Stage.Mission)
-                    command.Cancel("Waiting for players.");
+                    command.Cancel(game.RequestStart(command.Text) ?? "Waiting for players.");
                 else controls.Command(command, game, mod);
             });
             exit = MissionControl.ExitRequested.Subscribe(mod, request =>
@@ -357,7 +357,7 @@ namespace CoopPlay
             {
                 if (Maps.View == GalaxyMapState.None || Maps.Galaxy == null) return;
                 NavigationGuard.Map = GalaxyMapManager.Instance;
-                game.Views[game.HostSlot] = CrewNavigation.Current;
+                game.Views[game.HostSlot] = MissionLog.Reading ? CrewView.Log : CrewNavigation.Current;
                 game.Begin(Boarding.Preparing ? Stage.Boarding : Stage.Map,
                     WorldFrame.DockedAt(player), WorldFrame.Destination(player).InternalId, GalaxySaveFile.CurrentGalaxyID);
                 if (!Travel.IsMoving)
@@ -444,25 +444,35 @@ namespace CoopPlay
 
         public void Update(ModContext mod)
         {
+            if (World.IsLoaded && game.Stage == Stage.Mission)
+            {
+                game.Views[game.Slot] = CrewNavigation.MissionView;
+                if (game.FirstOrder != null && GlobalSettings.MissionStarted && Terminal.Available &&
+                    Terminal.InputText.Length == 0 && !MissionControl.IsPaused)
+                {
+                    var order = game.TakeFirstOrder();
+                    if (order != null) Terminal.Execute(order);
+                }
+            }
             MissionMessages.Flush(game);
             Checks.ReportOverflow(game, mod);
             if (!World.IsLoaded && (game.Stage == Stage.Map || game.Stage == Stage.Boarding))
             {
                 CrewNavigation.BoardingPanels(game);
-                game.Views[game.Slot] = CrewNavigation.Current;
+                game.Views[game.Slot] = MissionLog.Reading ? CrewView.Log : CrewNavigation.Current;
                 if (Guest && game.Stage == Stage.Map && game.Views[game.HostSlot] != CrewView.Travel &&
                     !Travel.IsMoving && !Boarding.Preparing && !game.Reconnecting &&
                     (DialogUI.Instance == null || !DialogUI.Instance.IsShowing) && Input.GetKeyDown(KeyCode.F))
                     game.FollowHost = !game.FollowHost;
                 if (game.FleetNotice != null)
                 {
-                    Screens.Notify(mod, game.FleetNotice, 4);
+                    CrewHud.Notify(mod, game.FleetNotice, 4);
                     game.FleetNotice = null;
                     nextNotice = Time.realtimeSinceStartup + 4;
                 }
                 else if (fleetUpdates.Count != 0 && Time.realtimeSinceStartup >= nextNotice)
                 {
-                    Screens.Notify(mod, fleetUpdates.Dequeue(), 3);
+                    CrewHud.Notify(mod, fleetUpdates.Dequeue(), 3);
                     nextNotice = Time.realtimeSinceStartup + 3;
                 }
             }
@@ -504,7 +514,7 @@ namespace CoopPlay
             string text = game.Reconnecting ? "Reconnecting to host..." : game.AllReady ? "All operators ready." :
                 "Loading operators   " + current + "/" + game.Count;
             if (ConsoleWindow3.Instance != null) MissionMessages.Local(text, ConsoleMessageType.Healthy);
-            else if (Maps.View != GalaxyMapState.None) Screens.Notify(mod, text, 2);
+            else if (Maps.View != GalaxyMapState.None) CrewHud.Notify(mod, text, 2);
         }
 
         public void Follow(int slot)

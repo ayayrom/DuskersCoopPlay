@@ -112,7 +112,7 @@ namespace CoopPlay
             missedEvents = game.EventOverflows;
             const string line = "A connection fell behind. Refreshing from host state.";
             if (ConsoleWindow3.Instance != null) MissionMessages.Local(line, ConsoleMessageType.Warning);
-            else Screens.Notify(mod, line, 4);
+            else CrewHud.Notify(mod, line, 4);
         }
 
         static void Print(string line) => MissionMessages.Local(line, ConsoleMessageType.Healthy);

@@ -388,6 +388,20 @@ public sealed partial class Probe : BaseUnityPlugin
                     ModdedRun.ProfileDirectory.StartsWith(Path.Combine(ModdedRun.RootDirectory, "CoopPlay") +
                     Path.DirectorySeparatorChar), "Profile escaped");
                 Check(Determinism.Seed == Session.Seed && sharedMarker == 37, "Campaign seed or mod state not replicated");
+                Check(GameSaveFile.Get("GAME_VER", 0f) == (Session.ScriptedOpening ? 0f : GlobalSettings.Constants.GAME_VERSION),
+                    "Wrong generation rules for session");
+                // Native startup still labels the first system a nursery. URESET
+                // controls whether it overwrites generated ships with tutorial data.
+                Check(Session.ScriptedOpening ? Resume :
+                    GameSaveFile.Get("URESET", false) && GameSaveFile.Get("NC", false), "Unexpected opening mode");
+                foreach (var location in Maps.CurrentSystem.Dungeons)
+                    if (location.DungeonType == DungeonTypeEnum.Derelict && location.Definition.Value != null &&
+                        !location.IsDesignedShip && !Session.ScriptedOpening)
+                        Check(location.ScrapMax >= location.Definition.Value.scrapContainerMin &&
+                            location.ScrapMax <= location.Definition.Value.scrapContainerMax, "Incorrect ship scrap limit " + location.ScrapMax);
+                    else if (location.DungeonType == DungeonTypeEnum.Derelict && location.Definition.Value != null &&
+                        location.Definition.Value.scrapContainerMax > 0 && location.Definition.Value.scrapContainerMax < 999)
+                        Check(location.ScrapMax != 999, "Legacy scrap limit remained");
                 var online = probeMod.Storage(SaveScope.Profile);
                 Check(online.Read("probe") != "offline", "Solo data visible online");
                 if (online.Read("probe") == null) online.Write("probe", "online");

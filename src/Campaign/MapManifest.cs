@@ -12,7 +12,7 @@ namespace CoopPlay
     {
         struct Location
         {
-            public int Id, Age;
+            public int Id, Age, Scrap;
             public string Name;
             public bool Visited, Quarantined, Designed;
             public HullIntegrity Hull;
@@ -22,6 +22,20 @@ namespace CoopPlay
 
         int system;
         Location[] ships;
+
+        // Older session profiles let the base game save its pre-release sentinel.
+        // Repair only that sentinel and keep every normal roll, including modded capacities.
+        internal static int ScrapLimit(DungeonInfo ship)
+        {
+            int limit = ship.ScrapMax;
+            if (limit != 999 || NativePiloting.Game?.Hosting != true || !NativePiloting.Game.ScriptedOpening ||
+                ship.DungeonType != DungeonTypeEnum.Derelict && ship.DungeonType != DungeonTypeEnum.Station) return limit;
+            var definition = ship.Definition.Value;
+            if (definition == null || definition.scrapContainerMax <= 0 || definition.scrapContainerMax >= 999 ||
+                definition.scrapContainerMin > definition.scrapContainerMax) return limit;
+            var random = new System.Random(NativePiloting.Game.Seed ^ ship.InternalId);
+            return ship.ScrapMax = random.Next(definition.scrapContainerMin, definition.scrapContainerMax + 1);
+        }
 
         public static void Write(BinaryWriter w, StarSystemInfo system)
         {
@@ -38,6 +52,7 @@ namespace CoopPlay
                 w.Write(ship.IsQuarantined);
                 w.Write(ship.IsDesignedShip);
                 w.Write(ship.Age);
+                w.Write(ScrapLimit(ship));
                 w.Write((int)ship.HullIntegrity);
                 w.Write(ship.Coordinates.x);
                 w.Write(ship.Coordinates.y);
@@ -59,7 +74,7 @@ namespace CoopPlay
                 var ship = new Location
                 {
                     Id = r.ReadInt32(), Name = r.GameName(), Visited = r.ReadBoolean(), Quarantined = r.ReadBoolean(),
-                    Designed = r.ReadBoolean(), Age = r.ReadInt32(), Hull = (HullIntegrity)r.ReadInt32(),
+                    Designed = r.ReadBoolean(), Age = r.ReadInt32(), Scrap = r.Range(0), Hull = (HullIntegrity)r.ReadInt32(),
                     Coordinates = new Vector3(r.Real(), r.Real(), 0)
                 };
                 int threats = r.ReadByte();
@@ -98,6 +113,7 @@ namespace CoopPlay
                 if (ship.Age != location.Age)
                     AccessTools.PropertySetter(typeof(DungeonInfo), "Age").Invoke(ship, new object[] { location.Age });
                 ship.HullIntegrity = location.Hull;
+                if (ship.ScrapMax != location.Scrap) ship.ScrapMax = location.Scrap;
                 ship.IsQuarantined = location.Quarantined;
                 ship.IsDesignedShip = location.Designed;
                 ship.Coordinates = new Vector3(location.Coordinates.x, location.Coordinates.y, ship.Coordinates.z);

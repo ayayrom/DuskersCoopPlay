@@ -1,7 +1,11 @@
 # Duskers 1.205 command and upgrade coverage
 
-The development build uses protocol 23 and requires DuskersAPI 1.1.0. The
+The development build uses protocol 24 and requires DuskersAPI 1.1.1. The
 command coverage below identifies the builds on which it was recorded.
+
+The left-hand crew panel shows each operator's screen. The arrow marks you and [H] marks the host. Hold F5 during a mission to check the crew.
+
+If a guest is still reading the opening briefing, the host can repeat the same mission command to close the briefing. The command runs once everyone has loaded. A different command prompts again.
 
 You can steer with the arrow keys while typing a mission command. Switching to the schematic holds your drone for 1.5 seconds. Return to the same drone within that time to keep control. Switching directly to another drone releases the first one immediately. Only queued pilots see a control acquisition message.
 

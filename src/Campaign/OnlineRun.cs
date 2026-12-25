@@ -29,11 +29,15 @@ namespace CoopPlay
             seed = sharedSeed;
             if (resume != null && (guest || seed != resume.Seed || !resume.Available()))
                 throw new IOException("The selected co-op campaign is unavailable.");
-            // Slots are chosen locally. The network supplies only the campaign seed.
+            // Slot paths stay local. Peers share a seed and the opening mode.
             var slot = resume == null ? Guid.NewGuid() : new Guid(Path.GetFileName(resume.Folder));
             try
             {
                 profile = SessionProfile.Open(owner, "CoopPlay", slot);
+                // Pre-0.15 universes were generated without GAME_VER. Changing
+                // that also changes galaxy topology and breaks guest joins.
+                // Preserve their generator and repair legacy cargo limits separately.
+                if (NativePiloting.Game?.ScriptedOpening == true) GameSaveFile.Clear("GAME_VER");
                 CampaignAliases.Load();
                 generation = Determinism.Begin(owner, seed);
                 if (resume != null)
@@ -49,6 +53,14 @@ namespace CoopPlay
                 GameSaveFile.Save("O_RIB", true);
                 GameSaveFile.Save("WS_NEVRVWD_TUT", true);
                 GameSaveFile.Save("VIEWED_TUT", true);
+                // Fresh profiles otherwise replay the fixed training ships even
+                // when each campaign has a different universe seed.
+                if (NativePiloting.Game?.ScriptedOpening != true)
+                {
+                    GameSaveFile.Save("NC", true);
+                    GameSaveFile.Save("URESET", true);
+                    File.WriteAllText(Path.Combine(directory, "procedural.txt"), "1");
+                }
                 if (guest)
                 {
                     // Only the host should receive the first-trip confirmation and fuel tutorial.

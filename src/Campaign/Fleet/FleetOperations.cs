@@ -25,8 +25,23 @@ namespace CoopPlay
             return result;
         }
 
-        internal static int Index(object item) => item == null ? 0 :
-            Targets().IndexOf(item is TempInventoryItem temp ? temp.OriginalItem : item);
+        internal static int Index(object item)
+        {
+            if (item is TempInventoryItem temp) item = temp.OriginalItem;
+            if (item == null) return -1;
+            var targets = Targets();
+            int index = targets.IndexOf(item);
+            if (index >= 0) return index;
+            // A peer's edit replaces the guest's local objects. A queued row
+            // still references the previous instance. Never use its old slot.
+            if (item is IDrone drone)
+                return targets.FindIndex(t => t is IDrone d && d.InternalID == drone.InternalID);
+            if (item is BaseDroneUpgrade tool)
+                return targets.FindIndex(t => t is BaseDroneUpgrade d && d.Id == tool.Id && d.GetType() == tool.GetType());
+            if (item is BaseShipUpgrade system)
+                return targets.FindIndex(t => t is BaseShipUpgrade s && s.Id == system.Id && s.GetType() == system.GetType());
+            return -1;
+        }
 
         // Resolve names against the same pre-edit inventory used for validation.
         // A successful scrap, store or equip can change every subsequent index.

@@ -15,7 +15,7 @@ namespace CoopPlay
             public float Wear;
         }
 
-        int hull, capacity, droneId, shipId;
+        int hull, capacity, scrapLimit, droneId, shipId;
         string name, model, variant;
         float difficulty, missionTime, failure, warning, restore, minimum, maximum, duration;
         bool signalLost;
@@ -43,6 +43,7 @@ namespace CoopPlay
                 w.Write(ship.VideoLossDuration);
                 w.Write(ship.VideoSignalLost);
                 w.Write(player.Inventory.MaxInventorySpace);
+                w.Write(MapManifest.ScrapLimit(ship));
                 w.Write(UniverseSaveFile.Get("LAST_DU_ID", 1));
                 w.Write(UniverseSaveFile.Get("LAST_SU_ID", 1));
                 WriteLoadout(w, ship);
@@ -156,7 +157,7 @@ namespace CoopPlay
                 difficulty = r.Real(), missionTime = r.Real(0, 100000000), failure = r.Real(-1, 100000000),
                 warning = r.Real(-1, 100000000), restore = r.Real(-1, 100000000), minimum = r.Real(),
                 maximum = r.Real(), duration = r.Real(), signalLost = r.ReadBoolean(),
-                capacity = r.Range(1, 256), droneId = r.Range(1), shipId = r.Range(1)
+                capacity = r.Range(1, 256), scrapLimit = r.Range(0), droneId = r.Range(1), shipId = r.Range(1)
             };
             frame.ReadLoadout(r);
             frame.cargo = new EquipmentState[r.Size(256)];
@@ -203,6 +204,7 @@ namespace CoopPlay
                 }
                 ship.Name = name;
                 ship.Definition = definition;
+                if (ship.ScrapMax != scrapLimit) ship.ScrapMax = scrapLimit;
                 ship.UpdateCommonDifficultyValues(difficulty);
                 ship.TimeInMission = missionTime;
                 ship.TimeOfNextVideoLoss = failure;
@@ -246,7 +248,6 @@ namespace CoopPlay
                 foreach (var member in crew) player.Drones.Add(member.Restore());
             }
             finally { UniverseSaveFile.EndBatch(); }
-            if (Boarding.Preparing) BoardingConfigUi.Instance?.SetLatestData(true);
             SystemOverlayUI.Instance?.RefreshDroneInfo();
             SystemOverlayUI.Instance?.RefreshPlayerShipInfo();
         }

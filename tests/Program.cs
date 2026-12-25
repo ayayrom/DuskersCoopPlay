@@ -305,8 +305,17 @@ Check(!host.AllReady, "Started without the fourth operator");
 Pump(() => guests.All(g => g.ReadyCount == 3));
 Check(host.WaitReason().Contains(host.Players[guests[2].Slot]) && guests.All(g => g.WaitReason() == host.WaitReason()),
     "Loading wait did not identify the last player");
+Check(host.RequestStart("begin") == null, "A loading player can be forced");
+guests[2].Views[guests[2].Slot] = CrewView.Briefing;
+Pump(() => host.Readers().Length > 0 && guests.All(g => g.Readers() == host.Readers()));
+Check(host.RequestStart("begin").Contains("Repeat") && host.RequestStart("status").Contains("Repeat") &&
+    !host.SkipBriefing && first.RequestStart("status") == null, "Forced start without repeated host input");
+host.RequestStart("status");
+Pump(() => guests.All(g => g.SkipBriefing));
+Check(!host.AllReady && host.TakeFirstOrder() == null, "Force bypassed readiness");
 guests[2].Ready();
 Pump(() => guests.All(g => g.AllReady));
+Check(host.TakeFirstOrder() == "status" && host.TakeFirstOrder() == null, "First command lost or duplicated");
 Check(host.WaitReason() == null && guests.All(g => g.WaitReason() == null), "Loading wait stayed after ready");
 first.RequestResync();
 Pump(() => snapshots == 4);
@@ -539,7 +548,7 @@ for (int i = 0; i < 300 && !join.Joined; i++)
 Check(join.Joined && !join.Locked && join.Count == 2, "Open lobby failed");
 Console.WriteLine("Open lobby passed.");
 
-foreach (int version in new[] { 9, 15, 16, 17, 18, 19, 20, 21, 22 })
+foreach (int version in new[] { 9, 15, 16, 17, 18, 19, 20, 21, 22, 23 })
 {
     using var legacy = new TcpListener(IPAddress.Loopback, 0);
     legacy.Start();

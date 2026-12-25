@@ -14,6 +14,7 @@ namespace CoopPlay
         public static string Root => Path.Combine(ModdedRun.RootDirectory, "CoopPlay");
         public string Folder { get; private set; }
         public int Seed { get; private set; }
+        public bool ScriptedOpening => !File.Exists(Path.Combine(Folder, "procedural.txt"));
         public DateTime Saved { get; private set; }
 
         public static void Record(string folder, int seed)
