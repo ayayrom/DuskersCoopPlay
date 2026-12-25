@@ -8,7 +8,7 @@ namespace CoopPlay
 {
     internal sealed class SalvageFrame
     {
-        // A native gather detaches a pile from its room but keeps its world index.
+        // Gathered scrap and piles between rooms retain their world index.
         const int Detached = -2;
 
         struct Pile
@@ -72,7 +72,8 @@ namespace CoopPlay
                 foreach (var item in loot)
                 {
                     int room = item == null ? -1 : item.roomLocation != null ?
-                        Array.IndexOf(dungeon.rooms, item.roomLocation) : item.collected ? Detached : -1;
+                        Array.IndexOf(dungeon.rooms, item.roomLocation) :
+                        item.collected || item.gameObject.activeInHierarchy ? Detached : -1;
                     w.Write(room);
                     if (room == -1) continue;
                     w.Write(item.transform.position.x);
@@ -117,8 +118,6 @@ namespace CoopPlay
                     Visible = r.ReadBoolean(), Collected = r.ReadBoolean(), Sentry = r.ReadBoolean(),
                     Discovery = Discovery.Read(r)
                 };
-                if (room == Detached && !state.piles[i].Collected)
-                    throw new InvalidDataException("Detached scrap must be collected.");
             }
             state.cargo = new Gatherer[r.Size(64)];
             for (int i = 0; i < state.cargo.Length; i++)

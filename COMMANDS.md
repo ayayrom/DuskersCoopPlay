@@ -1,7 +1,11 @@
 # Duskers 1.205 command and upgrade coverage
 
-The development build uses protocol 22 and requires DuskersAPI 1.1.0. The
+The development build uses protocol 23 and requires DuskersAPI 1.1.0. The
 command coverage below identifies the builds on which it was recorded.
+
+You can steer with the arrow keys while typing a mission command. Switching to the schematic holds your drone for 1.5 seconds. Return to the same drone within that time to keep control. Switching directly to another drone releases the first one immediately. Only queued pilots see a control acquisition message.
+
+Use `gather` over visible scrap in an open doorway. In a corridor, `gather all` uses the same pickup behavior and collects overlapping piles. In a room it still searches the room and collects fuel and scrap.
 
 Type `alias` in a mission to edit your local shortcuts. When a co-op campaign has no `alias.txt`, CoopPlay imports your vanilla and modded aliases. If names overlap, custom modded aliases take priority, followed by vanilla aliases and then unchanged modded defaults. Edits stay in your local campaign folder. Resuming keeps that file intact.
 

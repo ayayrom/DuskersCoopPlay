@@ -2,7 +2,7 @@ using System.IO;
 
 namespace CoopPlay
 {
-    internal enum EventKind : byte { Acquired, Requested, Queued, CommandResult, Damage, Hazard, Extraction, Story, Projectile, Console, SystemMessage, Effect }
+    internal enum EventKind : byte { Acquired, Requested, Queued, CommandResult, Damage, Hazard, Extraction, Story, Projectile, Console, SystemMessage, Effect, FleetChange }
 
     internal struct WorldEvent
     {
@@ -68,7 +68,7 @@ namespace CoopPlay
                 value.Message = reader.Display();
             }
             else value.Message = reader.Text();
-            if (value.Kind > EventKind.Effect || value.Slot >= PilotTable.Slots ||
+            if (value.Kind > EventKind.FleetChange || value.Slot >= PilotTable.Slots ||
                 value.Position >= PilotTable.Slots || value.Kind <= EventKind.Queued &&
                 (value.Drone < 1 || value.Drone > PilotTable.Drones))
                 throw new InvalidDataException("Invalid world event.");

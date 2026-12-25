@@ -289,10 +289,17 @@ public sealed partial class Probe
             case 22:
                 var carrier = World.FindDrone(1);
                 Check(denied == 0, "Gather all rejected");
-                if (carrier.Native.isPumpingFuel) sawPump = true;
+                if (carrier.Native.isPumpingFuel)
+                {
+                    Check(pump.ActiveColor == Color.blue, "Missing pumping indicator");
+                    sawPump = true;
+                }
                 if (!sawPump || carrier.PropulsionFuel != 4 || carrier.JumpFuel != 2 || carrier.Native.isPumpingFuel ||
                     carrier.Native.isGatheringLoot || carrier.Scrap < scrapBefore + 2) return;
                 if (!Seen("gathered", index)) Check(!pump.hasFuel && results.Count == 11, "Fuel or gather command count");
+                Check(pump.ActiveColor == pump.InactiveColor, "Empty pump still marked available");
+                var icon = (Renderer)HarmonyLib.AccessTools.Field(typeof(RoomItem), "svOverlayObjectRenderer").GetValue(pump);
+                Check(icon != null && icon.material.color == pump.InactiveColor, "Schematic still shows available fuel");
                 if (!Together("gathered", carrier.Scrap.ToString())) return;
                 Log("Gather all collected fuel and " + (carrier.Scrap - scrapBefore) + " scrap");
                 scrapBefore = carrier.Scrap;
@@ -325,6 +332,37 @@ public sealed partial class Probe
                     "Follow-up ran before scrap was loaded");
                 if (!Together("new-scrap", final.Scrap.ToString())) return;
                 Log("Gather all collected scrap discovered during pumping");
+                scrapBefore = final.Scrap;
+                if (Host)
+                {
+                    var passage = toggleDoors[1].Corridor;
+                    var position = passage.GetComponent<Collider>().bounds.center;
+                    position.z = final.Position.z;
+                    final.Native.MoveToPosition(position);
+                    final.Native.CurrentRoom = null;
+                    final.Native.CurrentCorridor = passage;
+                    var side = toggleDoors[1].Rooms[0];
+                    Ok(side.SetExplored(true));
+                    Ok(Loot.Place(side, NavigationHelper.GetMainRoomWaypoint(side.Native).transform.position, out firstPile));
+                    firstPile.Native.transform.position = position;
+                    firstPile.Native.roomLocation.roomItems.Remove(firstPile.Native);
+                    firstPile.Native.roomLocation = null;
+                }
+                Next();
+                break;
+            case 26:
+                if (Host) firstPile.Native.Scanned();
+                var pilot = World.FindDrone(1).Native;
+                if (pilot.CurrentCorridor != toggleDoors[1].Corridor || !Array.Exists(DungeonManager.Instance.LootItems,
+                    pile => pile != null && !pile.collected && pile.roomLocation == null && pile.CanGather()) ||
+                    !Together("door-scrap")) return;
+                if (index == 1) Issue("gather all");
+                Next();
+                break;
+            case 27:
+                Check(denied == 0, "Doorway gather rejected");
+                if (World.FindDrone(1).Scrap != scrapBefore + 1 || !Together("collected-door-scrap")) return;
+                Log("Collected doorway scrap");
                 Finish("PASS");
                 break;
         }

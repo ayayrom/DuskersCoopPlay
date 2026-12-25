@@ -205,7 +205,11 @@ namespace CoopPlay
             p.Snapshot = 0;
             p.MissionData = p.World = null;
             p.Full = true;
-            if (Stage == Stage.Mission) pauseRequested = true;
+            if (Stage == Stage.Mission)
+            {
+                pauseRequested = true;
+                if (p.Name != null) requestedMask |= 1 << p.Slot;
+            }
         }
 
         public void Notify(int slot, WorldEvent value)
@@ -411,6 +415,7 @@ namespace CoopPlay
             ReadFleet(r);
             Ship = r.ReadInt32();
             readyMask = r.ReadByte();
+            waitingMask = r.ReadByte();
             int checkpoint = r.Range(0, tick);
             if (checkpoint != 0 && pauseTick != checkpoint) SyncPauses++;
             pauseTick = checkpoint;
@@ -478,6 +483,7 @@ namespace CoopPlay
             PublishFleet(p.Slot, w);
             w.Write(Ship);
             w.Write((byte)readyMask);
+            w.Write((byte)WaitingMask());
             w.Write(pauseTick);
             w.Write(states[p.Slot].Latency);
             w.Write(p.Full);
@@ -548,7 +554,7 @@ namespace CoopPlay
             if (input.Command != Order.None) QueueOrders(slot, input);
             var state = states[slot];
             if (input.Drone != 0 && (Available & 1 << input.Drone) == 0) input.Drone = 0;
-            bool pilot = Pilots.Request(slot, input.Drone, input.Request, input.Revision);
+            bool pilot = Pilots.Request(slot, input.Drone, input.Request, input.Revision, now);
             if (!pilot) input.Buttons = 0;
             state.Received = now;
             state.Input = input;
@@ -684,6 +690,7 @@ namespace CoopPlay
                     catch (Exception e) when (SocketFailure(e)) { retryAt = now + 1; }
                 }
             }
+            if (Hosting) Pilots.ExpireViews(now);
             Accept(now);
             for (int i = 0; i < peers.Count;)
             {

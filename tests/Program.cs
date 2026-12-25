@@ -302,8 +302,12 @@ Pump(() => guests.All(g => g.Stage == Stage.Mission && g.Ship == 42) && snapshot
 foreach (var guest in guests.Take(2)) guest.Ready();
 Pump(() => host.ReadyCount == 3);
 Check(!host.AllReady, "Started without the fourth operator");
+Pump(() => guests.All(g => g.ReadyCount == 3));
+Check(host.WaitReason().Contains(host.Players[guests[2].Slot]) && guests.All(g => g.WaitReason() == host.WaitReason()),
+    "Loading wait did not identify the last player");
 guests[2].Ready();
 Pump(() => guests.All(g => g.AllReady));
+Check(host.WaitReason() == null && guests.All(g => g.WaitReason() == null), "Loading wait stayed after ready");
 first.RequestResync();
 Pump(() => snapshots == 4);
 Check(host.Resyncs == 1 && first.FullUpdates == 1, "Missing or duplicate snapshot");
@@ -468,6 +472,8 @@ int priorPauses = host.SyncPauses;
 stall = 3;
 int oldOwner = host.Pilots.Owner(2);
 Pump(() => host.Synchronizing && guests.All(g => g.Synchronizing));
+Check(host.WaitReason().Contains(host.Players[stall]) && guests.All(g => g.WaitReason() == host.WaitReason()),
+    "Repair pause did not identify the stalled player");
 heldAt = now;
 Check(host.Buttons(2, now) == 0, "Accepted movement during recovery");
 Pump(() => {
@@ -533,7 +539,7 @@ for (int i = 0; i < 300 && !join.Joined; i++)
 Check(join.Joined && !join.Locked && join.Count == 2, "Open lobby failed");
 Console.WriteLine("Open lobby passed.");
 
-foreach (int version in new[] { 9, 15, 16, 17, 18, 19, 20, 21 })
+foreach (int version in new[] { 9, 15, 16, 17, 18, 19, 20, 21, 22 })
 {
     using var legacy = new TcpListener(IPAddress.Loopback, 0);
     legacy.Start();

@@ -9,20 +9,20 @@ static class PilotTests
         var seats = new PilotTable((slot, msg) => notices.Add((slot, msg)));
         bool View(int slot, int drone, bool drive = false) => seats.Request(slot, drone,
             drone == 0 ? PilotRequest.Schematic : drive ? PilotRequest.Drive : PilotRequest.Observe,
-            seats.Revision(drone));
+            seats.Revision(drone), 0);
 
         View(0, 2);
         int lease = seats.Revision(2);
         View(1, 2);
         View(2, 2);
         View(3, 2);
-        Check(seats.Owner(2) == 0 && notices.Count == 1, "Observers attempted takeover");
+        Check(seats.Owner(2) == 0 && notices.Count == 0, "Uncontested pilot notice or observer takeover");
         foreach (int slot in new[] { 2, 3, 1 })
             for (int i = 0; i < 100; i++) Check(!View(slot, 2, true), "Waiting player moved");
-        Check(notices.Count == 7, "Duplicate notification");
+        Check(notices.Count == 6, "Duplicate notification");
         string[] names = { "Sam", "Cy", "Alex", "Bailey" };
-        Check(notices[1].To == 0 && notices[1].Event.Describe(names) == "Alex is waiting to pilot Drone 2.", "Pilot notice");
-        Check(notices[2].To == 2 && notices[2].Event.Describe(names) ==
+        Check(notices[0].To == 0 && notices[0].Event.Describe(names) == "Alex is waiting to pilot Drone 2.", "Pilot notice");
+        Check(notices[1].To == 2 && notices[1].Event.Describe(names) ==
             "Drone 2 is currently piloted by Sam.\nWaiting for control... [Queue position: 1]", "Queue notice");
         for (int i = 0; i < 216000; i++)
             Check(View(0, 2), "Stationary pilot lost control");
@@ -53,8 +53,15 @@ static class PilotTests
         Check(recovered.Owner(2) == -1 && recovered.Assignment(2) == 0, "Missing drone retained a pilot");
 
         View(0, 0);
+        seats.ExpireViews(1.49f);
+        Check(seats.Owner(2) == 0 && View(0, 2), "Pilot lost control during brief map visit");
+        seats.ExpireViews(2);
+        Check(seats.Owner(2) == 0 && seats.Revision(2) == lease, "Return failed to cancel handoff");
+        View(0, 0);
+        seats.Request(0, 0, PilotRequest.Schematic, 0, 1);
+        seats.ExpireViews(1.5f);
         Check(seats.Owner(2) == 2 && notices.Last().Event.Describe(names) == "Drone 2 control acquired.", "Schematic handoff");
-        Check(!seats.Request(2, 2, PilotRequest.Drive, lease), "Stale pre-transfer input");
+        Check(!seats.Request(2, 2, PilotRequest.Drive, lease, 2), "Stale pre-transfer input");
         View(2, 4);
         Check(seats.Owner(2) == 3 && seats.Owner(4) == 2, "Switch handoff");
         seats.Leave(3);
@@ -79,10 +86,12 @@ static class PilotTests
             "View switch should keep accepted orders only");
         var stale = seats.CaptureLease(1, 2, revision);
         View(1, 0);
+        seats.ExpireViews(1.5f);
         Check(seats.PermitsOrder(1, 2, revision, queued) && !seats.PermitsOrder(1, 2, revision, stale),
             "Schematic view lost orders or accepted stale input");
         View(2, 2);
         View(2, 0);
+        seats.ExpireViews(1.5f);
         Check(!seats.PermitsOrder(1, 2, revision, queued), "Takeover did not cancel queued order");
         queued = seats.CaptureLease(1, 2, seats.Revision(2));
         seats.Disconnect(1);

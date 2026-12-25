@@ -180,6 +180,10 @@ namespace CoopPlay
             nextCheckpoint = 0;
             pendingFleet = null;
             published = history = fleetState = null;
+            hostEdits = null;
+            beforeHostEdit = null;
+            fleetUpdates.Clear();
+            nextNotice = 0;
             appliedRevision = 0;
             navigation = null;
             nextHistory = nextFleet = fleetEpoch = 0;
@@ -213,19 +217,52 @@ namespace CoopPlay
         }
         public PilotInput ReadInput() => controls.Read();
 
+        string[] hostEdits;
+        byte[] beforeHostEdit;
+        readonly System.Collections.Generic.Queue<string> fleetUpdates = new System.Collections.Generic.Queue<string>();
+        float nextNotice;
+
+        internal void TrackHostEdits(FleetEdit[] edits)
+        {
+            var state = FleetOperations.State(GlobalSettings.GameState.ThePlayer);
+            FinishHostEdits(state);
+            beforeHostEdit = state;
+            hostEdits = FleetOperations.Describe(edits);
+            nextFleet = 0;
+        }
+
+        void FinishHostEdits(byte[] state)
+        {
+            if (hostEdits == null) return;
+            if (!Protocol.Matches(beforeHostEdit, state)) AnnounceEdits(game.HostSlot, hostEdits);
+            hostEdits = null;
+            beforeHostEdit = null;
+        }
+
+        void AnnounceEdits(int slot, string[] descriptions)
+        {
+            foreach (string change in descriptions)
+                game.Broadcast(new WorldEvent(EventKind.FleetChange, slot: slot,
+                    message: Protocol.Line(game.Players[slot] + " " + change)));
+        }
+
         bool ExecuteFleet(int slot, FleetEdit[] edits)
         {
             if (resuming != null || World.IsLoaded || Travel.IsMoving || Maps.Universe == null || Maps.Universe.IsInTravelMode ||
                 Boarding.Preparing != (game.Stage == Stage.Boarding) || fleetState == null) return false;
             var player = GlobalSettings.GameState.ThePlayer;
             // Native host actions can run between captures, even in this frame.
-            if (!Protocol.Matches(fleetState, FleetOperations.State(player)))
+            var state = FleetOperations.State(player);
+            FinishHostEdits(state);
+            if (!Protocol.Matches(fleetState, state))
             {
                 CaptureFleet(player, true);
                 return false;
             }
+            var descriptions = FleetOperations.Describe(edits);
             if (!FleetOperations.Apply(edits, fleetState)) return false;
             CaptureFleet(player, true, slot);
+            AnnounceEdits(slot, descriptions);
             CrewNavigation.Refresh(game, slot);
             SystemOverlayUI.Instance?.RefreshDroneInfo();
             SystemOverlayUI.Instance?.RefreshPlayerShipInfo();
@@ -245,6 +282,7 @@ namespace CoopPlay
             }
             var state = FleetOperations.State(player);
             bool changed = fleetState == null || !Protocol.Matches(fleetState, state);
+            if (editor < 0) FinishHostEdits(state);
             if (changed)
             {
                 fleetState = state;
@@ -270,6 +308,11 @@ namespace CoopPlay
 
         void Show(WorldEvent value)
         {
+            if (value.Kind == EventKind.FleetChange)
+            {
+                fleetUpdates.Enqueue(value.Message);
+                return;
+            }
             if (value.Native)
             {
                 MissionMessages.Receive(game, value);
@@ -415,6 +458,12 @@ namespace CoopPlay
                 {
                     Screens.Notify(mod, game.FleetNotice, 4);
                     game.FleetNotice = null;
+                    nextNotice = Time.realtimeSinceStartup + 4;
+                }
+                else if (fleetUpdates.Count != 0 && Time.realtimeSinceStartup >= nextNotice)
+                {
+                    Screens.Notify(mod, fleetUpdates.Dequeue(), 3);
+                    nextNotice = Time.realtimeSinceStartup + 3;
                 }
             }
             if (game.Reconnecting)

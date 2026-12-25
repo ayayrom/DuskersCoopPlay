@@ -11,6 +11,7 @@ namespace CoopPlay
     {
         public const int Drones = 4, Slots = 4;
         readonly int[] view = new int[Slots];
+        readonly float[] releaseAt = new float[Slots];
         readonly Seat[] seats = new Seat[Drones + 1];
         readonly Action<int, WorldEvent> notify;
 
@@ -80,6 +81,7 @@ namespace CoopPlay
         public void Reset()
         {
             Array.Clear(view, 0, view.Length);
+            Array.Clear(releaseAt, 0, releaseAt.Length);
             for (int d = 1; d <= Drones; d++) Disable(d);
         }
 
@@ -91,7 +93,7 @@ namespace CoopPlay
             Array.Clear(seat.Leases, 0, Slots);
             seat.Waiting.Clear();
             for (int i = 0; i < Slots; i++)
-                if (view[i] == drone) view[i] = 0;
+                if (view[i] == drone) { view[i] = 0; releaseAt[i] = 0; }
         }
 
         public void Disconnect(int slot)
@@ -102,6 +104,7 @@ namespace CoopPlay
 
         public void Leave(int slot)
         {
+            releaseAt[slot] = 0;
             int drone = view[slot];
             if (drone == 0) return;
             view[slot] = 0;
@@ -117,10 +120,24 @@ namespace CoopPlay
             notify(seat.Pilot, new WorldEvent(EventKind.Acquired, drone));
         }
 
+        // Keep the seat, never the steering input, during a brief map visit.
+        // Disconnects, disabled drones and direct drone switches still release immediately.
+        internal void ExpireViews(float now)
+        {
+            for (int slot = 0; slot < Slots; slot++)
+                if (releaseAt[slot] > 0 && now >= releaseAt[slot]) Leave(slot);
+        }
+
         // A revision changes on every transfer, even if control returns to the same
         // player before their next packet. Never use the triggering packet to drive.
-        public bool Request(int slot, int drone, PilotRequest request, int revision)
+        public bool Request(int slot, int drone, PilotRequest request, int revision, float now)
         {
+            if (drone == 0 && view[slot] != 0 && Owner(view[slot]) == slot)
+            {
+                if (releaseAt[slot] == 0) releaseAt[slot] = now + 1.5f;
+                return false;
+            }
+            releaseAt[slot] = 0;
             bool changed = view[slot] != drone;
             if (changed) Leave(slot);
             if (drone == 0) return false;
@@ -133,7 +150,6 @@ namespace CoopPlay
                 if (changed || request == PilotRequest.Drive)
                 {
                     seat.Assign(slot);
-                    notify(slot, new WorldEvent(EventKind.Acquired, drone));
                 }
                 return false;
             }

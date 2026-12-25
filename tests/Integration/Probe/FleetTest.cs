@@ -65,6 +65,7 @@ public sealed partial class Probe
 
     CrewView Panel => Host ? CrewView.System : index == 1 ? CrewView.Modifications :
         index == 2 ? CrewView.Ship : CrewView.Drones;
+    readonly List<string> fleetChanges = new List<string>();
 
     void FleetTest()
     {
@@ -74,6 +75,13 @@ public sealed partial class Probe
             case 4:
                 if (!Together("starting", FleetKey())) return;
                 Check(!Session.FollowHost, "Follow should be opt-in");
+                Session.Notification += item =>
+                {
+                    if (item.Kind != EventKind.FleetChange) return;
+                    Check(item.Message.StartsWith(Session.Players[item.Slot] + " "), "Missing fleet editor");
+                    Log("Fleet change " + item.Message);
+                    fleetChanges.Add(item.Message);
+                };
                 if (Host)
                 {
                     Ok(Cargo.Set(Supply.Scrap, 8));
@@ -83,7 +91,12 @@ public sealed partial class Probe
                     Check(Protocol.Matches(before, FleetOperations.State(GlobalSettings.GameState.ThePlayer)),
                         "Failed purchase left a partial change");
                 }
-                else CrewNavigation.Toggle(Panel);
+                else
+                {
+                    Session.FollowHost = true;
+                    CrewNavigation.Toggle(Panel);
+                    Check(!Session.FollowHost, "Follow locked the guest out of " + Panel);
+                }
                 Next();
                 break;
             case 5:
@@ -112,6 +125,7 @@ public sealed partial class Probe
             case 6:
                 if (Session.Editing || !Seen("items") || Cargo.Get(Supply.Scrap) != 0) return;
                 Check(Cargo.Items.Length == int.Parse(ReadMarker("items")) + 1, "Duplicate purchase");
+                Check(fleetChanges.Count == 1 && fleetChanges[0].EndsWith("crafted Generator"), "Missing craft notice");
                 Check(CrewNavigation.Current == Panel, "Edit moved another player");
                 if (!Together("purchase", FleetKey())) return;
                 new Harmony("test.coopplay.boarding").PatchAll(typeof(BoardingKeys));
@@ -155,6 +169,7 @@ public sealed partial class Probe
                 break;
             case 8:
                 if (Member(5) == null || !Together("arranged", FleetKey())) return;
+                Check(fleetChanges.Contains("Player 1 moved drone 3 to slot 5"), "Missing guest configuration notice");
                 if (index == 1) Disconnect(Session);
                 Next();
                 break;
@@ -163,9 +178,12 @@ public sealed partial class Probe
                     (index <= 1 && Session.Reconnects == 0)) return;
                 Check(Boarding.Preparing && BoardingConfigUi.Instance.IsVisible, "Rejoin lost boarding");
                 if (!Together("rejoin")) return;
+                if (Host && Member(5) != null)
+                    AccessTools.Method(typeof(BoardingConfigUi), "SwapDroneSlots")
+                        .Invoke(BoardingConfigUi.Instance, new object[] { 4, 2 });
+                if (!fleetChanges.Contains("Player 0 moved drone 5 to slot 3") || !Together("host-arranged")) return;
                 if (Host)
                 {
-                    Ok(Boarding.Assign(Member(5), 3));
                     BoardingKeys.Press(KeyCode.Escape);
                     // Run co-op before the map gets its next update.
                     CrewNavigation.BoardingPanels(Session);
@@ -200,6 +218,7 @@ public sealed partial class Probe
                     Mark("rename");
                 }
                 if (!AllObserved("renamed", Member(1)?.DroneName == "Voyager")) return;
+                Check(fleetChanges.Contains("Player 1 renamed drone 1 to Voyager"), "Missing rename notice");
                 if (Host) Refit();
                 Next();
                 break;
@@ -210,6 +229,28 @@ public sealed partial class Probe
                     ((IStorageUpgrade)sensor).Quantity == 2 && sensor.BreakProbability == 0.125f, "Refit");
                 Check(ShipSystems.Get(ShipUpgradeType.RemotePower) != null && Cargo.Items.Length > 0, "Ship cargo");
                 if (!Together("refit", FleetKey())) return;
+                if (index == count - 1)
+                    Check(Session.RequestFleet(new FleetEdit(FleetAction.StoreShip,
+                        FleetOperations.Index(ShipSystems.Get(ShipUpgradeType.RemotePower)))), "Guest ship removal");
+                Next();
+                break;
+            case 13:
+                if (ShipSystems.Get(ShipUpgradeType.RemotePower) != null || !Together("stored", FleetKey())) return;
+                Check(fleetChanges.Exists(s => s.StartsWith("Player " + (count - 1) + " removed ") &&
+                    s.EndsWith(" from the ship")), "Missing ship removal notice");
+                if (index == 1)
+                {
+                    var remote = Array.Find(Cargo.Items, item => item is BaseShipUpgrade upgrade &&
+                        upgrade.UpgradeType == ShipUpgradeType.RemotePower);
+                    Check(Session.RequestFleet(new FleetEdit(FleetAction.InstallShip, FleetOperations.Index(remote))),
+                        "Guest ship install");
+                }
+                Next();
+                break;
+            case 14:
+                if (ShipSystems.Get(ShipUpgradeType.RemotePower) == null || !Together("installed", FleetKey())) return;
+                Check(fleetChanges.Exists(s => s.StartsWith("Player 1 installed ") && s.EndsWith(" on the ship")),
+                    "Missing ship install notice");
                 if (Host)
                 {
                     Member(1).OverrideCurrentHitpoints(Member(1).TotalHitpoints);
@@ -228,7 +269,7 @@ public sealed partial class Probe
                 Log("Matching ships, resources, cargo, reserve, repairs and loadouts");
                 Next();
                 break;
-            case 13:
+            case 15:
                 if (!World.IsLoaded || !GlobalSettings.MissionStarted || !Session.AllReady || frames < 100) return;
                 var first = World.FindDrone(1);
                 Check(World.Drones.Length == 2 && first.Name == "Pioneer" && first.MaxHealth == first.Health, "Deployment");

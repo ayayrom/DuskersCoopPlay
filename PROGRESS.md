@@ -1,9 +1,14 @@
 # CoopPlay — Multiplayer Progression Checklist
 
-### Development build (protocol 22)
+### Development build (protocol 23)
 
-Use CoopPlay 0.13.6 on every PC. Shared orders in an alias travel together
-in one input. Protocol 21 and earlier clients cannot join.
+Use CoopPlay 0.14.0 on every PC. Protocol 22 and earlier clients cannot join.
+
+- Everyone can use modifications, ship configuration and drone configuration on the map. Opening a personal panel turns off Follow Host. During boarding, use F7 for modifications and F8 for the ship. The crew sees who made each change.
+- The pause banner explains loading, reconnection, sync and loadout waits and names the players involved when known.
+- Pilots can steer while typing a mission command. The schematic holds the pilot's seat for 1.5 seconds.
+- Fuel pump indicators follow the host. Pilots can gather visible scrap stranded in open doorways.
+- Shared orders in an alias travel together in one input.
 
 - `gather all` checks for scrap again after pumping fuel. Queued orders
   wait for the gatherer to finish collecting the remaining piles.
@@ -336,11 +341,11 @@ There are no acceptance prompts, forced takeovers or inactivity timers. The curr
 
 | Action | Result |
 |---|---|
-| Player selects an available drone | Gains control |
+| Player selects an available drone | Gains control silently |
 | Player observes an occupied drone | Spectates |
 | Player attempts to move an occupied drone | Joins the queue |
 | Current pilot stops moving | Retains control |
-| Current pilot enters schematic view | Next queued player gains control |
+| Current pilot enters schematic view | Next queued player gains control after 1.5 seconds unless the pilot returns |
 | Current pilot switches drones | Next queued player gains control |
 | Current pilot disconnects | Next queued player gains control |
 | No players are queued upon release | Drone becomes available |

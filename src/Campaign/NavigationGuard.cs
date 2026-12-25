@@ -74,6 +74,12 @@ namespace CoopPlay
             if (request.Action == NavigationAction.StartMission)
                 return Applying && Game.Stage == Stage.Exiting ||
                     Game.AllReady && (Applying || Game.Hosting && !GameSync.Rebuilding);
+            // Choosing a personal configuration panel explicitly leaves follow mode.
+            if (!Applying && !Game.Hosting && Game.Stage == Stage.Map && Game.AllReady &&
+                !Travel.IsMoving && !Boarding.Preparing && Game.Views[Game.HostSlot] != CrewView.Travel &&
+                (request.Action == NavigationAction.Modifications || request.Action == NavigationAction.ShipUpgrades ||
+                request.Action == NavigationAction.DroneUpgrades))
+                Game.FollowHost = false;
             if (request.IsSelection)
                 return HostAction || Browse || Map == null || Map != GalaxyMapManager.Instance ||
                     Boarding.Preparing && Game.AllReady && (request.Action == NavigationAction.ShipUpgrades ||

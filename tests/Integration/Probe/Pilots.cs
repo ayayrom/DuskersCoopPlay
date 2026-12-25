@@ -40,7 +40,7 @@ public sealed partial class Probe
     {
         static void Postfix(ref PilotInput __result)
         {
-            if (__result.Drone != 0) __result.Buttons = buttons;
+            if (__result.Drone != 0 && GuestControls.Manual) __result.Buttons = buttons;
         }
     }
 
@@ -225,7 +225,13 @@ public sealed partial class Probe
                 Next();
                 break;
             case 15:
-                if (seats.Owner(1) != 0 || seats.Owner(2) != count - 1 || !Together("drive")) return;
+                if (seats.Owner(1) != 0 || seats.Owner(2) != count - 1 || MissionControl.IsPaused || !Together("drive")) return;
+                if (Host || slot == count - 1)
+                {
+                    AccessTools.Field(typeof(ConsoleWindow3), "_commandText").SetValue(ConsoleWindow3.Instance, "nav");
+                    Check(Controls.Focus == InputLayer.Text && GuestControls.Manual,
+                        $"Console blocked steering {Controls.Focus} {Views.Mode} paused={MissionControl.IsPaused}");
+                }
                 if (Host) buttons = 1;
                 if (slot == count - 1) buttons = 9;
                 initialTick = Session.TickNumber;
@@ -233,6 +239,7 @@ public sealed partial class Probe
                 break;
             case 16:
                 if (Session.TickNumber - initialTick < 18) return;
+                AccessTools.Field(typeof(ConsoleWindow3), "_commandText").SetValue(ConsoleWindow3.Instance, "");
                 buttons = 0;
                 Next();
                 break;

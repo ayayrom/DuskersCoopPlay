@@ -15,7 +15,7 @@ namespace CoopPlay
         int room, socket, propulsion, jump;
         int[] grid;
         TerminalFeatures features;
-        bool dead, active, stunned;
+        bool dead, active, stunned, pumping;
         Discovery discovery;
         float health, stun, angle, elapsed, next;
         int released;
@@ -92,6 +92,7 @@ namespace CoopPlay
                         w.Write(pump.hasBeenAccessedAtLeastOnce);
                         w.Write(pump.countPropulsionFuel);
                         w.Write(pump.countJumpFuel);
+                        w.Write(pump.ActiveColor == Color.blue);
                     }
                     if (item is DungeonTerminal terminal)
                     {
@@ -160,6 +161,7 @@ namespace CoopPlay
                 case Kind.Pump:
                     device.propulsion = r.Range(0, 100000);
                     device.jump = r.Range(0, 100000);
+                    device.pumping = r.ReadBoolean();
                     break;
                 case Kind.Terminal: device.features = (TerminalFeatures)r.Range(0, 7); break;
                 case Kind.Defense:
@@ -221,6 +223,17 @@ namespace CoopPlay
                 pump.hasBeenAccessedAtLeastOnce = active;
                 pump.countPropulsionFuel = propulsion;
                 pump.countJumpFuel = jump;
+                // BeginPumpFuel and EndPumpFuel update both overlays on the host.
+                // Guests only apply snapshots and never run those callbacks.
+                if (active && !dead && !stunned)
+                {
+                    var color = pumping ? Color.blue : pump.InactiveColor;
+                    if (pump.ActiveColor != color)
+                    {
+                        pump.ActiveColor = color;
+                        pump.SetActive();
+                    }
+                }
             }
             if (item is DungeonTerminal terminal)
             {

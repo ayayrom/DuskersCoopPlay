@@ -12,6 +12,11 @@ namespace CoopPlay
 
         static bool Send(params FleetEdit[] edits)
         {
+            if (Game.Hosting)
+            {
+                GameSync.Active.TrackHostEdits(edits);
+                return true;
+            }
             foreach (var edit in edits)
                 if (edit.Target < 0)
                 {
@@ -37,14 +42,15 @@ namespace CoopPlay
                 request.Cancel("Fleet changes are locked.");
                 return;
             }
-            if (Local) return;
+            if (Game == null || NavigationGuard.Applying) return;
             if (request.Operation == FleetOperation.ExecuteQueue)
             {
-                request.HandleQueue(Queue(request.Queue));
+                bool accepted = Queue(request.Queue);
+                if (!Game.Hosting) request.HandleQueue(accepted);
                 return;
             }
 
-            request.Cancel("Fleet changes go through the host.");
+            if (!Game.Hosting) request.Cancel("Fleet changes go through the host.");
             switch (request.Operation)
             {
                 case FleetOperation.Swap:
@@ -89,7 +95,7 @@ namespace CoopPlay
                 int index = craft ? 0 : FleetOperations.Index(target);
                 for (int i = 0; i < row.UseCount; i++)
                 {
-                    if (batch.Count == Session.MaxEdits)
+                    if (!Game.Hosting && batch.Count == Session.MaxEdits)
                     {
                         Game.FleetNotice = "Execute up to eight modifications at once.";
                         return false;

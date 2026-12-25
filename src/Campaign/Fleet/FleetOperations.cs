@@ -25,7 +25,38 @@ namespace CoopPlay
             return result;
         }
 
-        internal static int Index(object item) => item == null ? 0 : Targets().IndexOf(item);
+        internal static int Index(object item) => item == null ? 0 :
+            Targets().IndexOf(item is TempInventoryItem temp ? temp.OriginalItem : item);
+
+        // Resolve names against the same pre-edit inventory used for validation.
+        // A successful scrap, store or equip can change every subsequent index.
+        internal static string[] Describe(FleetEdit[] edits)
+        {
+            var targets = Targets();
+            return Array.ConvertAll(edits, edit =>
+            {
+                var item = edit.Target >= 0 && edit.Target < targets.Count ? targets[edit.Target] : null;
+                string name = item is IDrone drone ? "drone " + drone.DroneNumber :
+                    item == Player.MyShip ? "the ship" : (item as IInventoryItem)?.Name ?? "equipment";
+                switch (edit.Action)
+                {
+                    case FleetAction.Assign: return "moved drone " + edit.Target + " to slot " + edit.Slot;
+                    case FleetAction.Rename: return "renamed drone " + edit.Target + " to " + edit.Detail;
+                    case FleetAction.Equip: return "equipped " + name + " on drone " + edit.Slot;
+                    case FleetAction.Store:
+                        var owner = Player.Drones.Find(d => d.Upgrades.Contains(item as BaseDroneUpgrade));
+                        return "stored " + name + (owner == null ? "" : " from drone " + owner.DroneNumber);
+                    case FleetAction.InstallShip: return "installed " + name + " on the ship";
+                    case FleetAction.StoreShip: return "removed " + name + " from the ship";
+                    case FleetAction.Scrap: return "scrapped " + name;
+                    case FleetAction.Craft: return "crafted " + edit.Detail.Replace("Craft", "").Replace("Mod", "");
+                    default:
+                        string operation = System.Text.RegularExpressions.Regex.Replace(
+                            edit.Detail.Replace("Mod", ""), "([a-z])([A-Z])", "$1 $2");
+                        return "applied " + operation + " to " + name;
+                }
+            });
+        }
 
         public static byte[] State(LocalPlayer player)
         {

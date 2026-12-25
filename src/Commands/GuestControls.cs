@@ -15,8 +15,22 @@ namespace CoopPlay
             cleared++;
         }
 
-        internal static bool Manual => Controls.Focus == InputLayer.Mission &&
-            Views.Mode == CameraMode.Drone && !CommonMethods.AnyModifierKeysPressed() && !MissionControl.IsPaused;
+        internal static bool Manual
+        {
+            get
+            {
+                if (Views.Mode != CameraMode.Drone || CommonMethods.AnyModifierKeysPressed() || MissionControl.IsPaused)
+                    return false;
+                var focus = Controls.Focus;
+                if (focus == InputLayer.Mission) return true;
+                // The native console stores its line separately from Unity text fields.
+                // It accepts commands and arrow-key piloting at the same time.
+                return focus == InputLayer.Text && ConsoleWindow3.Instance?.CommandBeingEntered == true &&
+                    AliasUI.Instance?.IsShowing != true &&
+                    UnityEngine.EventSystems.EventSystem.current?.currentSelectedGameObject?
+                        .GetComponent<UnityEngine.UI.InputField>()?.isFocused != true;
+            }
+        }
 
         public PilotInput Read()
         {

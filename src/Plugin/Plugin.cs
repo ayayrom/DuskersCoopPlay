@@ -208,9 +208,28 @@ namespace CoopPlay
                 Screens.Notify(mod, error.Message);
         }
 
+        GUIStyle waitStyle;
+
         void OnGUI()
         {
             if (launched) CrewNavigation.Display(session);
+            if (session == null || !launched && !reloading) return;
+            string reason = reloading ? "Host changed. Reloading the shared campaign..." : session.WaitReason();
+            if (!reloading && !session.Reconnecting && World.IsLoaded && session.Stage == Stage.Mission)
+            {
+                if (MissionLog.Reading && (!session.AllReady || MissionControl.IsPaused))
+                    reason = "Close the mission log to continue.";
+                else if (reason == null && MissionControl.IsPaused)
+                    reason = session.Hosting || GameMenus.Kind == MenuKind.Pause ? "Mission paused. Resume to continue." :
+                        "Mission paused. Waiting for " + session.Players[session.HostSlot] + " to resume.";
+            }
+            if (reason == null) return;
+            if (waitStyle == null) waitStyle = new GUIStyle(GUI.skin.box) {
+                wordWrap = true, alignment = TextAnchor.MiddleCenter, richText = false
+            };
+            float width = Mathf.Min(580, Screen.width - 20);
+            float height = waitStyle.CalcHeight(new GUIContent(reason), width) + 16;
+            GUI.Box(new Rect((Screen.width - width) / 2, Screen.height * 0.15f, width, height), reason, waitStyle);
         }
 
         void LateUpdate()

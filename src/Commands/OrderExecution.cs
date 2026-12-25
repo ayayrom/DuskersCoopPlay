@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using DuskersAPI;
+using UnityEngine;
 
 namespace CoopPlay
 {
@@ -10,6 +11,38 @@ namespace CoopPlay
     {
         static string response;
         static readonly ActionResult invalid = ActionResult.Reject("Invalid order or target.");
+
+        // Vanilla looks up visible scrap in roomItems, even in a corridor.
+        // Only repair piles physically inside a connected, open doorway.
+        static void PrepareDoorScrap(Drone drone)
+        {
+            var dungeon = DungeonManager.Instance;
+            if (dungeon.LootItems == null) return;
+            foreach (var passage in dungeon.corridors)
+            {
+                if (passage?.door == null || passage.door.state != DoorState.Open ||
+                    passage.rooms.Length == 0 || drone.CurrentRoom != null && !passage.containsRoom(drone.CurrentRoom)) continue;
+                var bounds = passage.GetComponent<Collider>().bounds;
+                var room = drone.CurrentRoom;
+                if (room == null)
+                {
+                    if (!bounds.Contains(drone.Position)) continue;
+                    drone.CurrentCorridor = passage;
+                    room = passage.rooms[0];
+                }
+                foreach (var pile in dungeon.LootItems)
+                {
+                    if (pile == null || pile.collected || !bounds.Contains(pile.transform.position) ||
+                        !pile.CanGather() || !pile.HasBeenSeen()) continue;
+                    if (pile.roomLocation != room)
+                    {
+                        pile.roomLocation?.roomItems.Remove(pile);
+                        pile.roomLocation = room;
+                    }
+                    if (!room.roomItems.Contains(pile)) room.roomItems.Add(pile);
+                }
+            }
+        }
 
         public static DroneUpgradeType Upgrade(Order order)
         {
@@ -284,7 +317,16 @@ namespace CoopPlay
                 var name = destruct ? "destruct" : "pickup";
                 var args = new List<string>();
                 if (destruct) args.Add("t" + input.Target);
-                else if (action == Option.All) args.Add("all");
+                else
+                {
+                    // Pickup also dispatches to the gatherer when one is installed.
+                    if (drone.Upgrade(DroneUpgradeType.Gatherer) != null)
+                    {
+                        PrepareDoorScrap(drone.Native);
+                        if (drone.Room == null && drone.Native.CurrentCorridor != null) action = Option.Default;
+                    }
+                    if (action == Option.All) args.Add("all");
+                }
                 // Drone.ExecuteCommand ignores an already dispatched command
                 // with a second selector unless it targets a different drone.
                 var command = new ExecutedCommand(new CommandDefinition(name, "", "", ConsoleCommandTarget.Drone),
@@ -310,8 +352,16 @@ namespace CoopPlay
                         response = drone.Scrap + " scrap, " + drone.PropulsionFuel + " fuel, " + drone.JumpFuel + " jump";
                         return ActionResult.Success;
                     }
-                    if (drone.Room == null || drone.Native.isGatheringLoot || action != Option.Default && action != Option.All)
+                    if (drone.Native.isGatheringLoot || action != Option.Default && action != Option.All)
                         return invalid;
+                    PrepareDoorScrap(drone.Native);
+                    if (drone.Room == null)
+                    {
+                        if (drone.Native.CurrentCorridor == null) return invalid;
+                        // Native "all" requires a room. Plain gather checks both sides
+                        // of the corridor and collects every overlapping pile.
+                        action = Option.Default;
+                    }
                     var result = Native(item, action == Option.All ? "all" : null);
                     if (result.Succeeded && action == Option.All) EquipmentState.KeepGathering(item);
                     return result;

@@ -156,6 +156,7 @@ internal static class RelayTests
         Pump(() => guest.AllReady);
         host.SealFleet();
         Pump(() => guest.Finalizing);
+        Check(host.WaitReason().Contains(host.Players[guest.Slot]) && guest.WaitReason() == host.WaitReason());
         Check(!host.CanLaunch && !guest.RequestFleet(new FleetEdit(FleetAction.Assign, 2, 3)));
         guest.ConfirmFleet(guest.FleetRevision - 1);
         Tick();

@@ -123,7 +123,6 @@ namespace CoopPlay
             if (!Panel(view) && view != CrewView.Boarding) return;
             if (editor != game.Slot)
             {
-                game.FleetNotice = (game.Players[editor] ?? "A crew member") + " changed the fleet. Check your selection.";
                 if (DialogUI.Instance != null && DialogUI.Instance.IsShowing) DialogUI.Instance.CloseDialog();
             }
             if (view == CrewView.Modifications)
@@ -206,13 +205,14 @@ namespace CoopPlay
             string text = "CREW   " + game.Count + "/4";
             if (game.Stage == Stage.Boarding) text += game.Finalizing ?
                 "\nConfirming final loadout..." : "\n[F7] Modifications    [F8] Ship";
+            else text += "\n[M] Mods    [S] Ship    [D] Drones";
             for (int i = 0; i < game.Players.Length; i++)
                 if (game.Players[i] != null)
                     text += "\n" + game.Players[i] + (i == game.HostSlot ? " [HOST]" : "") + "   " + labels[(int)game.Views[i]];
             if (!game.Hosting && game.Stage == Stage.Map && game.Views[game.HostSlot] != CrewView.Travel)
                 text += "\n[F] Follow Host   " + (game.FollowHost ? "ON" : "OFF");
             if (game.Hosting && game.StableMap) text += "\n[F6] Crew   " + (game.Open ? "OPEN" : "CLOSED");
-            GUI.Box(new Rect(Screen.width - 294, 6, 288, 48 + game.Count * 17), text);
+            GUI.Box(new Rect(Screen.width - 294, 6, 288, 68 + game.Count * 17), text);
         }
     }
 }
