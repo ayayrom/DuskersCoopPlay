@@ -16,6 +16,13 @@ public sealed partial class Probe
     bool sawRoute;
     float aliasTime;
     Drone swapPartner;
+    bool watchedRoute;
+
+    static int PendingOrders(DroneHandle drone)
+    {
+        var pending = (List<ExecutedCommand>)AccessTools.Field(typeof(Drone), "queuedCommands").GetValue(drone.Native);
+        return pending.FindAll(c => c is QueuedOrder).Count;
+    }
 
     void AliasTest()
     {
@@ -95,7 +102,6 @@ public sealed partial class Probe
                     Ok(bay.SetPower(true));
                     GameSaveFile.Save("WS_DIS_GEN", true);
                     Fit(1, DroneUpgradeType.Gatherer, DroneUpgradeType.AreaSensor, DroneUpgradeType.StealthField);
-                    Fit(2, DroneUpgradeType.Generator, DroneUpgradeType.Shield);
                     Fit(3, DroneUpgradeType.Tow, DroneUpgradeType.Scanner);
                 }
                 Next();
@@ -112,10 +118,28 @@ public sealed partial class Probe
                 Next();
                 break;
             case 12:
+                if (Host && results.Count == 3 && !Seen("queued-generator"))
+                {
+                    Check(PendingOrders(two) == 1 && two.Room.IsBoardingVessel && !entry.Inlet.IsPowered,
+                        "Generator was not queued with navigation");
+                    Log("Queued generator while drone 2 is in " + two.Room.Label);
+                    Mark("queued-generator");
+                }
+                if (index == 1 && !watchedRoute && Seen("queued-generator"))
+                {
+                    Focus(2);
+                    watchedRoute = true;
+                }
+                if (results.Count == 4) Check(Seen("queued-generator"), "Generator bypassed drone queue");
                 if (!AllObserved("begin", results.Count == 4 && bay.State == DoorState.Open &&
                     World.FindDrone(1).Room?.Native == entry.Native && World.FindDrone(2).Room?.Native == entry.Native &&
                     entry.Inlet.IsPowered && World.FindDrone(2).Upgrade(DroneUpgradeType.Generator).IsActivated)) return;
-                if (Host) Issue("roundtrip 1 " + entry.Label);
+                if (index == 1) Focus(0);
+                if (Host)
+                {
+                    Issue("roundtrip 1 " + entry.Label);
+                    Focus(1);
+                }
                 Next();
                 break;
             case 13:
@@ -123,13 +147,15 @@ public sealed partial class Probe
                 Check(results.Count == 7 && results[4].Contains("navigate 1  to r1") &&
                     results[5].Contains("navigate 1  to " + entry.Label) && results[6].Contains("gather 1 list"),
                     "Parameterized alias ran out of order");
-                if (!Together("roundtrip")) return;
+                if (Host && Views.Mode == CameraMode.Drone) Focus(0);
+                if (Session.Pilots.Owner(1) >= 0 || !Together("roundtrip")) return;
                 if (index == 1) Issue("end");
                 Next();
                 break;
             case 14:
                 if (!AllObserved("end", results.Count == 10 && one.Room?.IsBoardingVessel == true &&
                     two.Room?.IsBoardingVessel == true && !one.Native.isMoving && !two.Native.isMoving)) return;
+                if (Host) Fit(2, DroneUpgradeType.Generator, DroneUpgradeType.Shield);
                 if (index == 1) Focus(1);
                 Next();
                 break;
@@ -245,6 +271,13 @@ public sealed partial class Probe
         {
             if (value.Kind != EventKind.CommandResult) return;
             Log("Reply " + value.Message);
+            if (Host && scenario == "aliases" && results.Count == 3 && value.Message.Contains(" > generator 2 "))
+            {
+                int pilot = Session.Pilots.Owner(2);
+                Check(pilot >= 0 && Session.Players[pilot] == "Player 1" &&
+                    World.FindDrone(2).Room?.Native == entry.Native, "Generator ran before view switch or arrival");
+                Log("Generator started in " + entry.Label + " with Player 1 watching");
+            }
             if (value.Position == 1 || value.Message.StartsWith("Another pilot")) denied++;
             else results.Add(value.Message);
         };
@@ -461,6 +494,13 @@ public sealed partial class Probe
             case 29:
                 if (!AllObserved("en-route", results.Count >= 15 &&
                     (Host ? one.MovementState != "Idle" : Motion.IsNavigating(1)))) return;
+                if (pilot && !Seen("sent-busy", index))
+                {
+                    Issue("gather 1 list; gather 1 list");
+                    Mark("sent-busy");
+                }
+                if (Host && PendingOrders(one) == 3) Mark("queued-busy");
+                if (!Seen("queued-busy")) return;
                 if (pilot) Issue("stop 1");
                 Next();
                 break;
@@ -469,6 +509,7 @@ public sealed partial class Probe
                     !Together("results", string.Join("|", results.ToArray()))) return;
                 Check(one.Room?.Native == entry.Native && results.Count == 16 && denied == (pilot ? 1 : 0),
                     "Unexpected stop or result count " + results.Count + "/" + denied);
+                if (Host) Check(PendingOrders(one) == 0, "Stop left a queued follow-up");
                 Log("16 shared console results, interrupted route and exactly one private rejection");
                 Finish("PASS");
                 break;

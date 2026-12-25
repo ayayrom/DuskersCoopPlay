@@ -86,6 +86,29 @@ foreach (var order in Enum.GetValues<Order>())
     buffer.SetLength(buffer.Length - 1);
     Reject<EndOfStreamException>(() => PilotInput.Read(new BinaryReader(buffer)));
 }
+using (var buffer = new MemoryStream())
+{
+    var batch = new PilotInput { Sequence = 1, Command = Order.Open, FollowUps =
+        Enumerable.Repeat(new PilotInput { Command = Order.Generator, OrderDrone = 2, Chained = true },
+            PilotInput.MaxOrders - 1).ToArray() };
+    var writer = new BinaryWriter(buffer);
+    var reader = new BinaryReader(buffer);
+    batch.Write(writer);
+    buffer.Position = 0;
+    var copy = PilotInput.Read(reader);
+    Check(copy.FollowUps.Length == PilotInput.MaxOrders - 1 && buffer.Position == buffer.Length,
+        "Full alias did not round-trip");
+    buffer.Position = 0;
+    buffer.SetLength(buffer.Length - 1);
+    Reject<EndOfStreamException>(() => PilotInput.Read(reader));
+    buffer.Position = 0;
+    batch.FollowUps[0].Chained = false;
+    batch.Write(writer);
+    buffer.Position = 0;
+    Reject<InvalidDataException>(() => PilotInput.Read(reader));
+    batch.FollowUps = new PilotInput[PilotInput.MaxOrders];
+    Reject<InvalidOperationException>(() => batch.Write(writer));
+}
 using (var delta = new MemoryStream())
 {
     var before = Enumerable.Range(0, 400).Select(n => (byte)n).ToArray();
@@ -323,6 +346,28 @@ foreach (var guest in guests)
             received[i].Kind == (i % 2 == 0 ? EventKind.Projectile : EventKind.Damage), "Combat event order");
 }
 
+// The same input switches into drone view and sends an alias. Both drone
+// orders use the seat revision from before the switch.
+controls[1] = new PilotInput {
+    Ship = 42, Drone = 1, Command = Order.Open, FollowUps = [
+        new PilotInput { Command = Order.Navigate, OrderDrone = 1, Chained = true, OrderRevision = host.Pilots.Revision(1) },
+        new PilotInput { Command = Order.Generator, OrderDrone = 1, Chained = true, OrderRevision = host.Pilots.Revision(1) }
+    ]
+};
+var batchOrders = new List<PilotInput>();
+Pump(() => {
+    host.ApplyOrders((slot, input) => {
+        Check(slot == 1 && input.Ship == 42 && input.Epoch == host.Epoch, "Alias lost sender or mission");
+        batchOrders.Add(input);
+    });
+    return batchOrders.Count > 0;
+});
+Check(batchOrders.Select(i => i.Command).SequenceEqual(new[] { Order.Open, Order.Navigate, Order.Generator }) &&
+    batchOrders.All(i => i.Sequence == batchOrders[0].Sequence) && host.Pilots.Owner(1) == 1,
+    "Alias split across ticks or lost order during view switch");
+controls[1] = new PilotInput { Ship = 42 };
+Pump(() => host.Pilots.Owner(1) == -1);
+Check(host.CanApplyOrder(1, batchOrders[2]), "Leaving drone view canceled follow-up");
 controls[0] = new PilotInput { Ship = 42, Drone = 2 };
 Pump(() => guests.All(g => g.Pilots.Owner(2) == 0));
 for (int slot = 1; slot <= 3; slot++)
@@ -359,7 +404,7 @@ Pump(() => {
 });
 Check(followUp.Chained && host.CanApplyOrder(1, followUp), "Chained order lost pilot permission");
 host.ApplyOrders((_, _) => throw new Exception("Replayed order"));
-Check(events[1].Count(e => e.Kind == EventKind.Acquired) == 1 &&
+Check(events[1].Count(e => e.Kind == EventKind.Acquired && e.Drone == 2) == 1 &&
     events[1].Count(e => e.Kind == EventKind.Queued) == 1, "Event spam");
 var owner = guests.Single(g => g.Slot == 1);
 var peers = (List<Peer>)typeof(Session).GetField("peers", System.Reflection.BindingFlags.Instance |
@@ -488,7 +533,7 @@ for (int i = 0; i < 300 && !join.Joined; i++)
 Check(join.Joined && !join.Locked && join.Count == 2, "Open lobby failed");
 Console.WriteLine("Open lobby passed.");
 
-foreach (int version in new[] { 9, 15, 16, 17, 18, 19, 20 })
+foreach (int version in new[] { 9, 15, 16, 17, 18, 19, 20, 21 })
 {
     using var legacy = new TcpListener(IPAddress.Loopback, 0);
     legacy.Start();

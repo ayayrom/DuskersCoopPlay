@@ -38,7 +38,7 @@ namespace CoopPlay
                 return false;
             }
             if (!busy(drone)) return false;
-            if (pending.Count < 16) pending.Add(new QueuedOrder(game, slot, input));
+            if (pending.Count < PilotInput.MaxOrders) pending.Add(new QueuedOrder(game, slot, input));
             else game.Notify(slot, new WorldEvent(EventKind.CommandResult, slot: slot, position: 1,
                 message: "Too many pending orders for this drone."));
             return true;

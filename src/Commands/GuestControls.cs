@@ -26,6 +26,15 @@ namespace CoopPlay
                 return new PilotInput { Ship = Ship };
             }
             var input = orders.Count > 0 && !MissionControl.IsPaused ? orders.Dequeue() : new PilotInput { Ship = Ship };
+            // Submit the expansion in one input. No simulation tick or later
+            // steering input can slip between navigation and its follow-ups.
+            if (input.Chained && orders.Count > 0 && orders.Peek().Chained)
+            {
+                var followUps = new List<PilotInput>();
+                while (orders.Count > 0 && orders.Peek().Chained && orders.Peek().Ship == input.Ship)
+                    followUps.Add(orders.Dequeue());
+                input.FollowUps = followUps.ToArray();
+            }
             var drone = World.SelectedDrone;
             if (Views.Mode == CameraMode.Drone && drone != null && drone.Number >= 1 &&
                 drone.Number <= PilotTable.Drones && !drone.Native.IsDead)
@@ -45,7 +54,7 @@ namespace CoopPlay
             if (issue == null && requests.Count == 0) return; // A local UI command.
             if (issue != null) { command.Cancel(issue); return; }
             if (MissionControl.IsPaused) { command.Cancel("The mission is paused."); return; }
-            if (orders.Count + requests.Count > 16) { command.Cancel("Wait for pending orders."); return; }
+            if (orders.Count + requests.Count > PilotInput.MaxOrders) { command.Cancel("Wait for pending orders."); return; }
             var first = requests[0];
             if (first.Command == Order.Swap && first.SourceSlot == 0)
             {
@@ -57,6 +66,7 @@ namespace CoopPlay
             {
                 int epoch = game.Epoch, generation = game.Generation, original = cleared;
                 first.Ship = Ship;
+                first.Chained = command.IsPartOfSequence;
                 first.OrderRevision = game.Pilots.Revision(first.OrderDrone);
                 first.RevisionCaptured = true;
                 first.Option = Option.Confirm;
@@ -64,7 +74,7 @@ namespace CoopPlay
                 {
                     if (answer.Button == ModalWindowResult.Yes && NativePiloting.Game == game && game.Epoch == epoch &&
                         game.Generation == generation && original == cleared && game.Stage == Stage.Mission &&
-                        !game.Reconnecting && !GameSync.Rebuilding && game.AllReady && orders.Count < 16)
+                        !game.Reconnecting && !GameSync.Rebuilding && game.AllReady && orders.Count < PilotInput.MaxOrders)
                         orders.Enqueue(first);
                 });
                 command.Cancel(prompt.Succeeded ? "Awaiting confirmation." : prompt.Reason);
@@ -77,7 +87,7 @@ namespace CoopPlay
 
         internal bool Enqueue(Session game, PilotInput input, bool chained = false)
         {
-            if (orders.Count >= 16) return false;
+            if (orders.Count >= PilotInput.MaxOrders) return false;
             input.Ship = Ship;
             input.Chained = chained;
             input.RevisionCaptured = true;

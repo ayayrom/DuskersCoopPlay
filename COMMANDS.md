@@ -1,11 +1,13 @@
 # Duskers 1.205 command and upgrade coverage
 
-The development build uses protocol 21 and requires DuskersAPI 1.1.0. The
+The development build uses protocol 22 and requires DuskersAPI 1.1.0. The
 command coverage below identifies the builds on which it was recorded.
 
 Type `alias` in a mission to edit your local shortcuts. When a co-op campaign has no `alias.txt`, CoopPlay imports your vanilla and modded aliases. If names overlap, custom modded aliases take priority, followed by vanilla aliases and then unchanged modded defaults. Edits stay in your local campaign folder. Resuming keeps that file intact.
 
-The game expands aliases and semicolon sequences locally. In `begin=open a1;navigate 1 2 a1; generator 2; status`, the host opens the airlock and routes both drones. Drone 2 queues its generator order until arrival. The player who typed the alias sees `status` locally. A separate `stop 2` interrupts the trip and clears that drone’s pending commands.
+The game expands aliases and semicolon sequences locally. Co-op sends the shared orders together and uses each drone’s own queue. In `begin=open a1;navigate 1 2 a1; generator 2; status`, the host opens the airlock and routes both drones. Drone 2 waits until it arrives to run its generator. The player who typed the alias sees `status` locally.
+
+You can switch between the schematic and your drone’s camera while it travels. A separate `stop 2` interrupts the trip and clears that drone’s pending commands. Another pilot taking control or the issuing player disconnecting invalidates that player’s queued orders for the drone.
 
 The stock `end` alias returns drones to the boarding vessel and skips empty fleet slots. The isolated tests also import eight custom shortcuts. `gen`, `ga`, `see` and `int` follow navigation with an upgrade action. `drag` tows a disabled drone home, `st` opens and closes an airlock before activating stealth, `def` switches defenses, and `sw` opens the swap window. These extra aliases are test examples. Players keep their own definitions.
 

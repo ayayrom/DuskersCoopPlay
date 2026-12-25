@@ -9,7 +9,7 @@ namespace CoopPlay
 
     internal static class Protocol
     {
-        public const int Version = 21;
+        public const int Version = 22;
         public const int MaxMissionData = 128 * 1024;
         public const int MaxExitData = 256 * 1024;
         public const int MaxWorld = 1024 * 1024;
@@ -349,6 +349,8 @@ namespace CoopPlay
 
     internal struct PilotInput
     {
+        internal const int MaxOrders = 16;
+        public PilotInput[] FollowUps;
         public int Sequence, Epoch, Ship, Drone, Revision, Buttons;
         public PilotRequest Request;
         public Order Command;
@@ -359,6 +361,10 @@ namespace CoopPlay
         public int[] PassengerRevisions;
         public string RepairId;
         public bool RevisionCaptured, Chained;
+        // Host-only, never accepted from the network.
+        internal PilotTable.OrderLease OrderLease, TargetLease;
+        internal bool HasDroneTarget => (Command == Order.Swap || Command == Order.Loot) &&
+            Target >= 1 && Target <= PilotTable.Drones;
 
         public bool NeedsDrone => Command != Order.None && Command != Order.Open && Command != Order.Close &&
             Command != Order.Transport && Command != Order.Toggle && Command != Order.Dock && Command != Order.Survey &&
@@ -372,6 +378,15 @@ namespace CoopPlay
             w.Write((byte)Drone);
             w.Write(Revision);
             w.Write((byte)Buttons);
+            WriteOrder(w);
+            if (Command == Order.None) return;
+            w.Size(FollowUps?.Length ?? 0, MaxOrders - 1);
+            if (FollowUps != null)
+                foreach (var next in FollowUps) next.WriteOrder(w);
+        }
+
+        void WriteOrder(BinaryWriter w)
+        {
             w.Write((byte)Command);
             w.Write((byte)OrderDrone);
             w.Write(OrderRevision);
@@ -397,17 +412,41 @@ namespace CoopPlay
             {
                 Sequence = r.ReadInt32(), Epoch = r.ReadInt32(), Ship = r.ReadInt32(),
                 Request = (PilotRequest)r.ReadByte(), Drone = r.ReadByte(), Revision = r.ReadInt32(),
-                Buttons = r.ReadByte(), Command = (Order)r.ReadByte(), OrderDrone = r.ReadByte(),
-                OrderRevision = r.ReadInt32(), Target = r.ReadInt32(), TargetRevision = r.Range(0),
-                SourceSlot = r.ReadByte(), TargetSlot = r.ReadByte(), Option = (Option)r.ReadByte()
+                Buttons = r.ReadByte()
             };
-            if (input.Sequence < 1 || input.Epoch < 0 || input.Revision < 0 || input.OrderRevision < 0 ||
-                input.Drone > PilotTable.Drones || input.OrderDrone > PilotTable.Drones ||
-                input.Buttons > 15 || input.Command > Order.Flag || input.Request > PilotRequest.Drive ||
-                input.Option > Option.Confirm || input.SourceSlot > 4 || input.TargetSlot > 4 ||
+            if (input.Sequence < 1 || input.Epoch < 0 || input.Revision < 0 ||
+                input.Drone > PilotTable.Drones || input.Buttons > 15 || input.Request > PilotRequest.Drive ||
                 (input.Drone == 0) != (input.Request == PilotRequest.Schematic) ||
                 input.Buttons != 0 && input.Request != PilotRequest.Drive)
                 throw new InvalidDataException("Invalid controls.");
+            input = ReadOrder(r, input);
+            if (input.Command == Order.None) return input;
+            int count = r.Size(MaxOrders - 1);
+            if (count == 0) return input;
+            input.FollowUps = new PilotInput[count];
+            for (int i = 0; i < count; i++)
+            {
+                var next = ReadOrder(r, default);
+                if (next.Command == Order.None || next.NeedsDrone && !next.Chained)
+                    throw new InvalidDataException("Invalid sequence.");
+                input.FollowUps[i] = next;
+            }
+            return input;
+        }
+
+        static PilotInput ReadOrder(BinaryReader r, PilotInput input)
+        {
+            input.Command = (Order)r.ReadByte();
+            input.OrderDrone = r.ReadByte();
+            input.OrderRevision = r.Range(0);
+            input.Target = r.ReadInt32();
+            input.TargetRevision = r.Range(0);
+            input.SourceSlot = r.ReadByte();
+            input.TargetSlot = r.ReadByte();
+            input.Option = (Option)r.ReadByte();
+            if (input.OrderDrone > PilotTable.Drones || input.Command > Order.Flag ||
+                input.Option > Option.Confirm || input.SourceSlot > 4 || input.TargetSlot > 4)
+                throw new InvalidDataException("Invalid order.");
             if (input.NeedsDrone) input.Chained = r.ReadBoolean();
             if (input.Command == Order.Transport && input.Option != Option.List)
             {

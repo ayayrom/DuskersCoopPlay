@@ -14,10 +14,24 @@ namespace CoopPlay
         readonly Seat[] seats = new Seat[Drones + 1];
         readonly Action<int, WorldEvent> notify;
 
+        // Host-only identity for orders accepted before a camera change.
+        internal sealed class OrderLease { }
+        static readonly OrderLease denied = new OrderLease();
+
         sealed class Seat
         {
             public int Pilot = -1, Revision;
             public readonly List<int> Waiting = new List<int>(Slots - 1);
+            public readonly OrderLease[] Leases = new OrderLease[Slots];
+
+            public void Assign(int pilot)
+            {
+                Pilot = pilot;
+                Revision++;
+                // Keep only the new pilot's previously authorized follow-ups.
+                for (int slot = 0; slot < Slots; slot++)
+                    if (slot != pilot) Leases[slot] = null;
+            }
         }
 
         public PilotTable(Action<int, WorldEvent> notify)
@@ -74,9 +88,16 @@ namespace CoopPlay
             var seat = seats[drone];
             if (seat.Pilot >= 0) seat.Revision++;
             seat.Pilot = -1;
+            Array.Clear(seat.Leases, 0, Slots);
             seat.Waiting.Clear();
             for (int i = 0; i < Slots; i++)
                 if (view[i] == drone) view[i] = 0;
+        }
+
+        public void Disconnect(int slot)
+        {
+            Leave(slot);
+            for (int d = 1; d <= Drones; d++) seats[d].Leases[slot] = null;
         }
 
         public void Leave(int slot)
@@ -90,9 +111,8 @@ namespace CoopPlay
                 seat.Waiting.Remove(slot);
                 return;
             }
-            seat.Revision++;
-            if (seat.Waiting.Count == 0) { seat.Pilot = -1; return; }
-            seat.Pilot = seat.Waiting[0];
+            if (seat.Waiting.Count == 0) { seat.Revision++; seat.Pilot = -1; return; }
+            seat.Assign(seat.Waiting[0]);
             seat.Waiting.RemoveAt(0);
             notify(seat.Pilot, new WorldEvent(EventKind.Acquired, drone));
         }
@@ -112,8 +132,7 @@ namespace CoopPlay
             {
                 if (changed || request == PilotRequest.Drive)
                 {
-                    seat.Pilot = slot;
-                    seat.Revision++;
+                    seat.Assign(slot);
                     notify(slot, new WorldEvent(EventKind.Acquired, drone));
                 }
                 return false;
@@ -127,8 +146,16 @@ namespace CoopPlay
             return false;
         }
 
-        public bool PermitsOrder(int slot, int drone, int revision) =>
-            drone > 0 && drone <= Drones && revision == seats[drone].Revision &&
+        internal OrderLease CaptureLease(int slot, int drone, int revision)
+        {
+            if (!PermitsOrder(slot, drone, revision)) return denied;
+            var leases = seats[drone].Leases;
+            return leases[slot] ?? (leases[slot] = new OrderLease());
+        }
+
+        public bool PermitsOrder(int slot, int drone, int revision, OrderLease lease = null) =>
+            drone > 0 && drone <= Drones &&
+            (lease == null ? revision == seats[drone].Revision : lease == seats[drone].Leases[slot]) &&
             (seats[drone].Pilot < 0 || seats[drone].Pilot == slot);
 
         public void Write(BinaryWriter w)

@@ -1,6 +1,14 @@
 # CoopPlay — Multiplayer Progression Checklist
 
-### Development build (protocol 21)
+### Development build (protocol 22)
+
+Use CoopPlay 0.13.5 on every PC. Shared orders in an alias now travel together
+in one input. Protocol 21 and earlier clients cannot join.
+
+- The host checks pilot ownership when accepting and running each drone order.
+  Switching your own view keeps pending orders. A takeover cancels them.
+
+### Historical 0.13.4 development build (protocol 21)
 
 Use CoopPlay 0.13.4 on every PC. Group transport carries the pilot revision
 for each passenger. Protocol 20 and earlier clients cannot join.

@@ -543,18 +543,40 @@ namespace CoopPlay
         void Submit(int slot, PilotInput input, float now)
         {
             if (Stage != Stage.Mission || !AllReady || input.Ship != Ship) return;
+            // Validate against the seat revisions seen by the sender before
+            // this same packet can change the pilot's view.
+            if (input.Command != Order.None) QueueOrders(slot, input);
             var state = states[slot];
             if (input.Drone != 0 && (Available & 1 << input.Drone) == 0) input.Drone = 0;
             bool pilot = Pilots.Request(slot, input.Drone, input.Request, input.Revision);
             if (!pilot) input.Buttons = 0;
             state.Received = now;
             state.Input = input;
-            if (input.Command == Order.None) return;
-            if (orders.Count < 32) orders.Enqueue(new PendingOrder { Slot = slot, Input = input });
-            else
+        }
+
+        void QueueOrders(int slot, PilotInput input)
+        {
+            var followUps = input.FollowUps;
+            if (orders.Count + 1 + (followUps?.Length ?? 0) > 32)
             {
                 RejectedInputs++;
                 Notify(slot, new WorldEvent(EventKind.CommandResult, slot: slot, position: 1, message: "Too many pending orders."));
+                return;
+            }
+            input.FollowUps = null;
+            for (int i = 0; i <= (followUps?.Length ?? 0); i++)
+            {
+                var next = i == 0 ? input : followUps[i - 1];
+                next.Ship = input.Ship;
+                next.Epoch = input.Epoch;
+                next.Sequence = input.Sequence;
+                if (next.Chained && next.NeedsDrone)
+                {
+                    next.OrderLease = Pilots.CaptureLease(slot, next.OrderDrone, next.OrderRevision);
+                    if (next.HasDroneTarget)
+                        next.TargetLease = Pilots.CaptureLease(slot, next.Target, next.TargetRevision);
+                }
+                orders.Enqueue(new PendingOrder { Slot = slot, Input = next });
             }
         }
 
@@ -590,9 +612,8 @@ namespace CoopPlay
                 for (int i = 0; i < PilotTable.Drones; i++)
                     if (input.PassengerRevisions[i] >= 0 && !Pilots.PermitsOrder(slot, i + 1, input.PassengerRevisions[i]))
                         forbidden = true;
-            if (forbidden || input.NeedsDrone && !Pilots.PermitsOrder(slot, input.OrderDrone, input.OrderRevision) ||
-                (input.Command == Order.Swap || input.Command == Order.Loot) && input.Target >= 1 &&
-                input.Target <= PilotTable.Drones && !Pilots.PermitsOrder(slot, input.Target, input.TargetRevision))
+            if (forbidden || input.NeedsDrone && !Pilots.PermitsOrder(slot, input.OrderDrone, input.OrderRevision, input.OrderLease) ||
+                input.HasDroneTarget && !Pilots.PermitsOrder(slot, input.Target, input.TargetRevision, input.TargetLease))
             {
                 RejectedInputs++;
                 Notify(slot, new WorldEvent(EventKind.CommandResult, slot: slot, position: 1,
@@ -612,7 +633,7 @@ namespace CoopPlay
             if (Hosting)
             {
                 if (p.Name == null) return;
-                Pilots.Leave(p.Slot);
+                Pilots.Disconnect(p.Slot);
                 Players[p.Slot] = null;
                 readyMask &= ~(1 << p.Slot);
                 states[p.Slot].Confirmed = 0;

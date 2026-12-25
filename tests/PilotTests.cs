@@ -71,6 +71,25 @@ static class PilotTests
         Check(seats.Owner(2) == -1 && seats.Owner(4) == 2, "Disabled drone retained");
         seats.Reset();
         Check(seats.Owner(4) == -1, "Pilot leaked to next mission");
+
+        var revision = seats.Revision(2);
+        var queued = seats.CaptureLease(1, 2, revision);
+        View(1, 2);
+        Check(!seats.PermitsOrder(1, 2, revision) && seats.PermitsOrder(1, 2, revision, queued),
+            "View switch should keep accepted orders only");
+        var stale = seats.CaptureLease(1, 2, revision);
+        View(1, 0);
+        Check(seats.PermitsOrder(1, 2, revision, queued) && !seats.PermitsOrder(1, 2, revision, stale),
+            "Schematic view lost orders or accepted stale input");
+        View(2, 2);
+        View(2, 0);
+        Check(!seats.PermitsOrder(1, 2, revision, queued), "Takeover did not cancel queued order");
+        queued = seats.CaptureLease(1, 2, seats.Revision(2));
+        seats.Disconnect(1);
+        Check(!seats.PermitsOrder(1, 2, seats.Revision(2), queued), "Disconnected player kept queued order");
+        queued = seats.CaptureLease(1, 2, seats.Revision(2));
+        seats.Disable(2);
+        Check(!seats.PermitsOrder(1, 2, seats.Revision(2), queued), "Disabled drone kept queued order");
         Console.WriteLine("Pilot assignment, spectator queue, handoff, lease checks and event replication passed.");
     }
 }
