@@ -6,11 +6,11 @@ Play a **Duskers** campaign with up to four players on Windows. Fly different dr
 
 ## Install
 
-1. With the game closed, install **BepInEx 5 x86** for **Duskers 1.205**. Use the same CoopPlay build and gameplay mods on every PC.
+1. Close **Duskers 1.205**. Install **BepInEx 5 x86** and [set its entry point](INSTALL.md#configure-bepinex) to `Type = MonoBehaviour` before launching. The default `Type = Application` can crash Duskers while loading DuskersAPI.
 2. Download the Windows ZIP from [Releases](https://github.com/ayayrom/DuskersCoopPlay/releases). Extract `BepInEx/` and `CoopPlayEOS/` beside `Duskers.exe`. The ZIP includes DuskersAPI.
 3. Launch Duskers and open **Online Play** from the main menu with **F9** (or **F10** if F9 is taken).
 
-Upgrading? Back up your saves and follow the [upgrade instructions](INSTALL.md).
+Use the same CoopPlay build and gameplay mods on every PC. Upgrading? Back up your saves and follow the [upgrade instructions](INSTALL.md).
 
 ## Connect
 

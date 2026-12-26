@@ -1,9 +1,26 @@
 # Install CoopPlay for Windows
 
-1. Close Duskers. Install BepInEx 5 x86 for the 32-bit Windows game.
-2. When upgrading, move the old `CoopPlayEOS/` folder aside to avoid mixing runtimes. Keep your existing `BepInEx/config/` settings.
-3. Extract `BepInEx/` and `CoopPlayEOS/` beside `Duskers.exe`. Keep one copy each of CoopPlay, DuskersAPI and the matching profile patcher. The helper includes its own x64 runtime.
-4. Use the same CoopPlay build and gameplay mods on each machine. Open **Online Play** with **F9** at the main menu. Use **F10** if another mod has taken F9.
+## Configure BepInEx
+
+Close Duskers. Install BepInEx 5 x86 for the 32-bit Windows game if needed. Open the folder containing `Duskers.exe`.
+
+- **Existing configuration** — Back up `BepInEx/config/BepInEx.cfg`. Under `[Preloader.Entrypoint]`, change `Type = Application` to `Type = MonoBehaviour`. Keep the other settings. If the section is missing, append the block below.
+- **First install** — Create `BepInEx/config/` if needed and save the following as `BepInEx.cfg` in that folder before launching the game.
+
+```ini
+[Preloader.Entrypoint]
+Assembly = UnityEngine.dll
+Type = MonoBehaviour
+Method = .cctor
+```
+
+If Duskers crashes with `Script error: OnLevelWasLoaded` while loading DuskersAPI, check this setting first. After restarting, look for `Loading [CoopPlay` followed by `Chainloader startup complete` in `BepInEx/LogOutput.log`.
+
+## Install or upgrade CoopPlay
+
+1. When upgrading, move the old `CoopPlayEOS/` folder aside to avoid mixing runtimes. Keep your existing `BepInEx/config/` settings.
+2. Extract `BepInEx/` and `CoopPlayEOS/` beside `Duskers.exe`. Keep one copy each of CoopPlay, DuskersAPI and the matching profile patcher. The helper includes its own x64 runtime.
+3. Use the same CoopPlay build and gameplay mods on each machine. Open **Online Play** with **F9** at the main menu. Use **F10** if another mod has taken F9.
 
 ## Play online
 
