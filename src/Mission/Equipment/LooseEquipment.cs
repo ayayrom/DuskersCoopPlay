@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using DuskersAPI;
+using HarmonyLib;
 using UnityEngine;
 using Object = UnityEngine.Object;
 using Status = ShipUpgradeInGameObject.ShipUpgradeStatusEnum;
@@ -19,11 +20,14 @@ namespace CoopPlay
             public Vector3 Position;
             public float Angle;
             public Status Status;
-            public bool Towable, Connected, Visible;
+            public bool Towable, Connected;
             public Discovery Discovery;
+            public BlinkFrame TowLight;
         }
 
         Item[] hardware, pickups;
+        static readonly AccessTools.FieldRef<ShipUpgradeInGameObject, ColorBlinkManager> blink =
+            AccessTools.FieldRefAccess<ShipUpgradeInGameObject, ColorBlinkManager>("blinkManager");
 
         static void WriteAt(BinaryWriter w, Transform target, int room, BaseUpgrade upgrade)
         {
@@ -50,7 +54,7 @@ namespace CoopPlay
                 w.Write(item.CanBeTowed);
                 Discovery.Write(w, item.Found, item.WasScanned);
                 w.Write(item.IsConnectedToBoardingShip);
-                w.Write(item.Show);
+                BlinkFrame.Write(w, blink(item), 0.6f);
             }
             var drops = new List<UpgradePickupItem>();
             foreach (var room in dungeon.rooms)
@@ -82,7 +86,7 @@ namespace CoopPlay
                 item.Towable = r.ReadBoolean();
                 item.Discovery = Discovery.Read(r);
                 item.Connected = r.ReadBoolean();
-                item.Visible = r.ReadBoolean();
+                item.TowLight.Read(r, 1);
                 frame.hardware[i] = item;
             }
             frame.pickups = new Item[r.Size(256)];
@@ -139,10 +143,35 @@ namespace CoopPlay
                 item.transform.rotation = Quaternion.Euler(0, 0, state.Angle);
                 state.Discovery.Apply(item);
                 item.IsConnectedToBoardingShip = state.Connected;
-                if (item.Show != state.Visible) item.Show = state.Visible;
+                state.TowLight.Apply(blink(item), item.WorkingColor, item.TowColor, 0.6f, 1);
             }
             while (list.Count > hardware.Length) list.RemoveAt(list.Count - 1);
             ApplyPickups(dungeon);
+        }
+
+        // Show drives the 3D model. A guest can watch a tow while the host
+        // is on the schematic or in another room. Like Room.fadeIn, use the
+        // collider since roomLocation can still be the original socket.
+        internal static void RenderHardware()
+        {
+            var dungeon = DungeonManager.Instance;
+            foreach (var module in dungeon.ShipUpgrades)
+            {
+                if (module == null) continue;
+                bool show = module.IsConnectedToBoardingShip;
+                if (!show)
+                {
+                    var bounds = module.GetComponent<Collider>().bounds;
+                    foreach (var room in dungeon.rooms)
+                        if (room != null && (room.IsVisible || room is BoardingShip) &&
+                            room.GetComponent<Collider>().bounds.Intersects(bounds))
+                        {
+                            show = true;
+                            break;
+                        }
+                }
+                if (module.Show != show) module.Show = show;
+            }
         }
 
         void ApplyPickups(DungeonManager dungeon)

@@ -79,6 +79,10 @@ public sealed partial class Probe
         index == 2 ? CrewView.Ship : CrewView.Drones;
     readonly List<string> fleetChanges = new List<string>();
 
+    // A relay guest can already see the new loadout while the host is
+    // waiting for another successor to verify the recovery checkpoint.
+    bool FleetEditConfirmed => !Session.Editing && !Session.ApplyingSnapshot;
+
     static Transform CrewPanel => SystemOverlayUI.Instance == null ? null :
         SystemOverlayUI.Instance.transform.FindChild("panelMap/CoopCrew");
 
@@ -160,7 +164,8 @@ public sealed partial class Probe
         switch (step)
         {
             case 4:
-                if (!Together("starting", FleetKey())) return;
+                // Cargo can change as soon as the other players see our pin.
+                if (!Seen("map-pins", index) && !Together("starting", FleetKey())) return;
                 bool pins = true;
                 for (int i = 0; i < count; i++)
                 {
@@ -197,7 +202,7 @@ public sealed partial class Probe
             case 5:
                 if (!AllObserved("panels", Cargo.Get(Supply.Scrap) == 8)) return;
                 Check(CrewNavigation.Current == Panel, "Wrong independent view");
-                if (count == 4 && !AllObserved("roster", Session.Views[0] == CrewView.System &&
+                if (count == 4 && !AllObserved("panel-roster", Session.Views[0] == CrewView.System &&
                     Session.Views[1] == CrewView.Modifications && Session.Views[2] == CrewView.Ship &&
                     Session.Views[3] == CrewView.Drones)) return;
                 CheckCrew(Host);
@@ -217,6 +222,9 @@ public sealed partial class Probe
                     int before = Cargo.Items.Length;
                     Mark("items", before.ToString());
                 }
+                // A guest can finish the panel check before the host does.
+                // Record the inventory before anyone sends a purchase.
+                else if (!Seen("items")) return;
                 else if (index == 1)
                 {
                     var ui = ModificationUI.Instance;
@@ -236,11 +244,15 @@ public sealed partial class Probe
                 Next();
                 break;
             case 6:
-                if (Session.Editing || !Seen("items") || Cargo.Get(Supply.Scrap) != 0) return;
-                Check(Cargo.Items.Length == int.Parse(ReadMarker("items")) + 1, "Duplicate purchase");
-                Check(fleetChanges.Count == 1 && fleetChanges[0].EndsWith("crafted Generator"), "Missing craft notice");
-                Check(CrewNavigation.Current == Panel, "Edit moved another player");
-                if (!Together("purchase", FleetKey())) return;
+                if (!Seen("purchase", index))
+                {
+                    if (Session.Editing || !Seen("items") || Cargo.Get(Supply.Scrap) != 0) return;
+                    Check(Cargo.Items.Length == int.Parse(ReadMarker("items")) + 1, "Duplicate purchase");
+                    Check(fleetChanges.Count == 1 && fleetChanges[0].EndsWith("crafted Generator"), "Missing craft notice");
+                    Check(CrewNavigation.Current == Panel, "Edit moved another player");
+                    Mark("purchase", FleetKey());
+                }
+                if (!Together("purchase", ReadMarker("purchase", index))) return;
                 new Harmony("test.coopplay.boarding").PatchAll(typeof(BoardingKeys));
                 if (Host) Ok(Boarding.Open());
                 Next();
@@ -289,14 +301,20 @@ public sealed partial class Probe
                 Next();
                 break;
             case 9:
-                if (Session.Reconnecting || Session.Count != count || !Session.AllReady ||
-                    (index <= 1 && Session.Reconnects == 0)) return;
-                Check(Boarding.Preparing && BoardingConfigUi.Instance.IsVisible, "Rejoin lost boarding");
-                if (!Together("rejoin")) return;
-                if (Host && Member(5) != null)
-                    AccessTools.Method(typeof(BoardingConfigUi), "SwapDroneSlots")
-                        .Invoke(BoardingConfigUi.Instance, new object[] { 4, 2 });
-                if (!fleetChanges.Contains("Player 0 moved drone 5 to slot 3") || !Together("host-arranged")) return;
+                // Once every player has observed the second swap, the host
+                // can cancel boarding before the guest's next Update.
+                if (!Seen("host-arranged", index))
+                {
+                    if (Session.Reconnecting || Session.Count != count || !Session.AllReady ||
+                        (index <= 1 && Session.Reconnects == 0)) return;
+                    Check(Boarding.Preparing && BoardingConfigUi.Instance.IsVisible, "Rejoin lost boarding");
+                    if (!Together("rejoin")) return;
+                    if (Host && Member(5) != null)
+                        AccessTools.Method(typeof(BoardingConfigUi), "SwapDroneSlots")
+                            .Invoke(BoardingConfigUi.Instance, new object[] { 4, 2 });
+                    if (!fleetChanges.Contains("Player 0 moved drone 5 to slot 3") || Member(3) == null) return;
+                }
+                if (!Together("host-arranged")) return;
                 if (Host)
                 {
                     BoardingKeys.Press(KeyCode.Escape);
@@ -392,7 +410,7 @@ public sealed partial class Probe
                     Check(Session.Editing, "Equipment refill not submitted");
                     Mark("refill-request");
                 }
-                if (!AllObserved("refilled", Member(2).Upgrades[1] is IStorageUpgrade storage &&
+                if (!AllObserved("refilled", FleetEditConfirmed && Member(2).Upgrades[1] is IStorageUpgrade storage &&
                     storage.Quantity == 3 && Cargo.Get(Supply.Scrap) == 9)) return;
                 if (index == 3)
                 {
@@ -410,7 +428,7 @@ public sealed partial class Probe
             case 14:
                 if (count == 4)
                 {
-                    if (Member(2).Upgrades[1] != null || !Together("unequipped", FleetKey())) return;
+                    if (!FleetEditConfirmed || Member(2).Upgrades[1] != null || !Together("unequipped", FleetKey())) return;
                     if (index == 3)
                     {
                         var ui = Traverse.Create(BoardingConfigUi.Instance);
@@ -440,7 +458,7 @@ public sealed partial class Probe
                     Check(Session.RequestFleet(new FleetEdit(FleetAction.Rename, 1, 0, "Voyager")), "Boarding rename");
                     Mark("rename");
                 }
-                if (!AllObserved("renamed", Member(1)?.DroneName == "Voyager")) return;
+                if (!AllObserved("renamed", FleetEditConfirmed && Member(1)?.DroneName == "Voyager")) return;
                 Check(fleetChanges.Contains("Player 1 renamed drone 1 to Voyager"), "Missing rename notice");
                 if (Host) Refit();
                 Next();
@@ -458,7 +476,7 @@ public sealed partial class Probe
                 Next();
                 break;
             case 17:
-                if (!AllObserved("stored", ShipSystems.Get(ShipUpgradeType.RemotePower) == null)) return;
+                if (!AllObserved("stored", FleetEditConfirmed && ShipSystems.Get(ShipUpgradeType.RemotePower) == null)) return;
                 Check(fleetChanges.Exists(s => s.StartsWith("Player " + (count - 1) + " removed ") &&
                     s.EndsWith(" from the ship")), "Missing ship removal notice");
                 if (index == 1)
@@ -471,7 +489,8 @@ public sealed partial class Probe
                 Next();
                 break;
             case 18:
-                if (ShipSystems.Get(ShipUpgradeType.RemotePower) == null || !Together("installed", FleetKey())) return;
+                if (!FleetEditConfirmed || ShipSystems.Get(ShipUpgradeType.RemotePower) == null ||
+                    !Together("installed", FleetKey())) return;
                 Check(fleetChanges.Exists(s => s.StartsWith("Player 1 installed ") && s.EndsWith(" on the ship")),
                     "Missing ship install notice");
                 if (Host)

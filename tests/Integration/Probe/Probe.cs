@@ -21,9 +21,12 @@ public sealed partial class Probe : BaseUnityPlugin
     float started;
     CoopPlay.Plugin plugin;
     bool Host => index == 0;
-    bool PrivateLobby => scenario == "migration" || scenario == "restart" || scenario == "loss" ||
-        scenario == "transfers" || GatherTransfer || MapLoss;
-    bool Resume => scenario == "resume" || scenario == "return-gate" || scenario == "expedition";
+    static readonly bool simulateRelay = Array.IndexOf(Environment.GetCommandLineArgs(), "-coopTestRelay") >= 0;
+    bool PrivateLobby => simulateRelay || scenario == "migration" || scenario == "restart" || scenario == "loss" ||
+        scenario == "transfers" || scenario == "redock" || GatherTransfer || MapLoss;
+    bool Resume => scenario == "resume" || scenario == "reset-resume" || scenario == "route-resume" || ReopenHull ||
+        scenario == "return-gate" || scenario == "expedition" || scenario == "trade-resume" ||
+        scenario == "difficulty-resume";
     Session Session => NativePiloting.Game;
 
     // Only test games opt in to a frame rate. Log the observed rate too
@@ -59,6 +62,12 @@ public sealed partial class Probe : BaseUnityPlugin
     {
         probeMod = Mods.Register(this);
         if (scenario == "migration") InstallTransferChecks();
+        if (TakingOver) TrackApprovals();
+        if (Collecting)
+            PresentationEvents.Playing.Subscribe(probeMod, sound =>
+            {
+                if (!sound.IsCancelled && sound.Sound == GameAudio.SoundEnum.ShipCollector) heardCollector = true;
+            });
         if (scenario == "equipment")
             Equipment.Items.Register(probeMod, "relay", new ItemSpec("Relay", ItemKind.DroneUpgrade,
                 upgrade: new UpgradeSpec(capacity: 4, duration: 1, cooldown: 60)));
@@ -74,8 +83,13 @@ public sealed partial class Probe : BaseUnityPlugin
                 return () => sharedMarker = data[0];
             });
         var hooks = new Harmony("test.coopplay.probe");
+        if (Host && ScriptedTakeover && !Resume) hooks.PatchAll(typeof(ScriptedStart));
+        if ((scenario == "reset-resume" || scenario == "difficulty") && Host) hooks.PatchAll(typeof(ReplayReset));
+        if (scenario == "map-reset" && index == 1) hooks.PatchAll(typeof(DelayFirstMap));
         if (scenario == "profile") hooks.PatchAll(typeof(Timings));
-        string seedText = Environment.GetEnvironmentVariable("COOP_TEST_SEED") ?? (scenario == "profile" || GatherTransfer ? "610260618" : null);
+        string seedText = Environment.GetEnvironmentVariable("COOP_TEST_SEED") ??
+            (scenario == "redock" ? "32711" : scenario == "profile" || GatherTransfer || Collecting ||
+                TakingOver ? "610260618" : null);
         if (Host && !Resume && int.TryParse(seedText, out int seed) && seed > 0)
         {
             Reproduce.Seed = seed;
@@ -88,19 +102,30 @@ public sealed partial class Probe : BaseUnityPlugin
         if (PrivateLobby)
         {
             SimulatedLobby.current = this;
+            if (Collecting) hooks.PatchAll(typeof(RetiringRoom));
             if (scenario == "save-loss" && Host) hooks.PatchAll(typeof(SaveLoss));
             hooks.PatchAll(typeof(SimulatedLobby));
         }
         if (scenario == "queue") hooks.PatchAll(typeof(DelayedInput));
+        if (MissTakeover || scenario == "map-reset") hooks.PatchAll(typeof(DelayReconnect));
         if (scenario == "catchup")
         {
             hooks.PatchAll(typeof(StallApplication));
             hooks.PatchAll(typeof(DelayReconnect));
         }
-        if (scenario == "world" || scenario == "hazards" || scenario == "systems" || UpgradeScenario || GatherTransfer) ConfigureDevices();
-        if (scenario == "hazards") hooks.PatchAll(typeof(Printed));
+        if (Collecting || scenario == "world" || scenario == "redock" || scenario == "hazards" ||
+            scenario == "systems" || UpgradeScenario || GatherTransfer) ConfigureDevices();
+        if (scenario == "hazards")
+        {
+            hooks.PatchAll(typeof(Printed));
+            hooks.PatchAll(typeof(NurseryClock));
+        }
         if (scenario == "abilities") hooks.PatchAll(typeof(Detonation));
-        if (scenario == "combat") hooks.PatchAll(typeof(InitialEncounter));
+        if (scenario == "combat")
+        {
+            hooks.PatchAll(typeof(InitialEncounter));
+            if (simulateRelay) hooks.PatchAll(typeof(StallApplication));
+        }
     }
     [HarmonyPatch(typeof(CoopPlay.Plugin), "ReportError")]
     static class Errors
@@ -127,7 +152,8 @@ public sealed partial class Probe : BaseUnityPlugin
             if (line != null && line.StartsWith("Co-op ") && line.Contains("/")) loadingSeen = true;
         }
     }
-    string Marker(string key, int who) => Path.Combine(sync, key + "-" + who);
+    string markerPrefix = "";
+    string Marker(string key, int who) => Path.Combine(sync, markerPrefix + key + "-" + who);
     bool Seen(string key, int who = 0) => File.Exists(Marker(key, who));
 
     string ReadMarker(string key, int who = 0)
@@ -263,8 +289,15 @@ public sealed partial class Probe : BaseUnityPlugin
             bool cameras = scenario == "cameras" && step == 7 || scenario == "solo-cameras" && step == 18;
             if (Time.realtimeSinceStartup - started > (soaking ? soakMinutes * 60 + 100 : cameras ? 260 : 45))
                 throw new TimeoutException("Step " + step + " " + Maps.View);
-            // Measure convergence from the very next frame, even on a slow display.
-            if (frames < 10 && !(scenario == "motion" && step == 11)) return;
+            // Host migration detaches the native scene until the successor's
+            // first world arrives. Keep the timeout and real disconnect checks.
+            if (PrivateLobby && step > 3 && Session == null &&
+                (bool)AccessTools.Field(typeof(CoopPlay.Plugin), "reloading").GetValue(plugin)) return;
+            // Sample short sounds and steering convergence from the next
+            // frame. Ten frames can exceed a whole clip on a slow display.
+            if (frames < 10 && !(scenario == "motion" && (step == 11 || step == 13 || step == 14) ||
+                scenario == "terminal" && step == 15 ||
+                scenario == "world" && step == 20 || scenario == "combat" && (step == 16 || step == 17))) return;
             if (!soaking && !cameras && step >= 3 && Session != null && frames % 450 == 0)
                 Log("Step " + step + " " + Session.Stage + " " +
                     Session.ReadyCount + "/" + Session.Count + " tick " + Session.TickNumber + " " +
@@ -276,6 +309,11 @@ public sealed partial class Probe : BaseUnityPlugin
             else if (MapLoss) InterruptMap();
             else if (scenario == "transfers") Transfers();
             else if (scenario == "travel") Navigation();
+            else if (scenario == "difficulty" || scenario == "difficulty-resume") CheckDifficulty();
+            else if (scenario == "trade" || scenario == "trade-resume") TradeAtPost();
+            else if (scenario == "route" || scenario == "route-resume") RevisitSystems();
+            else if (scenario == "map-reset" || scenario == "reset-resume") ResetCampaign();
+            else if (ReopenHull) ResumeTakeover();
             else if (scenario == "galaxy") GalaxyTest();
             else if (scenario == "return-gate" || scenario == "expedition" && !gateVerified) ResumeAtGate();
             else if (scenario == "fleet") FleetTest();
@@ -283,8 +321,11 @@ public sealed partial class Probe : BaseUnityPlugin
             else if (scenario == "campaign" || scenario == "expedition" || scenario == "ending" && step <= 10) CampaignTest();
             else if (scenario == "ending") EndCampaign();
             else if (scenario == "mission" || step <= 6 && scenario != "lobby") PilotMission();
+            else if (scenario == "video-repair") VideoRepair();
             else if (scenario == "migration" || scenario == "restart" || scenario == "loss") Migration();
             else if (GatherTransfer) TransferGather();
+            else if (scenario == "redock") TransferRedock();
+            else if (Collecting || TakingOver) SalvageTest();
             else if (scenario == "motion") MotionTest();
             else if (scenario == "world") WorldTest();
             else if (scenario == "hazards") HazardTest();
@@ -427,6 +468,12 @@ public sealed partial class Probe : BaseUnityPlugin
                 // A resumed galaxy can open at the star-system level. Opt into
                 // following before comparing the host's selected derelict.
                 if (Resume && !Host && Session != null) Session.FollowHost = true;
+                if (Resume && Host && Session?.AllReady == true && !Travel.IsMoving &&
+                    Maps.View == GalaxyMapState.StarSystems)
+                {
+                    Ok(Maps.SwitchTo(GalaxyMapState.Dungeons));
+                    return;
+                }
                 if (Maps.SelectedShip == null || frames < 100 || Session == null || !Session.AllReady) return;
                 Check(AccessTools.Field(typeof(CoopPlay.Plugin), "session").GetValue(plugin) != null, "Connection closed");
                 Check(SessionProfile.Current?.IsActive == true && !soloStorage.IsCurrent &&
@@ -438,11 +485,13 @@ public sealed partial class Probe : BaseUnityPlugin
                     "Wrong generation rules for session");
                 // Native startup still labels the first system a nursery. URESET
                 // controls whether it overwrites generated ships with tutorial data.
-                Check(Session.ScriptedOpening ? Resume :
+                Check(Session.ScriptedOpening ? Resume || ScriptedTakeover :
                     GameSaveFile.Get("URESET", false) && GameSaveFile.Get("NC", false), "Unexpected opening mode");
                 foreach (var location in Maps.CurrentSystem.Dungeons)
                     if (location.DungeonType == DungeonTypeEnum.Derelict && location.Definition.Value != null &&
-                        !location.IsDesignedShip && !Session.ScriptedOpening)
+                        !location.IsDesignedShip && !Session.ScriptedOpening &&
+                        // Abandoned player hulls retain their own capacity.
+                        GalaxySaveFile.Get(location.GroupKey, "ORIG_ID", "") == "")
                         Check(location.ScrapMax >= location.Definition.Value.scrapContainerMin &&
                             location.ScrapMax <= location.Definition.Value.scrapContainerMax, "Incorrect ship scrap limit " + location.ScrapMax);
                     else if (location.DungeonType == DungeonTypeEnum.Derelict && location.Definition.Value != null &&

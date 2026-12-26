@@ -21,12 +21,13 @@ namespace CoopPlay
 
         sealed class Seat
         {
-            public int Pilot = -1, Revision;
+            public int Pilot = -1, ReleasedBy = -1, Revision;
             public readonly List<int> Waiting = new List<int>(Slots - 1);
             public readonly OrderLease[] Leases = new OrderLease[Slots];
 
             public void Assign(int pilot)
             {
+                ReleasedBy = -1;
                 Pilot = pilot;
                 Revision++;
                 // Keep only the new pilot's previously authorized follow-ups.
@@ -90,6 +91,7 @@ namespace CoopPlay
             var seat = seats[drone];
             if (seat.Pilot >= 0) seat.Revision++;
             seat.Pilot = -1;
+            seat.ReleasedBy = -1;
             Array.Clear(seat.Leases, 0, Slots);
             seat.Waiting.Clear();
             for (int i = 0; i < Slots; i++)
@@ -99,7 +101,11 @@ namespace CoopPlay
         public void Disconnect(int slot)
         {
             Leave(slot);
-            for (int d = 1; d <= Drones; d++) seats[d].Leases[slot] = null;
+            for (int d = 1; d <= Drones; d++)
+            {
+                seats[d].Leases[slot] = null;
+                if (seats[d].ReleasedBy == slot) seats[d].ReleasedBy = -1;
+            }
         }
 
         public void Leave(int slot)
@@ -114,7 +120,13 @@ namespace CoopPlay
                 seat.Waiting.Remove(slot);
                 return;
             }
-            if (seat.Waiting.Count == 0) { seat.Revision++; seat.Pilot = -1; return; }
+            if (seat.Waiting.Count == 0)
+            {
+                seat.Revision++;
+                seat.ReleasedBy = slot;
+                seat.Pilot = -1;
+                return;
+            }
             seat.Assign(seat.Waiting[0]);
             seat.Waiting.RemoveAt(0);
             notify(seat.Pilot, new WorldEvent(EventKind.Acquired, drone));
@@ -164,9 +176,35 @@ namespace CoopPlay
 
         internal OrderLease CaptureLease(int slot, int drone, int revision)
         {
-            if (!PermitsOrder(slot, drone, revision)) return denied;
-            var leases = seats[drone].Leases;
+            if (drone < 1 || drone > Drones) return denied;
+            var seat = seats[drone];
+            // The last schematic-view packet may release a seat while its
+            // owner's command is in flight. Only that one revision can cross
+            // an uncontested release. Steering still requires an exact match.
+            if (!PermitsOrder(slot, drone, revision) && !(seat.Pilot < 0 &&
+                seat.ReleasedBy == slot && revision == seat.Revision - 1)) return denied;
+            var leases = seat.Leases;
             return leases[slot] ?? (leases[slot] = new OrderLease());
+        }
+
+        // Restore advances every seat once. A different revision or another
+        // operator taking either drone invalidates the old follow-up.
+        internal bool Reauthorize(int slot, ref PilotInput order, int available)
+        {
+            int drone = order.OrderDrone;
+            if (!order.Chained || !order.NeedsDrone || (available & 1 << drone) == 0 ||
+                !PermitsOrder(slot, drone, order.OrderRevision + 1)) return false;
+            if (order.HasDroneTarget)
+            {
+                // Loot and swap targets may be disabled. Only the operator's
+                // drone must be flyable. Both seat revisions must still match.
+                if (!PermitsOrder(slot, order.Target, order.TargetRevision + 1)) return false;
+                order.TargetRevision = Revision(order.Target);
+                order.TargetLease = CaptureLease(slot, order.Target, order.TargetRevision);
+            }
+            order.OrderRevision = Revision(drone);
+            order.OrderLease = CaptureLease(slot, drone, order.OrderRevision);
+            return true;
         }
 
         public bool PermitsOrder(int slot, int drone, int revision, OrderLease lease = null) =>

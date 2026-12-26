@@ -3,12 +3,28 @@ using System.IO;
 namespace CoopPlay
 {
     internal enum EventKind : byte { Acquired, Requested, Queued, CommandResult, Damage, Hazard, Extraction, Story, Projectile, Console, SystemMessage, Effect, FleetChange }
+    internal enum MissionEffect
+    {
+        Positional, Flat, Blast, Impact, Stun, Mine,
+        Pickup, Drop, Teleport, Transport, Pry, SelfDestruct, CallSign, Collision, Turret, Glitch, Defense, Charge, Ram,
+        Bark, Growl, Whine, Pant, ShipBark, ShipWhine, ShipIdle, MapIdle, Detection, Door
+    }
 
     internal struct WorldEvent
     {
         public EventKind Kind;
         public int Drone, Slot, Position;
         public int Source, Target, Variant;
+        public MissionEffect Effect;
+        public bool OnDrone => Effect >= MissionEffect.Pickup && Effect <= MissionEffect.Glitch;
+        internal bool OnCompanion => Effect >= MissionEffect.Bark && Effect <= MissionEffect.Pant;
+        internal bool Rescued => Effect >= MissionEffect.ShipBark && Effect <= MissionEffect.MapIdle;
+        internal bool Global => Effect == MissionEffect.Flat || Rescued;
+        bool HasSource => OnDrone || OnCompanion || Effect == MissionEffect.Door ||
+            Effect == MissionEffect.Defense || Effect == MissionEffect.Charge || Effect == MissionEffect.Ram;
+        bool HasVariant => Effect == MissionEffect.Positional || Global ||
+            Effect == MissionEffect.Mine || Effect == MissionEffect.Charge || Effect == MissionEffect.Drop ||
+            Effect == MissionEffect.Collision || OnCompanion;
         public float Amount, X, Y, Z;
         public string Message;
         public byte Severity, Icon;
@@ -17,6 +33,7 @@ namespace CoopPlay
         public WorldEvent(EventKind kind, int drone = 0, int slot = 0, int position = 0, string message = null)
         {
             Kind = kind;
+            Effect = default;
             Drone = drone;
             Slot = slot;
             Position = position;
@@ -41,10 +58,15 @@ namespace CoopPlay
             else writer.Text(Message);
             if (Kind == EventKind.Effect)
             {
-                writer.Write(Variant);
-                writer.Write(X);
-                writer.Write(Y);
-                writer.Write(Z);
+                writer.Write((int)Effect);
+                if (HasVariant) writer.Write(Variant);
+                if (HasSource) writer.Write(Source);
+                else if (!Global)
+                {
+                    writer.Write(X);
+                    writer.Write(Y);
+                    writer.Write(Z);
+                }
             }
             if (Kind == EventKind.Damage || Kind == EventKind.Projectile)
             {
@@ -74,10 +96,25 @@ namespace CoopPlay
                 throw new InvalidDataException("Invalid world event.");
             if (value.Kind == EventKind.Effect)
             {
-                value.Variant = reader.Range(-2, 255);
-                value.X = reader.Real();
-                value.Y = reader.Real();
-                value.Z = reader.Real();
+                value.Effect = reader.Kind<MissionEffect>();
+                if (value.HasVariant)
+                    value.Variant = reader.Range(0, value.Effect == MissionEffect.Drop ? 1 :
+                        value.Effect == MissionEffect.Collision ? 2 :
+                        value.Effect == MissionEffect.Charge ? 3 : 255);
+                if (value.HasSource)
+                {
+                    value.Source = reader.Range(-100000);
+                    bool valid = value.OnDrone ? value.Source < 0 && value.Source >= -PilotTable.Drones :
+                        value.Effect == MissionEffect.Door ? value.Source > 0 && value.Source <= 512 :
+                        value.Effect == MissionEffect.Defense ? value.Source < -PilotTable.Drones : value.Source > 0;
+                    if (!valid) throw new InvalidDataException("Invalid effect source.");
+                }
+                else if (!value.Global)
+                {
+                    value.X = reader.Real();
+                    value.Y = reader.Real();
+                    value.Z = reader.Real();
+                }
             }
             if (value.Kind == EventKind.Damage || value.Kind == EventKind.Projectile)
             {

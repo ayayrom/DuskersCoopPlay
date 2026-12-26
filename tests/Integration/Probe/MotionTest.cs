@@ -6,8 +6,9 @@ using UnityEngine;
 
 public sealed partial class Probe
 {
-    int collisions, motionFrame;
+    int collisions, motionFrame, impacts;
     float peakSpeed, motionStarted;
+    string collisionClip, expectedImpact;
     MotionSync Motion => ((GameSync)AccessTools.Field(typeof(CoopPlay.Plugin), "sync").GetValue(plugin)).Motion;
 
     void MotionTest()
@@ -29,6 +30,13 @@ public sealed partial class Probe
                 }
                 motionFrame = Time.frameCount;
                 motionStarted = Time.realtimeSinceStartup;
+                Session.Notification += value =>
+                {
+                    if (value.Kind != EventKind.Effect || value.Effect != MissionEffect.Collision || value.Source != -2)
+                        return;
+                    impacts++;
+                    expectedImpact = GameAudio.GetClip(GameAudio.SoundEnum.Remote_DroneCollide1 + value.Variant).name;
+                };
                 if (Host)
                 {
                     var mod = (ModContext)AccessTools.Field(typeof(CoopPlay.Plugin), "mod").GetValue(plugin);
@@ -95,8 +103,51 @@ public sealed partial class Probe
                 Next();
                 break;
             case 12:
-                if (Together("finish")) Finish("PASS");
+                if (!Host && Views.Mode != CameraMode.Drone) Focus(1);
+                if (Host && Views.Mode != CameraMode.Schematic) Focus(0);
+                if (!Together("listening")) return;
+                if (Host) HitDrone(drone.Native);
+                Next();
+                break;
+            case 13:
+            case 14:
+                var source = (AudioSource)AccessTools.Field(typeof(Drone), "asRCollision").GetValue(World.FindDrone(2).Native);
+                bool listen = !Host || step == 14;
+                if (source.isPlaying && collisionClip == null)
+                {
+                    collisionClip = source.clip.name;
+                    Log("Heard " + collisionClip + " at " + source.time + "s of " + source.clip.length + "s");
+                }
+                if (elapsed < 1.2f) return;
+                Check(impacts == step - 12 && expectedImpact != null, "Expected one event per collision, got " + impacts);
+                Check(collisionClip == (listen ? expectedImpact : null), "Wrong collision audio in " + Views.Mode +
+                    " on step " + step + ", expected " + expectedImpact + ", heard " + collisionClip);
+                if (!Together("impact-" + step, expectedImpact)) return;
+                if (step == 14)
+                {
+                    Log("High-speed impact matched for pilot and observers in drone view");
+                    Finish("PASS");
+                    return;
+                }
+                collisionClip = null;
+                if (Host)
+                {
+                    Focus(2);
+                    HitDrone(drone.Native);
+                }
+                Next();
                 break;
         }
+    }
+
+    static void HitDrone(Drone target)
+    {
+        // Isolate impact audio from steering prediction and random wall distance.
+        var moving = World.FindDrone(2).Native;
+        moving.MoveToPosition(target.Position + Vector3.left * 0.2f);
+        moving.CurrentRawSpeed = moving.FixedMaxRawSpeed;
+        Check((bool)AccessTools.Method(typeof(Drone), "EnforceNonPenetrationConstraint").Invoke(moving, null),
+            "Expected a high-speed drone collision");
+        moving.CurrentRawSpeed = 0;
     }
 }

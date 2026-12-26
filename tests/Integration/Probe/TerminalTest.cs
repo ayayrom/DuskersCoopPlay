@@ -13,10 +13,50 @@ public sealed partial class Probe
     DoorHandle bay;
     int[] pickupIds;
     int denied;
+    int detections, doorSounds;
+    bool heardPair;
     bool sawRoute;
     float aliasTime;
     Drone swapPartner;
     bool watchedRoute;
+    bool heardMovement;
+    double motorEnds;
+    int movementTick;
+    bool moving, thrusting, sawThrust;
+    AudioSource replacedGenerator;
+
+    AudioSource GeneratorMotor() =>
+        (AudioSource)AccessTools.Field(typeof(DungeonPowerInlet), "asRGenerator").GetValue(entry.Inlet.Native);
+
+    bool GeneratorRestored(bool pilot)
+    {
+        var source = GeneratorMotor();
+        if (!AllObserved("motor-running", source != null && source.pitch >= 0.99f)) return false;
+        if (pilot)
+        {
+            // Recreating this source from a snapshot must not play the startup again.
+            if (!Seen("lost-motor", index))
+            {
+                replacedGenerator = source;
+                UnityEngine.Object.Destroy(source);
+                Mark("lost-motor");
+                return false;
+            }
+            if (source == null || source == replacedGenerator || !source.isPlaying) return false;
+            Check(source.pitch >= 0.99f, "Restored generator restarted its startup sound");
+        }
+        return Together("motor-restored");
+    }
+
+    static bool Playing(object owner, string field)
+    {
+        var sound = (AudioSource)AccessTools.Field(owner.GetType(), field).GetValue(owner);
+        return sound != null && sound.isPlaying;
+    }
+
+    static bool AutomaticName(Drone drone, SchematicViewDronePanel panel) =>
+        !drone.IsUnderPlayerControl && panel != null && ReferenceEquals(panel.ThisDrone, drone) &&
+        panel.droneName.text == "*" + drone.DroneName + "*" && panel.droneName.color == Color.green;
 
     static bool SchematicMatches(Drone drone)
     {
@@ -286,6 +326,11 @@ public sealed partial class Probe
     {
         Session.Notification += value =>
         {
+            if (value.Kind == EventKind.Effect)
+            {
+                if (value.Effect == MissionEffect.Detection) detections++;
+                if (value.Effect == MissionEffect.Door) doorSounds++;
+            }
             if (value.Kind != EventKind.CommandResult) return;
             Log("Reply " + value.Message);
             if (Host && scenario == "aliases" && results.Count == 3 && value.Message.Contains(" > generator 2 "))
@@ -328,10 +373,12 @@ public sealed partial class Probe
     void TerminalTest()
     {
         Check(Session != null, "Terminal disconnected");
+        if (Session.Synchronizing || MissionControl.IsPaused || !Terminal.Available) return;
         var one = World.FindDrone(1);
         var two = World.FindDrone(2);
         var three = World.FindDrone(3);
         var pilot = index == 1;
+        bool positional = pilot && (PrivateLobby || count > 2);
         if (frames == 360)
             Log("Console step " + step + " drone 1 " + one.MovementState + " room " + one.Room?.Label +
                 " position " + one.Position + " generator " + one.Upgrade(DroneUpgradeType.Generator)?.IsActivated +
@@ -340,6 +387,8 @@ public sealed partial class Probe
         {
             case 7:
                 if (!Terminal.Available || Controls.Focus != InputLayer.Mission) return;
+                var opening = Array.FindAll(World.Doors, d => Playing(d.Native, "asRDoorOpen"));
+                if (!Together("boarding-sounds", string.Join(",", Array.ConvertAll(opening, d => d.Label)))) return;
                 ListenForResults();
                 bay = World.DockedAirlock;
                 entry = Array.Find(bay.Rooms, r => !r.IsBoardingVessel);
@@ -385,6 +434,21 @@ public sealed partial class Probe
                 break;
             case 12:
                 if (results.Count < 2) return;
+                var schematicMotor = (AudioSource)AccessTools.Field(typeof(DroneManager), "asSEngineSustain")
+                    .GetValue(DroneManager.Instance);
+                if (schematicMotor != null && schematicMotor.isPlaying)
+                {
+                    heardMovement = true;
+                    motorEnds = AudioSettings.dspTime + schematicMotor.clip.length - schematicMotor.time;
+                }
+                else Check(AudioSettings.dspTime + 0.15 >= motorEnds, "Schematic movement sound cut short");
+                if (!Host && movementTick == Session.TickNumber)
+                    Check(moving == one.Native.isMoving && thrusting == one.Native.isMovingForwardBack,
+                        "Movement changed between snapshots");
+                movementTick = Session.TickNumber;
+                moving = one.Native.isMoving;
+                thrusting = one.Native.isMovingForwardBack;
+                sawThrust |= moving && thrusting;
                 var route = Motion.Route(one.Native);
                 if (route?.State == "NavigatingPath" && route.Points?.Length > 0 &&
                     route.Room == Array.IndexOf(DungeonManager.Instance.rooms, entry.Native))
@@ -394,8 +458,10 @@ public sealed partial class Probe
                     Check(Vector2.Distance(route.Points[route.Points.Length - 1], end) < 0.01f, "Wrong final waypoint");
                     sawRoute = true;
                 }
-                if (one.Room?.Native != entry.Native || one.Native.isMoving || !Together("arrived")) return;
-                Check(sawRoute, "No automatic route");
+                var panel = Array.Find(SchematicViewCanvas.Instance.dronePanels, p => p != null && ReferenceEquals(p.ThisDrone, one.Native));
+                if (one.Room?.Native != entry.Native || one.Native.isMoving || route != null || schematicMotor?.isPlaying == true ||
+                    !AutomaticName(one.Native, panel) || !Together("arrived")) return;
+                Check(sawRoute && sawThrust && heardMovement, "Missing route, thrust or schematic movement sound");
                 Check(entry.Inlet != null, "No generator inlet");
                 if (pilot) Issue("generator 1 on");
                 Next();
@@ -403,11 +469,22 @@ public sealed partial class Probe
             case 13:
                 if (!AllObserved("power", entry.Inlet.IsPowered && one.Upgrade(DroneUpgradeType.Generator).IsActivated &&
                     results.Count >= 3)) return;
+                if (pilot && Views.Mode != CameraMode.Drone) Focus(1);
+                int pilotSeat = Session.Pilots.Owner(1);
+                if (!AllObserved("generator-audio", pilotSeat >= 0 && Session.Players[pilotSeat] == "Player 1" &&
+                    Playing(entry.Inlet.Native, "asRGenerator") == pilot &&
+                    (!pilot || AutomaticName(one.Native, DroneManager.Instance.currentDronePanel)))) return;
+                if (!GeneratorRestored(pilot)) return;
                 if (pilot) Issue("generator 1 off");
                 Next();
                 break;
             case 14:
-                if (entry.Inlet.IsPowered || results.Count < 4 || !Together("unpowered")) return;
+                if (entry.Inlet.IsPowered || results.Count < 4 || Playing(entry.Inlet.Native, "asRGenerator") ||
+                    Playing(DroneManager.Instance, "asSEngineSustain") ||
+                    !Together("unpowered")) return;
+                if (pilot && !positional && Views.Mode != CameraMode.Schematic) Focus(0);
+                if (!Together("listening-for-piles")) return;
+                Log("Automatic names, schematic motor and camera-specific generator audio matched");
                 if (Host)
                 {
                     Ok(entry.SetExplored(true));
@@ -417,10 +494,25 @@ public sealed partial class Probe
                 Next();
                 break;
             case 15:
+                // These two piles appear together. Neither a snapshot nor
+                // another alert may suppress one of the two sources.
+                if (!heardPair)
+                {
+                    var clip = GameAudio.GetClip(GameAudio.SoundEnum.ItemDetected);
+                    var sources = positional ? UnityEngine.Object.FindObjectsOfType<AudioSource>() :
+                        DroneManager.Instance.SchematicCamera.GetComponents<AudioSource>();
+                    // A source destroyed on the next frame still reports
+                    // isPlaying on the frame that received the packet.
+                    heardPair = Array.FindAll(sources, s => s.isPlaying && s.clip == clip &&
+                        (s.spatialBlend > 0.9f) == positional &&
+                        s.time >= clip.length * 0.5f).Length >= 2;
+                }
                 if (!Seen("pile", index) && !PilesReady(one)) return;
-                if (!Together("pile")) return;
+                if (!heardPair || detections < 2 || !Together("pile", detections.ToString())) return;
+                Log("Matched " + detections + " discovery cues including two simultaneous piles in " + Views.Mode);
                 if (pilot)
                 {
+                    if (positional) Focus(0);
                     Check(!Dialogs.Visible && !GameSaveFile.Get("WS_DIS_GEN", false),
                         "Replica replayed the generator disconnect tutorial");
                     Issue("gather 1");
@@ -477,13 +569,13 @@ public sealed partial class Probe
                 Next();
                 break;
             case 23:
-                if (!AllObserved("looted", two.Upgrade(DroneUpgradeType.Scanner) != null && results.Count >= 10 &&
+                if (!AllObserved("looted", two.Upgrade(DroneUpgradeType.Scanner)?.IsBlinking == true && results.Count >= 10 &&
                     SchematicMatches(two.Native) && SchematicMatches(three.Native))) return;
                 if (pilot) Issue("swap 2 2 3 3");
                 Next();
                 break;
             case 24:
-                if (three.Upgrade(DroneUpgradeType.Scanner) == null || results.Count < 11 ||
+                if (three.Upgrade(DroneUpgradeType.Scanner)?.IsBlinking != true || results.Count < 11 ||
                     !SchematicMatches(two.Native) || !SchematicMatches(three.Native) || !Together("swap")) return;
                 if (pilot) Issue("stop 1");
                 Next();
@@ -526,10 +618,48 @@ public sealed partial class Probe
             case 30:
                 if (results.Count < 16 || (Host ? one.MovementState != "Idle" : Motion.IsNavigating(1)) ||
                     !Together("results", string.Join("|", results.ToArray()))) return;
+                foreach (string upgrade in new[] { "Generator", "Gatherer", "Tow", "BruteTurret" })
+                    Check(GameSaveFile.Get("ST_CUR_DUPG_USED_" + upgrade, 0) == 1, "Wrong usage count for " + upgrade);
+                if (!Together("statistics", StatisticsKey())) return;
                 Check(one.Room?.Native == entry.Native && results.Count == 16 && denied == (pilot ? 1 : 0),
                     "Unexpected stop or result count " + results.Count + "/" + denied);
                 if (Host) Check(PendingOrders(one) == 0, "Stop left a queued follow-up");
                 Log("16 shared console results, interrupted route and exactly one private rejection");
+                if (Host) Ok(one.Generator(true));
+                Focus(1);
+                Next();
+                break;
+            case 31:
+                var original = GeneratorMotor();
+                if (!AllObserved("restarted", entry.Inlet.IsPowered && original != null && original.isPlaying &&
+                    original.pitch >= 0.99f)) return;
+                if (Host)
+                {
+                    // Change suppliers in a single update, before the first motor can fade out.
+                    Ok(one.Generator(false));
+                    one.Native.MoveToPosition(entry.Center);
+                    if (two.Upgrade(DroneUpgradeType.Generator) == null) Install(two.Native, 1, DroneUpgradeType.Generator);
+                    two.Native.MoveToPosition(entry.Inlet.Native.transform.position);
+                    two.Native.CurrentRoom = entry.Native;
+                    Ok(two.Generator(true));
+                }
+                Next();
+                break;
+            case 32:
+                var motor = GeneratorMotor();
+                if (!AllObserved("handoff", entry.Inlet.IsPowered && motor != null && motor.isPlaying &&
+                    motor.gameObject == two.Native.gameObject && motor.pitch >= 0.99f)) return;
+                var generatorClip = GameAudio.GetClip(GameAudio.SoundEnum.Remote_Generator);
+                foreach (var old in one.Native.GetComponents<AudioSource>())
+                    Check(!old.isPlaying || old.clip != generatorClip, "Previous supplier kept its generator sound");
+                if (Host) entry.Inlet.Native.Break();
+                Next();
+                break;
+            case 33:
+                if (!entry.Inlet.Native.IsDead || entry.Inlet.IsPowered || Time.realtimeSinceStartup - started < 1.2f) return;
+                Check(!Playing(entry.Inlet.Native, "asRGenerator"), "Destroyed generator is still audible");
+                if (!Together("destroyed-inlet")) return;
+                Log("Restored the running generator at full pitch and silenced the destroyed inlet");
                 Finish("PASS");
                 break;
         }

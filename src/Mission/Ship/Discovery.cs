@@ -23,7 +23,7 @@ namespace CoopPlay
             return new Discovery { found = (value & 1) != 0, scanned = (value & 2) != 0 };
         }
 
-        void Show(DroneUIObject ui)
+        internal static void Show(DroneUIObject ui, bool found)
         {
             if (ui == null || ui.Visible == found) return;
             if (found) ui.MakeVisible();
@@ -35,21 +35,21 @@ namespace CoopPlay
         {
             if (scanned && !item.WasScanned) item.Scanned();
             if (!scanned && item.WasScanned) scannedItem.Invoke(item, new object[] { false });
-            if (item.Found != found) Show((DroneUIObject)overlay.GetValue(item));
+            if (item.Found != found) Show((DroneUIObject)overlay.GetValue(item), found);
         }
 
         internal void Apply(ShipUpgradeInGameObject item)
         {
             if (scanned && !item.WasScanned) item.Scanned();
             if (!scanned && item.WasScanned) Authority.Set(item, "WasScanned", false);
-            if (item.Found != found) Show((DroneUIObject)hardware.GetValue(item));
+            if (item.Found != found) Show((DroneUIObject)hardware.GetValue(item), found);
         }
 
         internal void Apply(Drone drone)
         {
             if (scanned && !drone.WasScanned) drone.Scanned();
             if (!scanned && drone.WasScanned) Authority.Set(drone, "WasScanned", false);
-            Show(drone.droneUIObject);
+            Show(drone.droneUIObject, found);
         }
     }
 }

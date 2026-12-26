@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using CoopPlay;
 using DuskersAPI;
@@ -12,6 +13,119 @@ public sealed partial class Probe
     int priorScrap, priorFuel, oldShip;
     string capturedReport;
     bool SyncTrip(string tag, string state = "") => Together(tag + trip, state);
+
+    static string FlightLogKey() => string.Join("|", Fleet.History().Select(row =>
+        row.Kind + "/" + row.Day + "/" + row.DaysTraveled + "/" + row.SystemId + "/" + row.SystemName + "/" +
+        row.ShipId + "/" + row.ShipName + "/" + row.MissionSeconds.ToString("R") + "/" + row.Outcome + "/" +
+        row.ScrapCollected + "/" + string.Join(",", Array.ConvertAll(row.DroneIds, id => id.ToString()))).ToArray());
+
+    static string FlightKey()
+    {
+        var log = Fleet.History();
+        var last = MissionControl.Last;
+        Check(last != null && last.CampaignId == Campaign.Id &&
+            log.Count(row => row.MissionId == last.MissionId && row.Outcome == last.Outcome) == 1,
+            "Debrief missing from this campaign's flight history");
+        return FlightLogKey() + "/" + last.ShipName + "/" + last.Scene + "/" + last.Reason + "/" +
+            last.ShipId + "/" + last.Seconds.ToString("R") + "/" + last.Outcome + "/" + last.ScrapCollected + "/" +
+            last.PropulsionCollected + "/" + last.JumpCollected + "/" + last.CargoChange + "/" +
+            string.Join(",", Enum.GetValues(typeof(Supply)).Cast<Supply>().Select(s => last.Change(s).ToString()).ToArray()) +
+            "/" + string.Join(",", Array.ConvertAll(last.StrandedDroneIds, id => id.ToString())) +
+            "/" + string.Join(",", last.AbandonedEquipment) + "/" + string.Join(",", last.Changes);
+    }
+
+    // Read the native counters independently of the journal's list. An
+    // implicit zero and an explicitly reset zero have the same meaning.
+    static string StatisticsKey()
+    {
+        var settings = Traverse.Create(GameSaveFile.Instance).Field("_settings").GetValue<IDictionary<string, string>>();
+        return string.Join("/", settings.Where(s => s.Key.StartsWith("ST_", StringComparison.Ordinal) && s.Value != "0")
+            .OrderBy(s => s.Key, StringComparer.Ordinal).Select(s => s.Key + "=" + s.Value).ToArray());
+    }
+
+    bool CompanionClip(string key, AudioSource[] clips, Action play, float volume)
+    {
+        if (!Seen(key + "-ready", index))
+        {
+            Check(clips != null && clips.Length != 0, "No clips for " + key);
+            foreach (var source in clips) source.Stop();
+            if (!Host)
+            {
+                play();
+                Check(!clips.Any(c => c.isPlaying), "Independent companion cue " + key);
+            }
+        }
+        if (!Together(key + "-ready")) return false;
+        if (Host && !Seen(key + "-sent"))
+        {
+            play();
+            Mark(key + "-sent");
+        }
+        if (!Seen(key, index))
+        {
+            var active = Array.FindIndex(clips, c => c.isPlaying);
+            if (active < 0) return false;
+            Check(Mathf.Approximately(clips[active].volume, volume), "Wrong volume for " + key);
+            Mark(key, active + "/" + clips[active].clip.name);
+            Log(key + " " + ReadMarker(key, index));
+        }
+        return Together(key, ReadMarker(key, index));
+    }
+
+    bool CompanionTrip(Drone carrier)
+    {
+        var companion = Array.Find(Enemies.All, e => e.Kind == EnemyKind.Companion);
+        if (companion?.Brain == null) return false;
+        var friend = (DronesBestFriend)companion.Native;
+        if (Host && !Seen("companion-action" + trip))
+        {
+            if (trip == 1) Ok(companion.Rescue());
+            else friend.TakeDamage(10000, DamageType.Physical, carrier);
+            Mark("companion-action" + trip);
+        }
+        if (trip == 1 ? !GameplayManager.CheckForDronesBestFriendInDroneBay() : !friend.IsDead) return false;
+        return SyncTrip("companion-state", companion.IsBoarding + "/" + friend.IsDead);
+    }
+
+    static string DerelictKey(DungeonInfo ship, bool boarded)
+    {
+        using (var stream = new MemoryStream())
+        using (var writer = new BinaryWriter(stream))
+        {
+            FleetFrame.WriteDerelict(writer, ship);
+            if (boarded)
+                foreach (BaseShipUpgrade gear in ship.InstalledInventory.Items)
+                {
+                    var module = DungeonManager.Instance.ShipUpgrades.Find(m => m != null && m.ThisUpgrade?.Id == gear.Id);
+                    if (module != null) Check(module.ThisUpgrade == gear, "Derelict module detached from inventory");
+                }
+            return Convert.ToBase64String(stream.ToArray());
+        }
+    }
+
+    static string SavedModules()
+    {
+        var records = new List<string>();
+        // After a restart the native slot list can be empty even though
+        // the galaxy save still references equipment from earlier missions.
+        foreach (var mount in GalaxySaveFile.GetAllGroups("SLOT_"))
+        {
+            string item = GalaxySaveFile.Get(mount, "SLOT_INSTKEY", "");
+            if (string.IsNullOrEmpty(item)) continue;
+            string owner = GalaxySaveFile.Get(mount, "P", "");
+            string type = UniverseSaveFile.Get(item, "TYPE", "");
+            Check(!string.IsNullOrEmpty(type) && UniverseSaveFile.Get(item, "P", "") == owner,
+                "Missing derelict equipment record " + owner + "/" + item);
+            records.Add(owner + ":" + mount + "/" + GalaxySaveFile.Get(mount, "SLOTNUM", -1) +
+                "/" + GalaxySaveFile.Get(mount, "STATE", 0) + "/" + GalaxySaveFile.Get(mount, "MCOUNT", 0) +
+                "/" + GalaxySaveFile.Get(mount, "BREAK_PROB", 0f).ToString("F3") +
+                "/" + item + "/" + type + "/" + UniverseSaveFile.Get(item, "SLOT", -1) +
+                "/" + UniverseSaveFile.Get(item, "STATE", "") + "/" + UniverseSaveFile.Get(item, "INV_MISSIONS", 0) +
+                "/" + UniverseSaveFile.Get(item, "INV_BREAK_PROB", 0f).ToString("F3"));
+        }
+        records.Sort(StringComparer.Ordinal);
+        return string.Join(",", records.ToArray());
+    }
 
     readonly HashSet<int> searched = new HashSet<int>();
     readonly HashSet<int> exhausted = new HashSet<int>();
@@ -141,14 +255,25 @@ public sealed partial class Probe
                     MissionControl.IsPaused || Controls.Focus != InputLayer.Mission) return;
                 if (!Host) Check(!MissionControl.Extract().Succeeded, "Guest extraction");
                 Check(!string.IsNullOrEmpty(MissionLog.Briefing), "Ship log missing");
+                if (!SyncTrip("derelict", DerelictKey(player.CurrentDockedDungeon, true))) return;
                 if (!SyncTrip("mission", World.Rooms.Length + "/" + World.Doors.Length + "/" + MissionLog.Briefing)) return;
+                if (scenario == "campaign" && trip == 2)
+                {
+                    var ship = BoardingShip.Instance;
+                    if (!CompanionClip("ship-bark", ship.OwnedDbfBarkAudio, ship.PlayOwnedDbfBarkSound, GameAudio.AlertVolume) ||
+                        !CompanionClip("ship-whine", ship.OwnedDbfWhineAudio, ship.PlayOwnedDbfWhineSound, GameAudio.AlertVolume) ||
+                        !CompanionClip("ship-idle", ship.OwnedDbfNonBarkAudio, ship.PlayOwnedDbfNonBarkSound, GameAudio.AlertVolume)) return;
+                }
                 if (scenario == "expedition")
                 {
                     Check(!player.CurrentDockedDungeon.IsDesignedShip && !player.CurrentStarSystem.IsNursery,
                         "Expected a normal generated derelict");
                     var nursery = UniverseSaveFile.GetAllGroups("OBJN_", "P", "SYS_NURSERY")
                         .Select(key => UniverseSaveFile.Get(key, "EPIDX", -1)).OrderBy(n => n).ToArray();
-                    Check(nursery.Length > 0 && nursery.SequenceEqual(Enumerable.Range(0, nursery.Length)),
+                    // Only legacy campaigns start in the scripted nursery.
+                    // A procedural run must never save regular ships there.
+                    Check((nursery.Length > 0) == Session.ScriptedOpening &&
+                        nursery.SequenceEqual(Enumerable.Range(0, nursery.Length)),
                         "Invalid starting ship order after travelling");
                     Log("Boarded " + Session.Ship + " with " + World.Rooms.Length + " rooms, " +
                         World.Doors.Length + " doors, " + Enemies.All.Length + " enemies");
@@ -156,6 +281,11 @@ public sealed partial class Probe
                 if (Host)
                 {
                     var drone = World.FindDrone(1);
+                    if (scenario == "campaign" && trip <= 2)
+                    {
+                        Ok(Enemies.Spawn(EnemyKind.Companion, World.Rooms.First(r => !r.IsBoardingVessel), out _));
+                        UniverseSaveFile.Save("DBF_SPAWN", trip);
+                    }
                     Ok(Loot.Place(drone.Room, drone.Position, out var drop));
                     Ok(drone.Room.SetExplored(true));
                     Ok(drone.Gather(drop));
@@ -176,6 +306,7 @@ public sealed partial class Probe
                 var carrier = World.FindDrone(1);
                 if (carrier.Scrap != 1 || carrier.JumpFuel != 1 || trip == 2 && !World.FindDrone(3).Native.IsDead ||
                     Time.realtimeSinceStartup - started < 0.45f) return;
+                if (scenario == "campaign" && trip <= 2 && !CompanionTrip(carrier.Native)) return;
                 if (!SyncTrip("recovered", World.FindDrone(2).Health.ToString())) return;
                 if (Host)
                 {
@@ -198,6 +329,20 @@ public sealed partial class Probe
                     "Incorrect delivery " + Balances());
                 Check(Fleet.Members.Length == (trip < 2 ? 3 : 2), "Casualty count " + Fleet.Members.Length);
                 Check(summary.ScrapCollected == 1 && summary.JumpCollected == 1, "Collection results");
+                if (!SyncTrip("mission-time", summary.Seconds.ToString("R") + "/" + GlobalSettings.MissionTime.ToString("R")) ||
+                    !SyncTrip("flights", FlightKey()))
+                    return;
+                if (!SyncTrip("returned", DerelictKey(player.CurrentDockedDungeon, false)) ||
+                    !SyncTrip("saved-modules", SavedModules()) ||
+                    !SyncTrip("statistics", StatisticsKey())) return;
+                if (scenario == "campaign")
+                {
+                    Check(GlobalSettings.OwnsDronesBestFriend && UniverseSaveFile.Get("DBF_HOME", 0) == 1 &&
+                        UniverseSaveFile.Get("DBF_DIED", 0) == (trip == 1 ? 0 : 1) &&
+                        UniverseSaveFile.Get("STAT_VDUN", 0) == trip, "Companion or visit history");
+                    var map = GalaxyMapManager.Instance;
+                    if (trip == 1 && !CompanionClip("map-idle", map.OwnedDbfSounds, map.PlayDbfNonBark, GameAudio.AmbienceVolume)) return;
+                }
                 if (!SyncTrip("after", capturedReport + "/" + string.Join(",", summary.Changes) + "/" +
                     string.Join(",", summary.StrandedDroneIds.Select(id => id.ToString()).ToArray()) + "/" + SaveKey())) return;
                 Log("Matched mission " + trip + " report, survivors " + Fleet.Members.Length + ", " + Balances());

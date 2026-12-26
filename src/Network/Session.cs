@@ -75,6 +75,9 @@ namespace CoopPlay
         internal byte[] MissionData { get; set; }
         public int Slot { get; private set; }
         public int Seed { get; private set; }
+        internal int ResetEpoch { get; private set; }
+        internal int UniverseEpoch { get; private set; }
+        internal RunReset LastReset { get; private set; }
         public bool Started => Seed != 0;
         public bool Locked { get; private set; }
         public bool Joined => Players[HostSlot] != null;
@@ -144,6 +147,12 @@ namespace CoopPlay
         void Connect(float now) => peers.Add(new Peer(transport.Connect(), now, true));
 
         public bool ScriptedOpening { get; private set; }
+        // The start announcement can precede opening the host's save.
+        internal int Difficulty { get; set; } = -1;
+
+        internal static int NewSeed() => Math.Max(1, BitConverter.ToInt32(Guid.NewGuid().ToByteArray(), 0) & int.MaxValue);
+
+        static bool ReplacesUniverse(RunReset reset) => reset == RunReset.Universe || reset == RunReset.NewRun;
 
         public void Start(int seed, bool scriptedOpening = false)
         {
@@ -153,10 +162,20 @@ namespace CoopPlay
             nextWrite = 0;
         }
 
-        public void Begin(Stage stage, int ship, int system = 0, int galaxy = 0, bool newAttempt = false)
+        public void Begin(Stage stage, int ship, int system = 0, int galaxy = 0, bool newAttempt = false,
+            RunReset reset = RunReset.None, int seed = 0)
         {
             if (!Hosting || !Started) throw new InvalidOperationException("Only the host can change scenes.");
-            if (!newAttempt && stage == Stage && ship == Ship && system == currentSystem && galaxy == currentGalaxy) return;
+            if (reset != RunReset.None)
+            {
+                if (stage != Stage.Map || seed <= 0 || reset > RunReset.NewRun || seed != Seed && !ReplacesUniverse(reset))
+                    throw new InvalidOperationException("Invalid campaign reset.");
+                Seed = seed;
+                LastReset = reset;
+                ResetEpoch = Epoch + 1;
+                if (ReplacesUniverse(reset)) UniverseEpoch = ResetEpoch;
+            }
+            else if (!newAttempt && stage == Stage && ship == Ship && system == currentSystem && galaxy == currentGalaxy) return;
             currentGalaxy = galaxy;
             currentSystem = system;
             Stage = stage;
@@ -425,13 +444,31 @@ namespace CoopPlay
             }
             int seed = r.ReadInt32(), tick = r.ReadInt32(), epoch = r.ReadInt32();
             ScriptedOpening = r.ReadBoolean();
+            Difficulty = r.ReadDifficulty();
             Stage stage = (Stage)r.ReadByte();
-            if (seed <= 0 || Started && seed != Seed || tick <= TickNumber || epoch < Epoch || stage > Stage.Ended)
+            int resetEpoch = r.ReadInt32();
+            var reset = resetEpoch == 0 ? RunReset.None : (RunReset)r.ReadByte();
+            // A disconnected player may miss a seed change followed by a
+            // narrower reset. Retain the epoch that established the universe.
+            int universeEpoch = resetEpoch == 0 ? 0 : r.Range(0, resetEpoch);
+            if (resetEpoch < ResetEpoch || resetEpoch > epoch || reset > RunReset.NewRun ||
+                resetEpoch != 0 && reset == RunReset.None || resetEpoch == ResetEpoch && reset != LastReset ||
+                resetEpoch > ResetEpoch && resetEpoch <= Epoch || universeEpoch < UniverseEpoch ||
+                universeEpoch > UniverseEpoch && universeEpoch <= Epoch ||
+                resetEpoch != 0 && ReplacesUniverse(reset) != (universeEpoch == resetEpoch))
+                throw new InvalidDataException("Invalid campaign reset sequence.");
+            // The successor starts a new sequence at its saved checkpoint.
+            // Only its first world may replace a stale guest's starting seed.
+            if (seed <= 0 || Started && !AwaitingOwner && seed != Seed && universeEpoch == UniverseEpoch ||
+                tick <= TickNumber || epoch < Epoch || stage > Stage.Ended)
                 throw new InvalidDataException("Invalid world sequence.");
             if (Reconnecting) { Reconnects++; retryUntil = 0; }
             if (epoch != Epoch) { ready = false; ResetPause(); MissionData = p.World = null; }
             Epoch = epoch;
             Seed = seed;
+            ResetEpoch = resetEpoch;
+            UniverseEpoch = universeEpoch;
+            LastReset = reset;
             TickNumber = tick;
             Stage = stage;
             ReadFleet(r);
@@ -464,7 +501,11 @@ namespace CoopPlay
                 if (id <= lastEvent) continue;
                 if (id != lastEvent + 1) throw new InvalidDataException("World event gap.");
                 lastEvent = id;
-                if (scene == epoch) Notification?.Invoke(value);
+                // A jump rolls scanner wear before switching destinations. A
+                // fleet warning belongs to the crew across that map change.
+                bool fleetNotice = value.Kind == EventKind.FleetChange && scene >= resetEpoch && scene < epoch &&
+                    (stage == Stage.Map || stage == Stage.Boarding);
+                if (scene == epoch || fleetNotice) Notification?.Invoke(value);
             }
             int length = r.ReadInt32();
             if (length < 0 || length > Protocol.MaxWorld / 2) throw new InvalidDataException("Invalid snapshot size.");
@@ -519,7 +560,14 @@ namespace CoopPlay
             w.Write(TickNumber);
             w.Write(Epoch);
             w.Write(ScriptedOpening);
+            w.Write(Difficulty);
             w.Write((byte)Stage);
+            w.Write(ResetEpoch);
+            if (ResetEpoch != 0)
+            {
+                w.Write((byte)LastReset);
+                w.Write(UniverseEpoch);
+            }
             PublishFleet(p.Slot, w);
             w.Write(Ship);
             w.Write((byte)readyMask);
@@ -618,11 +666,21 @@ namespace CoopPlay
                 next.Ship = input.Ship;
                 next.Epoch = input.Epoch;
                 next.Sequence = input.Sequence;
-                if (next.Chained && next.NeedsDrone)
+                // A single order can arrive in the same packet as a view
+                // switch, just like an alias. Capture permission before Request
+                // advances the seat revision. Another pilot still revokes it.
+                if (next.NeedsDrone)
                 {
                     next.OrderLease = Pilots.CaptureLease(slot, next.OrderDrone, next.OrderRevision);
                     if (next.HasDroneTarget)
                         next.TargetLease = Pilots.CaptureLease(slot, next.Target, next.TargetRevision);
+                }
+                if (next.Command == Order.Transport && next.PassengerRevisions != null)
+                {
+                    next.PassengerLeases = new PilotTable.OrderLease[PilotTable.Drones];
+                    for (int d = 0; d < PilotTable.Drones; d++)
+                        if (next.PassengerRevisions[d] >= 0)
+                            next.PassengerLeases[d] = Pilots.CaptureLease(slot, d + 1, next.PassengerRevisions[d]);
                 }
                 orders.Enqueue(new PendingOrder { Slot = slot, Input = next });
             }
@@ -658,7 +716,8 @@ namespace CoopPlay
             bool forbidden = false;
             if (input.Command == Order.Transport && input.PassengerRevisions != null)
                 for (int i = 0; i < PilotTable.Drones; i++)
-                    if (input.PassengerRevisions[i] >= 0 && !Pilots.PermitsOrder(slot, i + 1, input.PassengerRevisions[i]))
+                    if (input.PassengerRevisions[i] >= 0 &&
+                        !Pilots.PermitsOrder(slot, i + 1, input.PassengerRevisions[i], input.PassengerLeases?[i]))
                         forbidden = true;
             if (forbidden || input.NeedsDrone && !Pilots.PermitsOrder(slot, input.OrderDrone, input.OrderRevision, input.OrderLease) ||
                 input.HasDroneTarget && !Pilots.PermitsOrder(slot, input.Target, input.TargetRevision, input.TargetLease))

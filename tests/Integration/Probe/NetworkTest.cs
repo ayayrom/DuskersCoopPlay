@@ -22,7 +22,9 @@ public sealed partial class Probe
     static void Disconnect(Session session)
     {
         var links = (List<Peer>)AccessTools.Field(typeof(Session), "peers").GetValue(session);
-        ((LanLink)links[0].Link).Socket.Shutdown(SocketShutdown.Both);
+        var link = links[0].Link;
+        if (link is LanLink lan) lan.Socket.Shutdown(SocketShutdown.Both);
+        else SimulatedLobby.Connection.Disconnect();
     }
 
     void Recovery()
@@ -92,7 +94,11 @@ public sealed partial class Probe
                     Session.Resyncs <= resyncs && (Host || inspector) || inspector && Session.FullUpdates <= updates ||
                     Vector3.Distance(first, drone.Position) > 0.05f || drone.Health != savedHealth ||
                     room.scannerBroken != originalScanner) return;
-                if (inspector) Check(Sync.Checks.Divergences > 0, "Mismatch went undetected");
+                if (inspector)
+                {
+                    Check(Sync.Checks.Divergences > 0, "Mismatch went undetected");
+                    Check(!Session.ApplyingSnapshot, "Repair left a boarding snapshot pending");
+                }
                 Check(Session.Pilots.Owner(1) >= 0 && Session.Players[Session.Pilots.Owner(1)] == "Player 1",
                     "Sync pause lost the pilot");
                 if (!Together("repaired", World.FindDrone(2).Native.InternalID + "/" + savedHealth +
@@ -112,6 +118,7 @@ public sealed partial class Probe
                     !Together("explicit")) return;
                 if (inspector)
                 {
+                    Check(!Session.ApplyingSnapshot, "Manual sync left a boarding snapshot pending");
                     Focus(0);
                     Disconnect(Session);
                 }

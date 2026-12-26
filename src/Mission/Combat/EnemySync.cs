@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using DuskersAPI;
+using HarmonyLib;
 
 namespace CoopPlay
 {
@@ -12,6 +13,15 @@ namespace CoopPlay
         readonly Dictionary<int, BaseEnemy> replicas = new Dictionary<int, BaseEnemy>();
         readonly Dictionary<BaseEnemy, string> observed = new Dictionary<BaseEnemy, string>();
         readonly Dictionary<SwarmManager, string> swarmStates = new Dictionary<SwarmManager, string>();
+        static readonly AccessTools.FieldRef<EnemyManager, List<SwarmManager>> groups =
+            AccessTools.FieldRefAccess<EnemyManager, List<SwarmManager>>("_swarmManagers");
+        static readonly AccessTools.FieldRef<EnemyManager, List<SwarmManager>> pendingKills =
+            AccessTools.FieldRefAccess<EnemyManager, List<SwarmManager>>("swarmManagersToRemoveList");
+        static readonly AccessTools.FieldRef<SwarmManager, List<SwarmEnemy>> members =
+            AccessTools.FieldRefAccess<SwarmManager, List<SwarmEnemy>>("_swarmEnemies");
+        static readonly AccessTools.FieldRef<EnemyManager, List<BaseEnemy>> pendingRemovals =
+            AccessTools.FieldRefAccess<EnemyManager, List<BaseEnemy>>("enemiesToVaporizeList");
+        static readonly System.Reflection.MethodInfo removeEnemy = AccessTools.Method(typeof(EnemyManager), "RemoveEnemy");
 
         // Reading the replicated decision must never enter the native AI state.
         [HarmonyLib.HarmonyPatch(typeof(BaseEnemyBrain), "get_CurrentState")]
@@ -135,7 +145,7 @@ namespace CoopPlay
                 if (!ids.Add(state.Id)) throw new InvalidDataException("Duplicate enemy ID.");
                 var enemy = Find(state.Id);
                 if (enemy != null && enemy.gameObject.activeSelf &&
-                    (!enemy.IsDead || state.Dead || enemy is SlimeEnemy)) continue;
+                    (!enemy.IsDead || state.Dead || enemy is SlimeEnemy slime && slime.IsHibernating)) continue;
                 replicas.Remove(state.Id);
                 foreach (var candidate in local)
                 {
@@ -152,7 +162,8 @@ namespace CoopPlay
             {
                 if (state.Kind != EnemyKind.Swarm) continue;
                 var member = Find(state.Id) as SwarmEnemy;
-                if (member == null || swarms.TryGetValue(state.Group, out var previous) && previous != member.swarmManager)
+                bool known = swarms.TryGetValue(state.Group, out var previous);
+                if (member == null || (known ? previous != member.swarmManager : swarms.ContainsValue(member.swarmManager)))
                     CreateSwarm(states, state);
                 else swarms[state.Group] = member.swarmManager;
             }
@@ -164,23 +175,7 @@ namespace CoopPlay
                 MissionEntities.Bind(new EntityKey(EntityKind.Enemy, state.Id), enemy);
                 state.Apply(enemy);
             }
-            foreach (var candidate in local)
-            {
-                // Removing one swarm manager invalidates its other handles in this snapshot.
-                if (!candidate.IsCurrent) continue;
-                var enemy = candidate.Native;
-                if (!enemy.gameObject.activeSelf || used.Contains(enemy)) continue;
-                if (enemy is SwarmEnemy swarm)
-                {
-                    if (swarm.MainVisibleObject == null) continue;
-                    if (!swarms.ContainsValue(swarm.swarmManager))
-                    {
-                        swarm.swarmManager.Vaporize();
-                        continue;
-                    }
-                }
-                enemy.Vaporize();
-            }
+            RetireExtras(local);
             removed.Clear();
             foreach (var pair in replicas) if (!ids.Contains(pair.Key)) removed.Add(pair.Key);
             foreach (int id in removed) replicas.Remove(id);
@@ -193,6 +188,47 @@ namespace CoopPlay
                 state.ApplyTarget(this);
                 if (state.Group == state.Id) swarmStates[swarms[state.Id]] = state.GroupState;
             }
+        }
+
+        void RetireExtras(EnemyHandle[] local)
+        {
+            var manager = EnemyManager.Instance;
+            var queue = pendingRemovals(manager);
+            int start = queue.Count;
+            foreach (var candidate in local)
+            {
+                // Removing one swarm manager invalidates its other handles in this snapshot.
+                if (!candidate.IsCurrent) continue;
+                var enemy = candidate.Native;
+                if (!enemy.gameObject.activeSelf || used.Contains(enemy)) continue;
+                if (enemy is SwarmEnemy swarm)
+                {
+                    if (swarm.MainVisibleObject == null) continue;
+                    var group = swarm.swarmManager;
+                    var roster = members(group);
+                    if (!swarms.ContainsValue(group))
+                    {
+                        // The next native update counts every queued group as
+                        // a kill. Retire this replica now so the host's tally
+                        // is not incremented again after the journal applies.
+                        if (roster.Exists(e => e.MainVisibleObject == null)) continue;
+                        group.Vaporize();
+                        if (pendingKills(manager).Remove(group)) groups(manager).Remove(group);
+                        continue;
+                    }
+                    // A follower can be removed independently of its leader.
+                    // The manager keeps its own references for AI and audio.
+                    roster.Remove(swarm);
+                    if (group.asRSwarmContinuous == swarm.swarmContinuousSound)
+                        group.asRSwarmContinuous = group.GetAlphaEnemy()?.swarmContinuousSound;
+                }
+                enemy.Vaporize();
+            }
+            // Vaporize detaches models immediately, but EnemyManager waits for
+            // an unpaused frame and then reports a death. Unsubscribe only
+            // these extra copies now, leaving earlier native removals alone.
+            for (int i = start; i < queue.Count; i++) removeEnemy.Invoke(manager, new object[] { queue[i] });
+            if (queue.Count > start) queue.RemoveRange(start, queue.Count - start);
         }
     }
 }

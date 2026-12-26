@@ -189,6 +189,7 @@ namespace CoopPlay
             if (input.Command == Order.Flag && input.Target == -1 && option == Option.Default)
             {
                 foreach (var item in World.Rooms) if (item.Native.isFlagged) item.Native.ClearRoomFlag();
+                GameAudio.Play2DSFX(GameAudio.SoundEnum.FlagRemoved);
                 return ActionResult.Success;
             }
             if (input.Command == Order.Remote && option == Option.List)
@@ -207,7 +208,8 @@ namespace CoopPlay
             {
                 case Order.Flag:
                     if (option != Option.Default) return invalid;
-                    room.Native.ToggleRoomFlag();
+                    GameAudio.Play2DSFX(room.Native.ToggleRoomFlag() ?
+                        GameAudio.SoundEnum.FlagPlaced : GameAudio.SoundEnum.FlagRemoved);
                     return ActionResult.Success;
                 case Order.Remote:
                     return Toggle(option) && room.Inlet != null ?
@@ -277,9 +279,13 @@ namespace CoopPlay
             // A rejected order during pumping must not cancel the scrap leg.
             if (drone.Native.isPumpingFuel && input.Command != Order.Stop)
                 return ActionResult.Reject("Drone gathering fuel.");
-            if (input.Command != Order.Gather && input.Command != Order.Pickup) drone.Native.isGatheringLoot = false;
             if (input.Command == Order.Stop)
-                return action == Option.Default ? drone.CancelMovement() : invalid;
+            {
+                if (action != Option.Default) return invalid;
+                EquipmentState.CancelGathering(drone.Native);
+                return drone.CancelMovement();
+            }
+            if (input.Command != Order.Gather && input.Command != Order.Pickup) drone.Native.isGatheringLoot = false;
             if (input.Command == Order.Navigate || input.Command == Order.NavigateDoor)
             {
                 if (action != Option.Default) return invalid;
@@ -305,7 +311,13 @@ namespace CoopPlay
                     return ActionResult.Success;
                 }
                 response = "to " + destination;
-                return drone.Navigate(target);
+                var navigation = drone.Navigate(target);
+                if (navigation.Succeeded)
+                {
+                    drone.Native.PlayCallSign();
+                    Presentation.Cue(drone.Native, MissionEffect.CallSign);
+                }
+                return navigation;
             }
             if (input.Command == Order.Swap || input.Command == Order.Loot) return Transfer(input, drone.Native);
             if (input.Command == Order.Destruct || input.Command == Order.Pickup)
@@ -461,8 +473,10 @@ namespace CoopPlay
             if (input.Command == Order.TowEquipment)
             {
                 var hardware = DungeonManager.Instance.ShipUpgrades.Find(u => u != null && u.ThisUpgrade?.Id == input.Target);
+                // Outside latch range the native approach search lowercases
+                // the item's ID but compares it with the verbatim argument.
                 return hardware != null && hardware.roomLocation == drone.Room.Native && hardware.CanBeTowed &&
-                    !hardware.IsBeingTowed ? Native(item, hardware.TowId) : invalid;
+                    !hardware.IsBeingTowed ? Native(item, hardware.TowId.ToLower()) : invalid;
             }
             if (input.Target == 0) return Native(item, null);
             var tow = OrderSyntax.Find(input.Target);

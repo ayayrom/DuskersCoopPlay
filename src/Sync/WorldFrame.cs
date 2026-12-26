@@ -10,6 +10,7 @@ namespace CoopPlay
         public Stage Stage;
         public int Galaxy, SelectedGalaxy, SystemId, Dock, Selected, SelectedSystem;
         public bool Preview, Gate, NurseryComplete;
+        public int MapIdle;
         public ResourcesFrame Resources;
         public GalaxyMapState View;
         public MapManifest Locations;
@@ -20,7 +21,7 @@ namespace CoopPlay
         public CollectorFrame Collector;
         public LooseEquipment Hardware;
         public DropSync.State[] Drops;
-        public bool Started, Paused, Restoring;
+        public bool Started, Paused, ClockHeld, Restoring;
         public float Seconds, Speed;
         public HazardFrame Hazards;
         public SystemsFrame Systems;
@@ -31,6 +32,7 @@ namespace CoopPlay
         public ApiInventory Equipment;
         public DeviceFrame[] Devices;
         public EnemyFrame[] Enemies;
+        public bool HurtEnemy;
         const CheckpointParts Runtime = CheckpointParts.Mods | CheckpointParts.Timers |
             CheckpointParts.Events | CheckpointParts.Random | CheckpointParts.Projectiles;
         const CheckpointParts Recovery = Runtime | CheckpointParts.Routes;
@@ -84,6 +86,11 @@ namespace CoopPlay
             if (mission == null)
             {
                 var map = Maps.Universe;
+                // A returning player can miss the entire debrief.
+                w.Write(GlobalSettings.MissionTime);
+                // Retain the rescued companion's next roll for host transfer.
+                // Whole seconds allow unchanged map frames to stay cached.
+                w.Write((int)Math.Ceiling(Presentation.MapIdle(GalaxyMapManager.Instance)));
                 w.Write(map.IsReadOnlyGalaxy);
                 w.Write(map.IsInTravelMode);
                 w.Write((map.IsInTravelMode ? map.selectedTravelNode : map.selectedViewNode)?.InternalID ?? 0);
@@ -121,6 +128,12 @@ namespace CoopPlay
             w.Write(mission.HasStarted);
             MissionLog.Write(w, waiting || !mission.HasStarted);
             w.Write(MissionControl.IsPaused);
+            // These host windows stop the native timer without setting
+            // IsGamePaused. Keep the clock still without importing a manual
+            // pause or opening the host's confirmation on another PC.
+            var window = GameplayManager.Instance.WindowState;
+            w.Write(Dialogs.Visible || AliasUI.Instance?.IsShowing == true ||
+                window == GameWindowStates.ShowShipSwap || window == GameWindowStates.ShowHelpManual);
             w.Write(MissionControl.Seconds);
             w.Write(MissionControl.Speed);
             var rooms = World.Rooms;
@@ -131,8 +144,9 @@ namespace CoopPlay
             w.Size(rooms.Length, 256);
             foreach (var room in rooms) RoomFrame.Write(w, room);
             w.Size(doors.Length, 512);
-            foreach (var door in doors) DoorFrame.Write(w, door);
+            foreach (var door in doors) DoorFrame.Write(w, door, !mission.HasStarted);
             DeviceFrame.WriteAll(w);
+            w.Write(EnemyManager.Instance != null && EnemyManager.Instance.DidEverHurtEnemy);
             EnemyFrame.WriteAll(w);
             var state = MissionCheckpoint.Capture(Recovery).ToBytes();
             if (state.Length > Protocol.MaxWorld) throw new InvalidDataException("Mission continuation is too large.");
@@ -170,6 +184,8 @@ namespace CoopPlay
             }
             if (state.Stage != Stage.Mission)
             {
+                state.Seconds = r.Real(0, 10000000);
+                state.MapIdle = r.Range(0, 20);
                 state.Preview = r.ReadBoolean();
                 state.Gate = r.ReadBoolean();
                 state.SelectedGalaxy = r.ReadInt32();
@@ -182,6 +198,7 @@ namespace CoopPlay
             state.Started = r.ReadBoolean();
             state.Log = MissionLog.Read(r);
             state.Paused = r.ReadBoolean();
+            state.ClockHeld = r.ReadBoolean();
             state.Seconds = r.Real(0, 10000000);
             state.Speed = r.Real(0, 100);
             state.Systems = SystemsFrame.Read(r);
@@ -190,9 +207,10 @@ namespace CoopPlay
             state.Rooms = new RoomFrame[r.Size(256)];
             for (int i = 0; i < state.Rooms.Length; i++) state.Rooms[i] = RoomFrame.Read(r);
             state.Doors = new DoorFrame[r.Size(512)];
-            for (int i = 0; i < state.Doors.Length; i++) state.Doors[i] = DoorFrame.Read(r);
+            for (int i = 0; i < state.Doors.Length; i++) state.Doors[i] = DoorFrame.Read(r, !state.Started);
             state.Devices = new DeviceFrame[r.Size(4096)];
             for (int i = 0; i < state.Devices.Length; i++) state.Devices[i] = DeviceFrame.Read(r);
+            state.HurtEnemy = r.ReadBoolean();
             state.Enemies = new EnemyFrame[r.Size(4096)];
             for (int i = 0; i < state.Enemies.Length; i++) state.Enemies[i] = EnemyFrame.Read(r);
             int size = r.Range(1, Protocol.MaxWorld);

@@ -12,8 +12,6 @@ namespace CoopPlay
         // fixed installations and deployed devices occupy disjoint negative ranges.
         const int Doors = 1025, Fixed = Doors + 512, Drops = Fixed + 4096;
         readonly List<WorldEvent> pending = new List<WorldEvent>();
-        static readonly System.Reflection.FieldInfo blink = AccessTools.Field(typeof(Drone), "blinkManager");
-        static readonly System.Reflection.FieldInfo normal = AccessTools.Field(typeof(Drone), "startColor");
         public int Hits { get; private set; }
         public int Shots { get; private set; }
 
@@ -96,7 +94,7 @@ namespace CoopPlay
             {
                 if (effect.Kind == EventKind.Effect)
                 {
-                    Presentation.Play(effect);
+                    Presentation.Play(effect, enemies);
                     continue;
                 }
                 var target = Find(enemies, effect.Target);
@@ -106,17 +104,27 @@ namespace CoopPlay
                     var source = Find(enemies, effect.Source);
                     if (source == null || !Enum.IsDefined(typeof(ProjectileTypeEnum), effect.Variant)) continue;
                     if (source is PatrolBotEnemy patrol && GlobalSettings.cameraMode == CameraMode.Drone &&
-                        patrol.TurretFireAudio != null) patrol.TurretFireAudio.Play();
+                        patrol.TurretFireAudio != null && !patrol.TurretFireAudio.isPlaying)
+                    {
+                        patrol.TurretFireAudio.volume = GameAudio.RemoteVolume;
+                        patrol.TurretFireAudio.Play();
+                    }
                     Shots++;
                     continue;
                 }
                 Hits++;
+                if (target is DropableItem item) DropFlash.Hit(item);
+                // These actors animate their own flashes in Update. Trigger
+                // the visual without running TakeDamage or notifying the AI.
+                if (target is SwarmEnemy swarm && !swarm.IsDead) EnemyFrame.Hit(swarm);
                 if (!(target is Drone d) || d.DroneNumber < 1 || d.DroneNumber > PilotTable.Drones) continue;
-                if (d == DroneManager.Instance.CurrentDrone && GlobalSettings.cameraMode == CameraMode.Drone &&
-                    DroneManager.Instance.isGeneralGlitchEffectsInUse)
-                    HUDCameraController.Instance.FireGlitchOnDamage(d.DroneNumber);
                 if (!d.IsDead)
-                    ((ColorBlinkManager)blink.GetValue(d)).Start((Color)normal.GetValue(d), d.HitColor, 0.2f, 2);
+                {
+                    DroneFrame.Hit(d);
+                    // Small hits add static. Only the host rolls a full glitch.
+                    if (DroneManager.Instance.isGeneralGlitchEffectsInUse)
+                        HUDCameraController.Instance.FireStaticOnDamage(d.DroneNumber, effect.Amount * 0.01f);
+                }
                 if (effect.Variant == (int)DamageType.Radiation && DroneManager.Instance.isGeneralGlitchEffectsInUse)
                     HUDCameraController.Instance.FireCompression(d.DroneNumber);
             }

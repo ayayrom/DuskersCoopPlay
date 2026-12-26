@@ -31,6 +31,7 @@ namespace CoopPlay
             get
             {
                 if (Travel.IsMoving || Maps.Universe != null && Maps.Universe.IsInTravelMode) return CrewView.Travel;
+                if (TradeUI.Instance != null && TradeUI.Instance.IsShowing) return CrewView.Trading;
                 if (ModificationUI.Instance != null && ModificationUI.Instance.IsShowing) return CrewView.Modifications;
                 if (BoardingConfigShipUpgradeUi.Instance != null && BoardingConfigShipUpgradeUi.Instance.IsVisible) return CrewView.Ship;
                 if (Boarding.Preparing) return CrewView.Boarding;
@@ -51,6 +52,19 @@ namespace CoopPlay
                 var view = Current;
                 if (view > CrewView.Universe) return view;
                 return Controls.Focus == InputLayer.Map ? view : CrewView.Menu;
+            }
+        }
+
+        // During a scene change Controls.Focus also runs from the API's own
+        // update. The previous scene's manual canvas can already be destroyed.
+        [HarmonyPatch(typeof(Manual), nameof(Manual.IsVisible), MethodType.Getter)]
+        internal static class ManualVisibility
+        {
+            static bool Prefix(GameObject ___canvasContainerObject, ref bool __result)
+            {
+                if (NativePiloting.Game == null || ___canvasContainerObject != null) return true;
+                __result = false;
+                return false;
             }
         }
 
@@ -125,6 +139,17 @@ namespace CoopPlay
 
         internal static void Toggle(CrewView view)
         {
+            if (view == CrewView.Trading)
+            {
+                // The map's own ShowTradingPost rolls stock and increments
+                // the visit counters. Followers only open the populated UI.
+                var post = Trading.Current;
+                if (post == null || Maps.SelectedShip != post || !post.HaveVisited || Boarding.Preparing) return;
+                TradeUI.Instance.Show();
+                SystemOverlayUI.Instance.IsVisible = false;
+                Mothership.Instance.HideShip();
+                return;
+            }
             string method = view == CrewView.Modifications ? "ModificationsButtonPressed" :
                 view == CrewView.Ship ? "ShipUpgradesButtonPressed" : "UpgradesButtonPressed";
             bool boarding = Boarding.Preparing;
@@ -143,12 +168,21 @@ namespace CoopPlay
             finally { Switching = false; }
         }
 
-        static bool Panel(CrewView view) => view >= CrewView.Modifications && view <= CrewView.Drones;
+        static bool Panel(CrewView view) => view == CrewView.Trading ||
+            view >= CrewView.Modifications && view <= CrewView.Drones;
+
+        static readonly AccessTools.FieldRef<DialogUI, bool> closing =
+            AccessTools.FieldRefAccess<DialogUI, bool>("hasResult");
 
         internal static void Dismiss()
         {
-            if (DialogUI.Instance != null && DialogUI.Instance.IsShowing) DialogUI.Instance.CloseDialog();
+            // CloseDialog starts a 50 ms timer. Restarting it on every map
+            // snapshot can keep an advisory open indefinitely during boarding.
+            if (Dialogs.Visible && !closing(DialogUI.Instance)) DialogUI.Instance.CloseDialog();
+            if (Manual.IsVisible) Manual.IsVisible = false;
             if (ObjectivesUI.Instance != null && ObjectivesUI.Instance.IsShowing) ObjectivesUI.Instance.Hide();
+            if (TradeUI.Instance != null && TradeUI.Instance.IsShowing)
+                GalaxyMapManager.Instance.CloseTradingPostButtonPressed();
             if (ModificationUI.Instance != null && ModificationUI.Instance.IsShowing)
             {
                 ModificationUI.Instance.QueueContainer.modList.Clear(false);
@@ -165,7 +199,8 @@ namespace CoopPlay
         {
             var view = Current;
             if (!Panel(view) && view != CrewView.Boarding) return;
-            if (view == CrewView.Modifications) FleetFocus.RefreshMods(ModificationUI.Instance, editor == game.Slot);
+            if (view == CrewView.Trading) FleetFocus.RefreshTrade();
+            else if (view == CrewView.Modifications) FleetFocus.RefreshMods(ModificationUI.Instance, editor == game.Slot);
             else if (view == CrewView.Ship) FleetFocus.RefreshShip(BoardingConfigShipUpgradeUi.Instance);
             else FleetFocus.RefreshDrones(BoardingConfigUi.Instance);
         }

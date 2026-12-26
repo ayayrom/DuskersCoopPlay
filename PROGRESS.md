@@ -1,8 +1,82 @@
 # CoopPlay — Multiplayer Progression Checklist
 
-### Development build (protocol 28)
+### Development build (protocol 29)
 
-Use CoopPlay 0.17.3 with DuskersAPI 1.2.2 and its matching profile patcher on every PC. Protocol 27 and earlier clients cannot join.
+Use CoopPlay 0.17.4 with DuskersAPI 1.2.2 and its matching profile patcher on every PC. Protocol 28 and earlier clients cannot join.
+
+- A guest who misses extraction and travel can rejoin at the new dock, apply the host's fleet and board the next ship.
+- A full update during a mission keeps the boarding checkpoint for host recovery and clears the guest's pending fleet update.
+- The host can reset the campaign from the map or a mission. Guests rebuild the affected map even when the dock ID stays the same. A player who misses a universe change and a subsequent player reset uses the new seed when reconnecting or following a new host.
+- The same map locations have the same keyboard shortcuts on each PC. Ship range and equipment indicators update when the fleet changes, including after loading a save with a Quarantine Bypass.
+- Guests can preview an unopened system during a full update. Previewing keeps the crew at its actual dock and leaves ship numbering and enemy rolls to the host. The first shared view replaces the guest's temporary ship numbers.
+- A guest who loads the first map slowly records the opening log once. An open advisory on a guest's map no longer holds up boarding.
+- The host controls difficulty from the pause menu. A fresh guest receives the current universe's generation settings before building its map. Later menu changes and the preference for the next universe survive a host change.
+- Top Campaigns keeps the earlier ships and the records from the start of the run. The game processes tied records in campaign number order on every PC. The crew shares Super-Predator scans, scavenger log progress and story targets in unexplored galaxies. Only the host's scans advance the objective.
+- Following the host opens the trading post. Guests can inspect the prices, stock and cargo while the host trades. Restocking keeps the guest's selection and updates the item and fuel lists.
+- Reopening a campaign restores the last dock, renamed ships, explored chart and long-range scanner coverage. Returning through a gate restores earlier systems, equipment wear and trading stock, including empty fuel reserves.
+- Loading an older campaign restores its original ship records even for systems nobody has opened. It keeps the previous ship's mounts and the charges, modifications and condition of spare drone upgrades.
+- Constellation names, ordering and galaxy membership survive a gate crossing, save reload and host transfer. Guests can browse the groups. The host can rename them.
+- Drone camera and ship schematic failures remain repairable after the picture returns. Intermittent static follows the affected camera, including when different crew members view different drones.
+- Only the host rolls wear on the long-range scanner. The host sees the game's warning dialog and guests get a crew notice. A failed scanner moves to cargo for everyone.
+- Commandeering transfers equipment, ship capacities, infestation data and the video failure schedule. Both hulls retain their generation seeds, mission assignments and difficulty settings on reload. The crew shares the before and after manifests in `Takeover.Last`.
+- A second exchange preserves wear on each individual mount, even when the first ship's empty slots share a number. Exchanging ships in different systems keeps each map selection in the right system. If the host changes during extraction, the replacement ship still owns its upgrades in the save.
+- A takeover in a pre-0.15 scripted opening preserves the acquired ship, the abandoned hull's place in the opening sequence and the corresponding ship layouts on reload.
+- The crew's mission clock stops during the host's Fleet Full warning. Declining keeps the original ship, equipment and scrap intact. The host can review the takeover again or extract normally.
+- If the host changes during an approved takeover, the successor finishes the equipment transfer and publishes the transfer report once. Cargo and installed mod upgrades keep their assignments when the crew reopens the save.
+- The mission timer stops at the host's extraction time for the debrief and the return to the map. The campaign snapshot restores DuskersAPI flight history and the latest debrief after a missed trip. Drone notes stay in each local profile.
+- The chart distinguishes visiting a system from viewing it. It retains starter-system protections without copying procedural ships into the tutorial save. Previously visited ships keep their saved equipment, slot wear and video failure schedules when a new host reopens the campaign. Orbit lines use the shared seed even when players browse the map in a different order.
+- The native automatic control indicator follows the host in both drone panels. Moving drones keep their thrust and turning indicators between updates. Movement, tow and equipment sounds follow the local camera. The last schematic engine sound plays to completion.
+- Watching a drone as it is lost or recovered by the Collector no longer disconnects the observer. Recovered wrecks keep their model, call sign, engine and camera settings through changes of host.
+- The Collector handles an airlock ejection and a hull puncture separately. Crew and wrecks keep their identities after reopening the save. The mission report includes recovered probes and each physical item earns at most one credit.
+- If the host changes during an ordinary extraction, the derelict keeps its installed modules. The upgrade in the room, its mount and the saved inventory keep the same identity through landing and reload.
+- During a host change, rooms in the closing scene stop simulating before the next mission loads. A breached room can no longer eject a rescued drone a second time.
+- The debrief preserves the ship's schematic repair history and the ship and drone video clocks at extraction. Reading the report for longer on one PC no longer shifts the next signal failure.
+- Restoring a generator preserves motor speed. Changing the supplying drone moves the sound to the new source. Destroying the inlet silences it.
+- Shared mission cues cover terminal access, pickup, teleportation, redocking, impacts, gunfire, detonations and radiation warnings. Pressure and radiation indicators follow the actual warning phases.
+- The crew shares terminal command discovery, transporter signal changes and retries, weapon and stealth status, damage indicators and upgrade wear thresholds.
+- A shield at zero health stays depleted until it recharges. Damage flashes on drones, doors and deployed equipment retain their progress through a pause or reconnect.
+- A second drone discovering the same corridor during its first flash no longer permanently darkens the schematic. The new airlock's label and border reflect the corridor's power after redocking.
+- Door labels keep their power state after discovery and camera changes. Reopening a door starts its sound from the beginning. Simultaneous detection sounds can finish independently in drone and schematic views.
+- A visited corridor gains a solid schematic outline for everyone. Approaching a mapped doorway triggers its discovery flash. Restoring a discovery after the five-second window keeps the outline without replaying the flash. A scan can reveal the drone camera markers before anyone passes through the doorway.
+- Overloading a power inlet updates its material, sound and power state on every machine.
+- Discovery can finish while a terminal powers up. Its icon keeps the new state. Hidden rooms and towed ship upgrades use the local camera for their 3D models.
+- A host transfer restores authorized follow-up orders, knockback, enemy targeting history and patrol bots' memory of lures. A change of pilot still invalidates the previous pilot's commands.
+- A transfer during redocking preserves the ship's orientation, bay, drones, enemies, dropped items and ship hardware, including the return to the original airlock.
+- Removing a swarm member preserves the group's remaining members and sound source. Removing local enemies during synchronization leaves kill statistics unchanged.
+- Companion behavior, sounds and remembered targets follow the crew across host transfers. Campaign progress includes visits to ships, systems and universes, companion rescues and losses.
+- A collector can reach overlapping scrap after pumping. Steering away, stopping or losing the drone clears interrupted work. Drones approach a door from the room side before prying it open.
+- A drone can approach and tow a named ship upgrade from across the room, including when the host changes during the approach.
+
+#### Repeating the synchronization checks
+
+The integration runner launches separate game processes with isolated profiles. Use `--four` for four players. Add `--test-relay` to exercise private lobby behavior with the local relay simulator. The `--impaired` test uses a LAN proxy and runs separately.
+
+| Scenario | What to compare |
+| --- | --- |
+| `--catchup` | Let the guest miss extraction and travel. Compare the timer, flight history, local notes, crew, resources and destination before boarding the next ship. |
+| `--travel`, `--transfers` | Preview an unopened system privately, resync, return home, then keep the preview open while the host views it too. Compare the dock, ship numbers and route. Change hosts with the next host in a private preview and check the campaign before boarding. |
+| `--map-reset` | Compare map shortcuts, orbit positions and range indicators. Reset the campaign, reconnect a guest who missed two resets, reopen the hosted save, then reset from a mission and board with a guest advisory open. |
+| `--route-resume` | Visit three systems and reopen the save with a fresh guest. Compare ship numbers, names, visits, shortcuts, video schedules and scanner coverage. Force scanner damage and failure, check that each guest receives both warnings once and compare the broken scanner in cargo. |
+| `--gate-resume` | Name a system, cross a stargate, rename the constellation, reload with a fresh guest and return. Compare the member galaxies and the trading post, where available. Use `--test-relay` to change hosts before the return. |
+| `--trade` | Buy and sell fuel and upgrades, check the guest's selection and test host-only purchasing through both the menu and the API. Compare stock and balances after reopening. |
+| `--difficulty` | Check the pause menu, start an easier universe and open a story target as a guest and as host. Compare two tied campaigns after a guest receives them in reverse order. Reload with a new guest. Compare story targets across all galaxies, the Top Campaigns report and changes to the rules during a mission. Add `--test-relay` to change hosts during that mission. |
+| `--video-repair` | Watch different drone cameras during static. Trigger both drone and schematic signal loss, recover the pictures, then have a guest repair each after extraction. Compare scrap, repair availability and the next failure times. |
+| `--takeover-opening` | Exchange the first scripted derelict. Compare the current opening and the original reset copy after a LAN reload or a missed swap using `--test-relay`. |
+| `--takeover` | Cancel the review, confirm a second attempt and compare the exchanged hulls, stored equipment owners, cargo and debrief. Reopen the save on LAN or transfer the host with `--test-relay`. |
+| `--takeover-late` | Disconnect through the swap. On LAN, change the guest's wear on one abandoned mount, fly to a second derelict, repeat the swap and reopen the save. Add `--four` to switch systems, trigger a scanner warning during travel and check both map selections. On the simulated relay, change hosts before the guest disconnects. |
+| `--takeover-full`, `--takeover-cancel` | Check both clocks during Fleet Full. Decline, inspect the old ship, then retry the swap or extract. Compare the fleet and each player's transfer record. Use `--takeover-full --test-relay` to transfer ownership during the mission and again during extraction. |
+| `--collector`, `--collector-breach` | Watch a guest's drone as it leaves through an airlock or a puncture with a wreck and two scrap. Force only the recovery roll. Retry the claim and compare supplies, drone identities and the reopened LAN save. The airlock run includes a probe, lure, stun charge, mine and trap. Add `--test-relay` to transfer ownership before recovery and during extraction. |
+| Two-player relay reloads | With `--test-relay`, the takeover, Fleet Full takeover and both Collector tests reopen the save after the second host transfer returns it to the original PC. |
+| `--recovery` | Damage the local copy of a drone, trigger an automatic repair, run `coop sync` and reconnect. Check for any pending update from boarding. |
+| `--overload` | Check power before the guest's order. Confirm the loss of one charge, the destruction of the damaged inlet and the loss of room power on both machines. |
+| `--terminal`, `--motion`, `--equipment` | Check automatic control markers, engine sounds, upgrade loops and simultaneous item detections from different cameras. |
+| `--world` | Check doorway markers, both outline panels and label colors in both cameras. Compare power, damage, pressure, salvage and interrupted gathering. Restore an old corridor discovery and check for a spurious flash. |
+| `--gather-approach`, `--gather-pump` | Transfer ownership during the approach or pumping. During the approach, a second drone must finish towing the requested module without another order. |
+| `--combat --test-relay`, `--migration` | Hold a guest update during combat. Check attack targets, swarm membership, projectiles, commands and a stopped drone's heading after a transfer. |
+| `--security`, `--redock` | Compare door and corridor power at the new airlock. Transfer control during arrival and compare the bay and its contents at the new airlock and on return. The default redocking seed is 32711. |
+| `--campaign`, `--resume`, `--ending` | Compare mission reports, campaign statistics, equipment, the reopened save and each player's return to solo play. |
+
+### Previous changes through 0.17.3 (protocol 28)
 
 - New campaigns use the host's previous co-op upgrade discoveries and first uses, including completed runs. Duskers chooses the starting equipment. The crew shares this progress through host transfers.
 - New campaigns start with procedural ships. Saved games retain their seed and opening type. Session profiles use the installed game version for ship generation and the crew shares ship scrap limits.

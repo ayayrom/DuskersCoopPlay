@@ -1,6 +1,6 @@
 # Duskers 1.205 command and upgrade coverage
 
-The development build uses protocol 28 and requires DuskersAPI 1.2.2 or newer. The
+The development build uses protocol 29 and requires DuskersAPI 1.2.2 or newer. The
 command coverage below identifies the builds on which it was recorded.
 
 The crew panel appears on the left of the system, galaxy and universe maps and below the ship specs during boarding. It shows each operator's screen. The arrow marks you and [H] marks the host.
@@ -9,9 +9,21 @@ Each seat has a color that stays with it through host changes. Map pins show the
 
 On the mission schematic, the colored name beside a drone identifies its pilot and moves with the icon at each native refresh. Spectators and queued operators get the marker when they take control. The seat colors are pink, lemon yellow, violet and mint.
 
-When a drone touches a wall, everyone sees the same explored segments in the schematic and drone views.
+An asterisk on a drone's name means it is under automatic control. The asterisk can remain after arrival until you steer manually. Each player's camera determines which movement, equipment and warning sounds they hear.
+
+When a drone touches a wall, everyone sees the same explored segments in the schematic and drone views. Approaching a doorway changes its dotted outline to a solid one for the whole crew.
 
 On the map, press F to follow the host or stop following. Closing a configuration window opened by Follow Host returns you to independent browsing.
+
+When browsing independently, you can preview a scanned system without moving the crew's ship. The numbers on a guest's preview are provisional until the host opens that system.
+
+The host names constellations and records Super-Predator scans. Guests can browse systems independently without advancing the objective. Constellation names and their member galaxies survive a gate jump and a change of host.
+
+When you follow the host into a trading post, you can browse its stock while the host buys and sells. Both sides of a trade update together. The crew keeps the post’s remaining fuel and equipment after a reload, a gate jump or a change of host.
+
+The host sets difficulty in the pause menu under Options. New guests use the campaign’s rules, including current upgrade wear, environmental hazards and soft resets. The Easy First Galaxy setting takes effect on a new universe. Changing it leaves the current universe intact.
+
+After a signal failure, the repair stays available even when the picture returns. The crew can spend seven scrap to repair a drone camera or twenty to repair the ship’s schematic. A successful repair updates the shared balance and removes that repair from everyone’s menu.
 
 Hosts can press F6 on the map to check seats, screens and ping. Press O to close or reopen the lobby, or Esc to go back. Select a bracketed seat number to remove a guest or release a reservation. The confirmation defaults to No.
 
@@ -22,6 +34,8 @@ If a guest is still reading the opening briefing, the host can repeat the same m
 You can steer with the arrow keys while typing a mission command. Switching to the schematic holds your drone for 1.5 seconds. Return to the same drone within that time to keep control. Switching directly to another drone releases the first one immediately. Only queued pilots see a control acquisition message.
 
 Use `gather` over visible scrap in an open doorway. In a corridor, `gather all` uses the same pickup behavior and collects overlapping piles. In a room it still searches the room and collects fuel and scrap.
+
+Steering on the way to a pump cancels the approach and its queued follow-ups. Once pumping starts, use `stop 1` to interrupt drone 1. Fuel already collected stays aboard the drone. The pump remains available if fuel is left.
 
 Type `alias` in a mission to edit your local shortcuts. When a co-op campaign has no `alias.txt`, CoopPlay imports your vanilla and modded aliases. If names overlap, custom modded aliases take priority, followed by vanilla aliases and then unchanged modded defaults. Edits stay in your local campaign folder. Resuming keeps that file intact.
 
@@ -48,7 +62,7 @@ The world probe checks command routing on both players against all 38 groups in 
 | sensor, lure, probe, mine, trap, stun | Supports explicit `drop`, pickup by type and `trap boom`. In schematic view, unnumbered `trap boom` targets trap carriers subject to pilot permissions. | Equipment deployed six, recovered five and detonated a replacement trap. Native sensor retrieval always refuses |
 | repair | One eligible item is repaired directly. Multiple items produce a list. A repair ID selects one, and `repair all` checks available charges. | Legacy fixture listed two damaged upgrades, repaired one by ID and the remaining one with all |
 | teleport, pry | Shared room or adjacent door | Abilities teleport and Security pry |
-| tow | Shared target drone, wreck name or equipment ID, off to release | Terminal drone tow and Security loose equipment tow |
+| tow | Use a drone number, wreck name or the full equipment ID, including spaces. For example, `tow 3 Remote Power_2` drives drone 3 to the module and attaches it. Use `tow 3 off` to release it. | Terminal drone tow, Security equipment tow and Gather Approach host transfer |
 | swap, loot | Use `swap` from drone view to open the local window, or supply upgrade names and an optional target. Guest selections send numbered slots for host validation. Loot accepts a salvage item name. | Terminal transfers, Aliases guest panel exchange and named reversal |
 | destruct | Shared drone and optional t1 through t60. Defaults to three seconds. Confirm before arming. Repeat while armed to cancel immediately. | Abilities compared arming, cancellation and a separate host detonation with matching casualties |
 | remote, power | Shared inlet room and optional on/off. Omit the room to list inlets | Abilities listing and on/off |
@@ -57,15 +71,17 @@ The world probe checks command routing on both players against all 38 groups in 
 | cannon, overload, solder (also soder) | Shared confirmed room or door | Systems cannon hit and denied home shot, Overload and Solder |
 | decontaminate | Shared contaminated room | Decontaminate waited for matching cleanup |
 | coop routes, coop hazards | Local reports from shared state | Terminal compared the destination and final waypoint. Hazards compared warnings and a corrupted close after reconnect |
-| exit, commandeer | Host extraction and takeover | Campaign tests |
-| run, restart_same | Host native execution. Guests leave the discarded mission and apply the host's new map and fleet on reset. | Registry |
+| exit, commandeer | The host confirms extraction or a ship takeover. The mission clock stops for the crew during the Fleet Full warning. Declining keeps the original ship and allows a retry. The crew shares the report, hulls and cargo. | Campaign, Collector, Collector Breach, Takeover, Takeover Late, Takeover Full and Takeover Cancel |
+| run, restart_same | Host native execution. Guests leave the discarded mission and apply the host's new map and fleet on reset. | Registry, mission restart and campaign reset |
 | speedboost | Passive drone upgrade, speed travels with drone state. Native command stays host-only | Registry |
 | list | Local inventory and inspection | Registry |
 | areasensorall, powerall, scanall, pa, sa, nr, tree, reloadalias, wtf, breakrooms, listall, radiate, killdoor, dbf, brute, swarm, bot, slime, static, show, hide, discard, drop, die, breakall, damage, breakshield | Host-only native developer commands | Registry and private damage rejection |
 
-Ship Surveyor and Quarantine Bypass apply during discovery and boarding. Long Range Scanner affects the campaign chart. Collector recovery belongs to the host. These four passive systems have no dedicated terminal verb. The stock test installation lacks native definitions for Repair and SwarmTurret despite their command registrations. The isolated `--legacy` probe temporarily adds definitions based on Scanner and Brute Turret to exercise the game's Repair and Swarm Turret classes. These definitions exist only in the test process. The other seven ship systems appear in the table. The installed fleet, charge counts, wear, power routes, receiver availability, jump timers, targets and resulting world state travel separately from command messages.
+Ship Surveyor and Quarantine Bypass apply during discovery and boarding. Long Range Scanner affects the campaign chart. The host rolls for Collector recovery after an airlock ejection or a hull breach. Recovered drones, scrap, probes and deployed equipment stay with the crew through a host change. Repeating `exit` after a warning credits each item once. These four passive systems have no dedicated terminal verb.
 
-During a private lobby host change, the new host resumes the last mission update it applied. This includes routes, approach targets, tow links, gathering progress, deployed devices, shots in flight and manual pauses. Pilots and their queues return for available drones. If the pilot left, the next connected player in line takes control. Check `coop pilots` after a transfer.
+The stock test installation lacks native definitions for Repair and SwarmTurret despite their command registrations. The isolated `--legacy` probe temporarily adds definitions based on Scanner and Brute Turret to exercise the game's Repair and Swarm Turret classes. These definitions exist only in the test process. The other seven ship systems appear in the table. The installed fleet, charge counts, wear, power routes, receiver availability, jump timers, targets and resulting world state travel separately from command messages.
+
+During a private lobby host change, the new host resumes the last mission update it applied. This includes routes, approach targets, tow links, gathering progress, deployed devices, shots in flight and manual pauses. Accepted follow-up orders stay with the drone while the issuing player remains connected and authorized. If the pilot left, the next connected player in line takes control. Check `coop pilots` after a transfer.
 
 Check the recovered state before reissuing a command that was still in transit. CoopPlay avoids automatically repeating an action that may already have spent a charge. Online fleet edits stay pending until the other lobby members have received a recovery checkpoint containing the change.
 

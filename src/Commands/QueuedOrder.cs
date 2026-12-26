@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.IO;
 using DuskersAPI;
 using HarmonyLib;
 
@@ -47,15 +48,103 @@ namespace CoopPlay
 
         static bool Gathering(Drone drone) => drone.isPumpingFuel || drone.isGatheringLoot;
 
+        [HarmonyPatch(typeof(Drone), nameof(Drone.Kill), typeof(bool), typeof(bool))]
+        internal static class Disabled
+        {
+            static void Prefix(Drone __instance)
+            {
+                if (NativePiloting.Game?.Hosting != true || Authority.Replica || __instance.IsDead) return;
+                if (!Gathering(__instance) && !busy(__instance)) return;
+                EquipmentState.CancelGathering(__instance);
+                if (__instance.brain != null) __instance.StopPriorNavigation();
+            }
+        }
+
+        // Only a promoted host rebuilds this queue. Never serialize alias text,
+        // unsubmitted input, another mod's commands or the host's lease objects.
+        internal struct Pending
+        {
+            internal int Slot;
+            internal PilotInput Input;
+        }
+
+        bool Authorized(Session current) => current != null && current == game && game.Players[slot] != null &&
+            input.Ship == game.Ship && input.Epoch == game.Epoch &&
+            game.Pilots.PermitsOrder(slot, input.OrderDrone, input.OrderRevision, input.OrderLease) &&
+            (!input.HasDroneTarget || game.Pilots.PermitsOrder(slot, input.Target, input.TargetRevision, input.TargetLease));
+
+        internal static void Write(BinaryWriter w, Drone drone)
+        {
+            var orders = queue(drone);
+            var current = NativePiloting.Game;
+            int count = 0;
+            foreach (var command in orders)
+                if (command is QueuedOrder order && order.Authorized(current)) count++;
+            w.Size(count, PilotInput.MaxOrders);
+            if (count == 0) return;
+            foreach (var command in orders)
+            {
+                if (!(command is QueuedOrder order) || !order.Authorized(current)) continue;
+                var next = order.input;
+                // A pilot may have legitimately switched views since submission.
+                next.OrderRevision = current.Pilots.Revision(next.OrderDrone);
+                if (next.HasDroneTarget) next.TargetRevision = current.Pilots.Revision(next.Target);
+                w.Write((byte)order.slot);
+                next.WriteOrder(w);
+            }
+        }
+
+        internal static Pending[] Read(BinaryReader r, int number)
+        {
+            int count = r.Size(PilotInput.MaxOrders);
+            if (count == 0) return null;
+            var pending = new Pending[count];
+            for (int i = 0; i < count; i++)
+            {
+                int owner = r.ReadByte();
+                var next = PilotInput.ReadOrder(r, default);
+                if (owner >= PilotTable.Slots || !next.NeedsDrone || !next.Chained || next.OrderDrone != number)
+                    throw new InvalidDataException("Invalid queued drone order.");
+                pending[i] = new Pending { Slot = owner, Input = next };
+            }
+            return pending;
+        }
+
+        internal static void Resume(Session game, Pending[] pending)
+        {
+            if (pending == null) return;
+            foreach (var order in pending)
+            {
+                var next = order.Input;
+                if (next.HasDroneTarget && OrderSyntax.Find(next.Target) == null) continue;
+                if (game.Players[order.Slot] == null || !game.Pilots.Reauthorize(order.Slot, ref next, game.Available)) continue;
+                next.Ship = game.Ship;
+                next.Epoch = game.Epoch;
+                // Defer only if the preceding movement or gather was restored.
+                // Never run an order directly during recovery.
+                Defer(game, order.Slot, next);
+            }
+        }
+
         // Vanilla clears its movement flag at the pump and at each pile.
         // Let the gatherer finish the whole job before releasing follow-ups.
         [HarmonyPatch(typeof(GathererUpgrade), nameof(GathererUpgrade.Update))]
         internal static class GatherFinished
         {
-            static void Prefix(GathererUpgrade __instance, out bool __state)
+            static void Prefix(GathererUpgrade __instance, bool ___isNavigatingToFuelPump, out bool __state)
             {
-                __state = NativePiloting.Game?.Hosting == true && __instance.drone != null &&
-                    Gathering(__instance.drone);
+                var drone = __instance.drone;
+                __state = false;
+                if (NativePiloting.Game?.Hosting != true || Authority.Replica || drone == null) return;
+                // Steering, timing out or starting another route leaves the
+                // pump approach flag set. The native gatherer then waits forever.
+                if (___isNavigatingToFuelPump && !drone.isPumpingFuel && drone.brain?.CurrentState != "MoveAndExecuteCommand")
+                {
+                    EquipmentState.CancelGathering(drone);
+                    if (drone.IsUnderPlayerControl && busy(drone)) drone.StopPriorNavigation();
+                    return;
+                }
+                __state = Gathering(drone);
             }
 
             static void Postfix(GathererUpgrade __instance, bool __state)

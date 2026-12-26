@@ -10,7 +10,7 @@ namespace CoopPlay
         internal WorldFrame World;
         internal Departure Result;
         MissionLoadout loadout;
-        CampaignJournal journal;
+        MissionMemory memory;
 
         internal static byte[] Capture(bool takeover)
         {
@@ -18,8 +18,11 @@ namespace CoopPlay
             using (var w = new BinaryWriter(stream))
             {
                 WorldFrame.Write(w, GameSync.Active.Drops, false, departing: true);
-                CampaignJournal.WriteMission(w);
-                MissionLoadout.Write(w, takeover || Departure.HullChanged);
+                // A successor rebuilds the mission from boarding. Restore
+                // the derelict behind the room's upgrade objects as well.
+                // On takeover MissionLoadout already owns the exchanged hull.
+                MissionMemory.Write(w, !takeover);
+                MissionLoadout.Write(w, takeover);
                 if (stream.Length > Protocol.MaxExitData) throw new InvalidDataException("Exit manifest too large.");
                 return stream.ToArray();
             }
@@ -34,8 +37,8 @@ namespace CoopPlay
                     world.SystemId != exit.SystemId || world.Galaxy != exit.Galaxy)
                     throw new InvalidDataException("Invalid exit location.");
                 var state = new ExitManifest { Data = data, World = world, Result = exit.Results,
-                    journal = CampaignJournal.ReadMission(r), loadout = MissionLoadout.Read(r) };
-                if (r.BaseStream.Position != data.Length || exit.Results.Takeover && !state.loadout.HasTarget)
+                    memory = MissionMemory.Read(r, !exit.Results.Takeover), loadout = MissionLoadout.Read(r) };
+                if (r.BaseStream.Position != data.Length || exit.Results.Takeover != state.loadout.HasTarget)
                     throw new InvalidDataException("Inconsistent exit manifest.");
                 return state;
             }
@@ -44,7 +47,8 @@ namespace CoopPlay
         internal void Apply()
         {
             loadout.Apply();
-            journal.ApplyMission();
+            memory.Apply();
+            World.Hazards.Apply();
             World.Equipment.Apply();
             Result.Follow(Data);
         }

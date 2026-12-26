@@ -18,21 +18,30 @@ namespace CoopPlay
             public DropItemType Type;
             public ModificationStorageIdEnum Mods;
             public Vector3 Position;
-            public float Angle, Health, TriggerTime;
+            public float Angle, Health, TriggerTime, FlashTime;
             internal ProbeFrame Probe;
+            internal BlinkFrame Damage;
             public bool Connected, Active, Detected, Tripped, Armed, Attacked;
         }
 
         readonly Dictionary<DropableItem, int> ids = new Dictionary<DropableItem, int>();
         readonly Dictionary<int, DropableItem> replicas = new Dictionary<int, DropableItem>();
+        static readonly AccessTools.FieldRef<Drone, DroneItemDropper> dropper =
+            AccessTools.FieldRefAccess<Drone, DroneItemDropper>("itemDropper");
         readonly HashSet<int> present = new HashSet<int>();
         readonly List<int> removed = new List<int>();
         static readonly FieldInfo detected = AccessTools.Field(typeof(SensorItem), "enemiesDetected");
+        static readonly AccessTools.FieldRef<SensorItem, bool> attacked =
+            AccessTools.FieldRefAccess<SensorItem, bool>("hasBeenAttacked");
         static readonly FieldInfo rectangle = AccessTools.Field(typeof(SensorItem), "_sensorRectangle");
         static readonly MethodInfo show = AccessTools.Method(typeof(SensorItem), "SetActive");
         static readonly MethodInfo hide = AccessTools.Method(typeof(SensorItem), "SetInactive");
         static readonly FieldInfo mineTime = AccessTools.Field(typeof(ProximityMineItem), "timeSinceTripped");
         static readonly FieldInfo stunTime = AccessTools.Field(typeof(StunItem), "timeSinceTripped");
+        static readonly AccessTools.FieldRef<ProximityMineItem, float> mineFlash =
+            AccessTools.FieldRefAccess<ProximityMineItem, float>("timer");
+        static readonly AccessTools.FieldRef<StunItem, float> stunFlash =
+            AccessTools.FieldRefAccess<StunItem, float>("timer");
         static readonly FieldInfo active = AccessTools.Field(typeof(DropableItem), "_isActive");
         static readonly MethodInfo killLines = AccessTools.Method(typeof(SensorItem), "KillSensorExtras");
         static readonly FieldInfo overlay = AccessTools.Field(typeof(DropableItem), "droneUIObject");
@@ -56,6 +65,12 @@ namespace CoopPlay
         }
 
         internal DropableItem Find(int id) => replicas.TryGetValue(id, out var item) ? item : null;
+
+        internal void Render()
+        {
+            foreach (var item in replicas.Values)
+                if (item is ProbeItem probe && Live(probe)) ProbeFrame.Render(probe);
+        }
 
         internal int Identify(DropableItem item)
         {
@@ -110,9 +125,19 @@ namespace CoopPlay
                 w.Write(item is SensorItem && (bool)detected.GetValue(item));
                 w.Write(item is StunItem stun ? stun.IsTripped : item is ProximityMineItem mine && mine.IsTripped);
                 w.Write(item is StunItem bomb ? bomb.IsArmed : item is ProximityMineItem charge && charge.IsArmed);
-                if (item is StunItem) w.Write((float)stunTime.GetValue(item));
-                if (item is ProximityMineItem) w.Write((float)mineTime.GetValue(item));
+                if (item is StunItem pulse)
+                {
+                    w.Write((float)stunTime.GetValue(item));
+                    w.Write(stunFlash(pulse));
+                }
+                if (item is ProximityMineItem proximity)
+                {
+                    w.Write((float)mineTime.GetValue(item));
+                    w.Write(mineFlash(proximity));
+                }
                 if (item is LureItem lure) w.Write(lure.hasBeenAttacked);
+                if (item is SensorItem sensor) w.Write(attacked(sensor));
+                DropFlash.Write(w, item);
                 if (item is ProbeItem probe) ProbeFrame.Write(w, probe);
             }
         }
@@ -132,8 +157,13 @@ namespace CoopPlay
                 if (state.Type == DropItemType.None || state.Type == DropItemType.Loot)
                     throw new InvalidDataException("Unsupported deployed device.");
                 if (state.Type == DropItemType.StunBomb || state.Type == DropItemType.ProximityMine)
+                {
                     state.TriggerTime = r.Real(0, 1);
-                if (state.Type == DropItemType.Lure) state.Attacked = r.ReadBoolean();
+                    state.FlashTime = r.Real(0, 1);
+                }
+                if (state.Type == DropItemType.Lure || state.Type == DropItemType.Sensor) state.Attacked = r.ReadBoolean();
+                if (state.Type == DropItemType.Lure || state.Type == DropItemType.Sensor || state.Type == DropItemType.Probe)
+                    state.Damage.Read(r, state.Type == DropItemType.Probe ? 4 : 2);
                 if (state.Type == DropItemType.Probe) state.Probe = ProbeFrame.Read(r);
                 items[i] = state;
             }
@@ -170,8 +200,10 @@ namespace CoopPlay
             {
                 // The original drone may have been lost before a reconnect.
                 var drone = source ?? DroneManager.Instance.dronesList.Find(d => d != null);
-                if (drone == null || room == null && state.Type == DropItemType.Sensor) return;
-                item = drone.Drop(state.Type, gear, state.Position, room);
+                if (drone == null || dropper(drone) == null || room == null && state.Type == DropItemType.Sensor) return;
+                // Drone.Drop rolls and plays a live deployment cue. Rebuilding
+                // the device list on reconnect must be silent.
+                item = dropper(drone).Drop(state.Type, gear, state.Position, room);
                 if (item == null) throw new InvalidDataException("Cannot restore deployed device.");
                 replicas.Add(state.Id, item);
             }
@@ -200,6 +232,7 @@ namespace CoopPlay
             }
             if (item is SensorItem sensor)
             {
+                attacked(sensor) = state.Attacked;
                 if (item.IsActive != state.Active && (GameObject)rectangle.GetValue(sensor) != null)
                 {
                     sensor.GetComponent<Renderer>().material = state.Detected ? sensor.detectMtl : sensor.scanMtl;
@@ -210,19 +243,33 @@ namespace CoopPlay
             else if (item.IsActive != state.Active) active.SetValue(item, state.Active);
             if (item is LureItem lure && lure.hasBeenAttacked != state.Attacked)
                 Authority.Set(lure, "hasBeenAttacked", state.Attacked);
+            DropFlash.Apply(state.Damage, item);
             if (item is ProbeItem scout) state.Probe.Apply(scout);
             if (item is ProximityMineItem mine)
             {
                 mineTime.SetValue(mine, state.TriggerTime);
+                mineFlash(mine) = state.FlashTime;
+                Flash(mine, state.FlashTime, mine.normalMtl, mine.detonatedMtl);
                 mine.IsTripped = state.Tripped;
                 if (mine.IsArmed != state.Armed) Authority.Set(mine, "IsArmed", state.Armed);
             }
             if (item is StunItem stun)
             {
                 stunTime.SetValue(stun, state.TriggerTime);
+                stunFlash(stun) = state.FlashTime;
+                Flash(stun, state.FlashTime, stun.normalMtl, stun.detonatedMtl);
                 stun.IsTripped = state.Tripped;
                 if (stun.IsArmed != state.Armed) Authority.Set(stun, "IsArmed", state.Armed);
             }
+        }
+
+        // The one-second indicator cycle is independent of the arming delay.
+        // At zero the native light is still on its normal material.
+        static void Flash(DropableItem item, float time, Material normal, Material bright)
+        {
+            var renderer = item.GetComponent<Renderer>();
+            var material = time > 0 && time < 0.5f ? bright : normal;
+            if (renderer != null && renderer.sharedMaterial != material) renderer.sharedMaterial = material;
         }
 
         static void Remove(DropableItem item)

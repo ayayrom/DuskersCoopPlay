@@ -20,13 +20,102 @@ namespace CoopPlay
         {
             mod.Patch(typeof(CrewNavigation.BoardingWindow));
             mod.Patch(typeof(CrewNavigation.ReturnToLoadout));
+            mod.Patch(typeof(CrewNavigation.ManualVisibility));
+            mod.Patch(typeof(TradeStock.StoredOrder));
             mod.Patch(typeof(BoardConfirmation));
+            mod.Patch(typeof(OrbitLines));
+            mod.Patch(typeof(StoryScan));
+            SystemPreview.Install(mod);
+            mod.Patch(typeof(ScannerWear));
+            mod.Patch(typeof(Constellations.Load));
+            mod.Patch(typeof(Constellations.Edit));
+            MapDisplay.Install(mod);
             mod.Patch(typeof(FleetMenus.ExecuteKey));
             NativeActions.EditingFleet.Subscribe(mod, FleetMenus.Before);
+            Travel.Arrived.Subscribe(mod, plan =>
+            {
+                // A mod can select a reachable system before the map has
+                // scanned it. Animated travel then records zero at departure.
+                // The arrival scan has assigned the real ID by this point.
+                if (Game?.Hosting != true || Applying || !plan.IsSystemJump || plan.System.Id <= 0 ||
+                    GalaxySaveFile.GetLastEntryStarSystemPath() != 0) return;
+                var path = Maps.VisitHistory;
+                path[path.Length - 1] = plan.System.Id;
+                GalaxySaveFile.BeginBatch();
+                try { StarChart.SetPath(path); }
+                finally { GalaxySaveFile.EndBatch(); }
+            });
+            Trading.Requested.Subscribe(mod, request =>
+            {
+                if (!HostAction) request.Cancel("The host manages trading.");
+            });
             NativeActions.Navigating.Subscribe(mod, request =>
             {
                 if (!request.IsCancelled && !Allow(request)) request.Cancel("Waiting for host approval.");
             });
+        }
+
+        // A local scan, installation or jump can age the scanner and even
+        // move it to cargo. Only the host rolls the wear and answers the
+        // native dialog. Guests see the same warning through the fleet HUD.
+        [HarmonyPatch(typeof(Inventory), nameof(Inventory.AgeInventoryItems), new[] { typeof(int), typeof(bool) })]
+        static class ScannerWear
+        {
+            static bool Prefix() => Game == null || Game.Hosting && !GameSync.Rebuilding;
+
+            static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions) =>
+                Transpilers.MethodReplacer(instructions,
+                    AccessTools.Method(typeof(DialogUI), nameof(DialogUI.ShowDialog),
+                        new[] { typeof(string), typeof(string), typeof(DialogUI.Options) }),
+                    AccessTools.Method(typeof(ScannerWear), nameof(Warn)));
+
+            static void Warn(DialogUI dialog, string title, string message, DialogUI.Options options)
+            {
+                dialog.ShowDialog(title, message, options);
+                var game = Game;
+                if (game?.Hosting != true) return;
+                int host = game.HostSlot;
+                var notice = new WorldEvent(EventKind.FleetChange, slot: host,
+                    message: Protocol.Line(game.Players[host] + " reports " + message));
+                for (int i = 0; i < game.Players.Length; i++)
+                    if (i != host) game.Notify(i, notice);
+            }
+        }
+
+        // Opening a system can complete Super-Predator and enqueue a log.
+        // Guest browsing and replayed map transitions are local views only.
+        [HarmonyPatch(typeof(GalaxyMapManager), "ShowStarSystemView")]
+        static class StoryScan
+        {
+            static bool Active(string objective, string step) =>
+                (Game == null || Game.Hosting && !GameSync.Rebuilding) &&
+                ObjectiveManual.IsObjectiveStepActive(objective, step);
+
+            static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions) =>
+                Transpilers.MethodReplacer(instructions,
+                    AccessTools.Method(typeof(ObjectiveManual), nameof(ObjectiveManual.IsObjectiveStepActive)),
+                    AccessTools.Method(typeof(StoryScan), nameof(Active)));
+        }
+
+        // Star systems can be opened in a different order on each machine.
+        // Keep the native range and line styles, with a stable roll per ship.
+        [HarmonyPatch(typeof(DungeonNode), nameof(DungeonNode.IsVisible), MethodType.Setter)]
+        static class OrbitLines
+        {
+            static void Prefix(DungeonNode __instance, bool __0, ref float ___orbitRot, ref string ___orbitLineKey)
+            {
+                var info = __instance.Info;
+                if (!__0 || Game == null || info?.Parent == null) return;
+                var system = info.Parent;
+                // Reset draws the host's new map before its first network update.
+                int seed = Campaign.UniverseSeed;
+                system.OrbitLineRotation = new Random(seed ^ system.InternalId).Next(360);
+                // The orbit belongs to the berth, including when a returning
+                // guest discovers that the derelict has changed hands.
+                var random = new Random(seed ^ MapManifest.Origin(info));
+                ___orbitRot = system.OrbitLineRotation + (float)random.NextDouble() * 20 - 10;
+                ___orbitLineKey = "OrbitLines" + random.Next(1, 4);
+            }
         }
 
         // Keep the game's loadout checks and warning dialogs. On success vanilla

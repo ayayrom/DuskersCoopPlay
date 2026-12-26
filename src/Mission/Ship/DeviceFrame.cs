@@ -14,8 +14,10 @@ namespace CoopPlay
         Kind kind;
         int room, socket, propulsion, jump;
         int[] grid;
+        GeneratorSound motor;
         TerminalFeatures features;
-        bool dead, active, stunned, pumping;
+        bool dead, active, stunned;
+        Color fuelColor;
         Discovery discovery;
         float health, stun, angle, elapsed, next;
         int released;
@@ -27,10 +29,26 @@ namespace CoopPlay
         static readonly System.Reflection.FieldInfo direction = AccessTools.Field(typeof(DungeonDefense), "rotDirection");
         static readonly System.Reflection.FieldInfo flash = AccessTools.Field(typeof(DungeonDefense), "timer");
         TransporterShipUpgrade.ReceiverStrengthEnum strength;
+
+        internal static void WriteColor(BinaryWriter w, Color color)
+        {
+            w.Write(color.r);
+            w.Write(color.g);
+            w.Write(color.b);
+            w.Write(color.a);
+        }
+
+        internal static Color ReadColor(BinaryReader r) => new Color(r.Real(0, 1), r.Real(0, 1), r.Real(0, 1), r.Real(0, 1));
         static readonly System.Reflection.FieldInfo ventTimer = AccessTools.Field(typeof(SwamSpawnVent), "timer");
         static readonly System.Reflection.FieldInfo ventSpawn = AccessTools.Field(typeof(SwamSpawnVent), "timeAtNextSpawn");
         static readonly System.Reflection.FieldInfo ventCount = AccessTools.Field(typeof(SwamSpawnVent), "enemiesReleased");
         static readonly System.Reflection.MethodInfo showDead = AccessTools.Method(typeof(RoomItem), "SetDead");
+        static readonly AccessTools.FieldRef<RoomItem, Material> intact =
+            AccessTools.FieldRefAccess<RoomItem, Material>("baseMtl");
+        static readonly AccessTools.FieldRef<FuelAccess, Material> fuelMaterial =
+            AccessTools.FieldRefAccess<FuelAccess, Material>("fuelMat");
+        static readonly AccessTools.FieldRef<Room, TransporterShipUpgrade.ReceiverStrengthEnum> outline =
+            AccessTools.FieldRefAccess<Room, TransporterShipUpgrade.ReceiverStrengthEnum>("currentTransporterState");
 
         static Kind TypeOf(RoomItem item)
         {
@@ -84,6 +102,7 @@ namespace CoopPlay
                     if (item is DungeonPowerInlet inlet)
                     {
                         w.Write(inlet.powered);
+                        GeneratorSound.Write(w, inlet);
                         w.Size(inlet.rooms.Count, 256);
                         foreach (var connected in inlet.rooms) w.Write(Array.IndexOf(rooms, connected));
                     }
@@ -92,7 +111,7 @@ namespace CoopPlay
                         w.Write(pump.hasBeenAccessedAtLeastOnce);
                         w.Write(pump.countPropulsionFuel);
                         w.Write(pump.countJumpFuel);
-                        w.Write(pump.ActiveColor == Color.blue);
+                        WriteColor(w, pump.ActiveColor);
                     }
                     if (item is DungeonTerminal terminal)
                     {
@@ -155,13 +174,14 @@ namespace CoopPlay
                     device.released = r.Range(0, 20);
                     break;
                 case Kind.Inlet:
+                    device.motor = GeneratorSound.Read(r);
                     device.grid = new int[r.Size(256)];
                     for (int i = 0; i < device.grid.Length; i++) device.grid[i] = r.Range(-1, 255);
                     break;
                 case Kind.Pump:
                     device.propulsion = r.Range(0, 100000);
                     device.jump = r.Range(0, 100000);
-                    device.pumping = r.ReadBoolean();
+                    device.fuelColor = ReadColor(r);
                     break;
                 case Kind.Terminal: device.features = (TerminalFeatures)r.Range(0, 7); break;
                 case Kind.Defense:
@@ -184,7 +204,7 @@ namespace CoopPlay
             throw new InvalidDataException("Device layout differs from host in room " + room + ".");
         }
 
-        void Route(DungeonPowerInlet inlet)
+        void Route(DungeonPowerInlet inlet, DroneFrame[] crew)
         {
             var rooms = DungeonManager.Instance.rooms;
             bool changed = grid.Length != inlet.rooms.Count;
@@ -199,40 +219,60 @@ namespace CoopPlay
                 inlet.rooms.Clear();
                 foreach (int i in grid) if (i >= 0) inlet.rooms.Add(rooms[i]);
             }
-            if (inlet.powered == active) return;
-            if (active) inlet.PowerUp(null);
-            else EquipmentState.DisconnectInlet(inlet);
+            if (!active)
+            {
+                if (inlet.powered) EquipmentState.DisconnectInlet(inlet);
+                return;
+            }
+            // Remote power can give way to a drone between two snapshots
+            // without the listener ever seeing an unpowered inlet.
+            var supplier = EquipmentState.GeneratorAt(crew, socket);
+            if (inlet.powered)
+            {
+                if (EquipmentState.SuppliedBy(inlet, supplier)) return;
+                EquipmentState.DisconnectInlet(inlet);
+            }
+            // PowerUp creates the spatial audio source and handles its fade.
+            // The gear links are restored later, after room power is available.
+            inlet.PowerUp(supplier);
         }
 
-        public void Apply(bool powerPass)
+        public void Apply(bool powerPass, DroneFrame[] crew)
         {
             if (powerPass != (kind == Kind.Inlet)) return;
             var item = Find();
             discovery.Apply(item);
+            bool stunnedNow = false, damagedNow = false;
             if (item is ICombatTarget target)
             {
-                if (((IDamagableObject)item).CurrentHitPoints != health) Authority.Set(item, "CurrentHitPoints", health);
-                if (target.IsStunned != stunned) Authority.Set(item, "IsStunned", stunned);
+                var hp = (IDamagableObject)item;
+                if (hp.CurrentHitPoints != health)
+                {
+                    damagedNow = hp.CurrentHitPoints > health;
+                    Authority.Set(item, "CurrentHitPoints", health);
+                }
+                stunnedNow = target.IsStunned != stunned;
+                if (stunnedNow) Authority.Set(item, "IsStunned", stunned);
                 if (target.TimeStunned != stun) Authority.Set(item, "TimeStunned", stun);
             }
             bool changed = dead != item.IsDead;
             if (changed) Authority.Set(item, "IsDead", dead);
-            if (item is DungeonPowerInlet inlet) Route(inlet);
+            if (!dead && (changed || stunnedNow && !stunned)) MaterialFor(item, intact(item));
+            if (item is DungeonPowerInlet inlet)
+            {
+                Route(inlet, crew);
+                motor.Apply(inlet);
+            }
             if (item is FuelAccess pump)
             {
                 pump.hasBeenAccessedAtLeastOnce = active;
                 pump.countPropulsionFuel = propulsion;
                 pump.countJumpFuel = jump;
-                // BeginPumpFuel and EndPumpFuel update both overlays on the host.
-                // Guests only apply snapshots and never run those callbacks.
-                if (active && !dead && !stunned)
+                // A cancelled pump can be accessed and still have fuel left.
+                if (!dead && !stunned && pump.ActiveColor != fuelColor)
                 {
-                    var color = pumping ? Color.blue : pump.InactiveColor;
-                    if (pump.ActiveColor != color)
-                    {
-                        pump.ActiveColor = color;
-                        pump.SetActive();
-                    }
+                    pump.ActiveColor = fuelColor;
+                    pump.SetActive();
                 }
             }
             if (item is DungeonTerminal terminal)
@@ -255,7 +295,7 @@ namespace CoopPlay
                 direction.SetValue(defense, rotationSpeed);
                 flash.SetValue(defense, elapsed);
                 if (active && defense.Powered && !defense.IsStunned)
-                    defense.GetComponent<Renderer>().material = elapsed < 0.5f ? defense.disarmedMtl : defense.armedMtl;
+                    defense.GetComponent<Renderer>().material = elapsed > 0 && elapsed < 0.5f ? defense.disarmedMtl : defense.armedMtl;
                 var model = defense.droneViewModel.transform;
                 var rotation = model.eulerAngles;
                 model.eulerAngles = new Vector3(rotation.x, rotation.y, angle);
@@ -274,7 +314,7 @@ namespace CoopPlay
                 var signal = SystemsFrame.Signal(receiver);
                 if (signal != null)
                 {
-                    refresh |= signal.CurrentStrength != strength;
+                    refresh |= signal.CurrentStrength != strength || outline(receiver.roomLocation) != strength;
                     signal.CurrentStrength = strength;
                     signal.delayUntilEventChange = next;
                     if (refresh)
@@ -295,10 +335,32 @@ namespace CoopPlay
             }
             if (changed)
             {
-                if (dead) showDead.Invoke(item, null);
+                if (dead)
+                {
+                    // Native TakeDamage tints the overlays first, then puts
+                    // the original destruction material back on the model.
+                    showDead.Invoke(item, null);
+                    MaterialFor(item, item.DeathMtl);
+                }
                 else if (active) item.SetActive();
                 item.UpdateCameraView();
             }
+            // Direct health and timer writes bypass TakeDamage and Stun.
+            // Restore only their appearance, without a second alert or power cut.
+            if (!dead && damagedNow)
+            {
+                MaterialFor(item, item.DamageMtl);
+                item.SetDamaged();
+            }
+            if (!dead && stunnedNow && stunned)
+                MaterialFor(item, item.StunMtl != null ? item.StunMtl : intact(item));
+        }
+
+        static void MaterialFor(RoomItem item, Material material)
+        {
+            if (material == null) return;
+            if (item is FuelAccess pump) fuelMaterial(pump) = material;
+            else item.GetComponent<Renderer>().material = material;
         }
     }
 }

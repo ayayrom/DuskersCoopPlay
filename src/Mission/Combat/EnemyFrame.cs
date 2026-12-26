@@ -15,10 +15,16 @@ namespace CoopPlay
         public int Room, Corridor;
         public bool Dead, Hibernating;
         Vector3 velocity, swarmPoint;
-        bool stunned, traveling, light;
+        BlinkFrame swarmLight;
+        static readonly AccessTools.FieldRef<SwarmEnemy, ColorBlinkManager> blink =
+            AccessTools.FieldRefAccess<SwarmEnemy, ColorBlinkManager>("_blinkManagerForSimpleObject");
+        static readonly AccessTools.FieldRef<SwarmEnemy, Color> normal =
+            AccessTools.FieldRefAccess<SwarmEnemy, Color>("_startColorForSimpleObject");
+        bool stunned, traveling, light, dying;
         float angle, health, speed, stun;
         int animation;
         EnemyDecision decision, swarmDecision;
+        EnemyMemory memory;
         internal string State => decision?.State ?? "";
         internal string GroupState => swarmDecision?.State ?? "";
         internal int Colony;
@@ -29,7 +35,7 @@ namespace CoopPlay
         internal static SwarmBrain Brain(SwarmManager swarm) => (SwarmBrain)swarmBrain.GetValue(swarm);
         static readonly System.Reflection.FieldInfo brainField = AccessTools.Field(typeof(BaseEnemy), "_brain");
         internal static BaseEnemyBrain Brain(BaseEnemy enemy) => (BaseEnemyBrain)brainField.GetValue(enemy);
-        float animationTime;
+        float animationTime, deathFade;
 
         static readonly System.Reflection.FieldInfo hp = AccessTools.Field(typeof(BaseEnemy), "_currentHitpoints");
         static readonly System.Reflection.FieldInfo moveSpeed = AccessTools.Field(typeof(BaseEnemy), "_currentSpeed");
@@ -37,6 +43,22 @@ namespace CoopPlay
         static readonly System.Reflection.FieldInfo dead = AccessTools.Field(typeof(BaseEnemy), "_isDead");
         static readonly System.Reflection.FieldInfo remains = AccessTools.Field(typeof(SwarmEnemy), "_simpleSwarmDeadObject");
         static readonly System.Reflection.MethodInfo corpse = AccessTools.Method(typeof(BaseEnemy), "SwitchToDeadModel");
+        static readonly AccessTools.FieldRef<BruteEnemy, bool> deathAnimation =
+            AccessTools.FieldRefAccess<BruteEnemy, bool>("inDyingAnimationState");
+        static readonly AccessTools.FieldRef<DronesBestFriend, bool> companionDeath =
+            AccessTools.FieldRefAccess<DronesBestFriend, bool>("inDyingAnimationState");
+        static readonly AccessTools.FieldRef<PatrolBotEnemy, bool> botWreck =
+            AccessTools.FieldRefAccess<PatrolBotEnemy, bool>("_updatedVisualsForDeath");
+        static readonly AccessTools.FieldRef<BaseEnemy, Material> material =
+            AccessTools.FieldRefAccess<BaseEnemy, Material>("thisMat");
+        static readonly AccessTools.FieldRef<BaseEnemy, bool> fading =
+            AccessTools.FieldRefAccess<BaseEnemy, bool>("isOverlayFadingOut");
+        static readonly AccessTools.FieldRef<BaseEnemy, Color> tint =
+            AccessTools.FieldRefAccess<BaseEnemy, Color>("overlayIsFadingColor");
+        static readonly AccessTools.FieldRef<BaseEnemy, bool> fadeOnDeath =
+            AccessTools.FieldRefAccess<BaseEnemy, bool>("isOverlayFadingOutOnDeath");
+        static readonly AccessTools.FieldRef<BaseEnemy, float> fadeTimer =
+            AccessTools.FieldRefAccess<BaseEnemy, float>("timerOverlayFadeOut");
 
         static bool Animating(BaseEnemy e) => e.animator != null && e.animator.isActiveAndEnabled &&
             e.animator.runtimeAnimatorController != null && e.animator.layerCount > 0;
@@ -65,6 +87,12 @@ namespace CoopPlay
                 w.Write(e.LastVelocity.y);
                 w.Write(e.CurrentHitPoints);
                 w.Write(item.IsDead);
+                if (item.IsDead)
+                {
+                    w.Write(fadeOnDeath(e) ? Mathf.Max(0, fadeTimer(e)) : 0);
+                    if (e is BruteEnemy brute) w.Write(deathAnimation(brute));
+                    if (e is DronesBestFriend friend) w.Write(companionDeath(friend));
+                }
                 w.Write(item.IsHibernating);
                 w.Write(e.TravelingInShip);
                 w.Write(e is PatrolBotEnemy patrol && patrol.LightIsOn);
@@ -81,6 +109,7 @@ namespace CoopPlay
                     w.Write(slime.SlimeBrainId);
                     w.Write((float)contactTimer.GetValue(slime));
                 }
+                if (!item.IsDead) EnemyMemory.Write(w, e);
                 EnemyDecision.Write(w, item.Brain);
                 var anim = Animating(e) ? e.animator.GetCurrentAnimatorStateInfo(0) : default(AnimatorStateInfo);
                 w.Write(anim.fullPathHash);
@@ -94,6 +123,7 @@ namespace CoopPlay
                     if (group == id) EnemyDecision.Write(w, Brain(member.swarmManager));
                     w.Write(e.Position.x);
                     w.Write(e.Position.y);
+                    BlinkFrame.Write(w, blink(member), 0.2f);
                 }
             }
         }
@@ -104,15 +134,25 @@ namespace CoopPlay
                 Id = r.Range(1, 1000000), Kind = r.Kind<EnemyKind>(), Room = r.Range(-1, 255), Corridor = r.Range(-1, 511),
                 Position = new Vector3(r.Real(), r.Real(), r.Real()), angle = r.Real(), speed = r.Real(),
                 velocity = new Vector3(r.Real(), r.Real(), 0), health = r.Real(),
-                Dead = r.ReadBoolean(), Hibernating = r.ReadBoolean(), traveling = r.ReadBoolean(),
-                light = r.ReadBoolean(), stunned = r.ReadBoolean(), stun = r.Real()
+                Dead = r.ReadBoolean()
             };
+            if (item.Dead)
+            {
+                item.deathFade = r.Real(0);
+                if (item.Kind == EnemyKind.Brute || item.Kind == EnemyKind.Companion) item.dying = r.ReadBoolean();
+            }
+            item.Hibernating = r.ReadBoolean();
+            item.traveling = r.ReadBoolean();
+            item.light = r.ReadBoolean();
+            item.stunned = r.ReadBoolean();
+            item.stun = r.Real();
             if (item.stunned) item.stunOrigin = new Vector3(r.Real(), r.Real(), r.Real());
             if (item.Kind == EnemyKind.Slime)
             {
                 item.Colony = r.Range(-1);
                 item.contact = r.Real();
             }
+            if (!item.Dead) item.memory.Read(r, item.Kind);
             item.decision = EnemyDecision.Read(r);
             item.animation = r.ReadInt32();
             item.animationTime = r.Real(-10000000, 10000000);
@@ -121,6 +161,7 @@ namespace CoopPlay
                 item.Group = r.Range(1);
                 if (item.Group == item.Id) item.swarmDecision = EnemyDecision.Read(r);
                 item.swarmPoint = new Vector3(r.Real(), r.Real(), 0);
+                item.swarmLight.Read(r, 2);
             }
             if (item.Hibernating && (item.Dead || item.Kind != EnemyKind.Slime))
                 throw new InvalidDataException("Invalid enemy state.");
@@ -130,7 +171,10 @@ namespace CoopPlay
         internal bool Matches(EnemySync enemies)
         {
             var enemy = enemies.Find(Id);
-            if (enemy == null || enemy.Id != Id || enemy.IsDead != Dead ||
+            // Native slime sets its dead flag while dormant. The API reports
+            // hibernation separately so that this cell can still wake up.
+            if (enemy == null || enemy.Id != Id || enemy.IsDead != (Dead || Hibernating) ||
+                (enemy is SlimeEnemy slime && slime.IsHibernating) != Hibernating ||
                 Mathf.Abs(enemy.CurrentHitPoints - health) > 0.1f) return false;
             if (Group == Id && enemy is SwarmEnemy member && swarmDecision != null &&
                 !swarmDecision.MatchesTarget(Brain(member.swarmManager), enemies)) return false;
@@ -141,6 +185,7 @@ namespace CoopPlay
         public void ApplyTarget(EnemySync enemies, bool resume = false)
         {
             var enemy = enemies.Find(Id);
+            if (!Dead) memory.Apply(enemies, enemy);
             if (Group == Id && enemy is SwarmEnemy member)
                 swarmDecision?.Apply(Brain(member.swarmManager), enemies, resume);
             var brain = Brain(enemy);
@@ -149,6 +194,12 @@ namespace CoopPlay
             else decision?.Apply(brain, enemies, resume);
             if (resume && enemy is PatrolBotEnemy patrol && patrol.MainVisibleObject != null && patrol.LightIsOn != light)
                 patrol.TurnOnLight(light);
+        }
+
+        internal static void Hit(SwarmEnemy swarm)
+        {
+            var flash = blink(swarm);
+            if (!flash.IsActive) flash.Start(normal(swarm), Color.red, 0.2f, 2);
         }
 
         public void Apply(BaseEnemy e)
@@ -172,7 +223,16 @@ namespace CoopPlay
             if (e.IsStunned != stunned)
             {
                 if (!stunned) e.ClearStun();
-                else Authority.Set(e, "IsStunned", true);
+                else
+                {
+                    Authority.Set(e, "IsStunned", true);
+                    // Some prefabs use Unity's default material for a stun.
+                    // The native Stun still assigns it and applies the tint.
+                    var renderer = e.GetComponent<Renderer>();
+                    renderer.material = e.StunMtl;
+                    renderer.material.color = e.StunColor;
+                    if (e.StunMtl != null) material(e) = e.StunMtl;
+                }
             }
             e.TimeStunned = stun;
             if (stunned && e.StunPosition != stunOrigin) Authority.Set(e, "StunPosition", stunOrigin);
@@ -188,6 +248,12 @@ namespace CoopPlay
                 if (swarm.MainVisibleObject == null) return; // Created in the prefab's Start method.
                 var body = swarm.MainVisibleObject.transform;
                 body.position = new Vector3(swarmPoint.x, swarmPoint.y, body.position.z);
+                if (!Dead)
+                {
+                    bool lit = blink(swarm).IsActive;
+                    var color = swarmLight.Apply(blink(swarm), normal(swarm), Color.red, 0.2f, 2);
+                    if (lit || color.HasValue) body.GetComponent<Renderer>().material.color = color ?? normal(swarm);
+                }
                 if (Dead && !e.IsDead)
                 {
                     var wreck = (GameObject)remains.GetValue(e);
@@ -200,10 +266,38 @@ namespace CoopPlay
             {
                 // Keep native death visuals without rerolling drops or kill statistics.
                 dead.SetValue(e, true);
-                if (!(e is SwarmEnemy)) corpse.Invoke(e, null);
+                // SwitchToDeadModel tints the stored material. Select the
+                // death material first so the live icon isn't permanently dyed.
+                material(e) = e.DeathMtl;
+                if (e is PatrolBotEnemy bot)
+                {
+                    botWreck(bot) = true;
+                    if (bot.IdleAudio != null) bot.IdleAudio.Stop();
+                }
+                if (e.MainUIObject != null)
+                {
+                    fading(e) = false;
+                    fadeOnDeath(e) = true;
+                    fadeTimer(e) = deathFade;
+                    tint(e) = e.OverlayTintColor;
+                }
+                if (e is DronesBestFriend companion) companion.StopWalkAudio();
+                if (dying && e is BruteEnemy brute && Animating(e)) deathAnimation(brute) = true;
+                else if (dying && e is DronesBestFriend friend && Animating(e)) companionDeath(friend) = true;
+                else if (!(e is SwarmEnemy)) corpse.Invoke(e, null);
                 e.UpdateCameraView();
             }
-            if (animation != 0 && Animating(e) && !Dead && e.animator.HasState(0, animation))
+            else if (Dead && !dying && e is BruteEnemy fallen && deathAnimation(fallen))
+            {
+                deathAnimation(fallen) = false;
+                corpse.Invoke(e, null);
+            }
+            else if (Dead && !dying && e is DronesBestFriend lost && companionDeath(lost))
+            {
+                companionDeath(lost) = false;
+                corpse.Invoke(e, null);
+            }
+            if (animation != 0 && (!Dead || dying) && Animating(e) && e.animator.HasState(0, animation))
             {
                 var state = e.animator.GetCurrentAnimatorStateInfo(0);
                 if (state.fullPathHash != animation || Mathf.Abs(state.normalizedTime - animationTime) > 0.25f)

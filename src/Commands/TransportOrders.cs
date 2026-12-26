@@ -32,8 +32,8 @@ namespace CoopPlay
                     if (drone.Number != anchor && !drone.Native.IsDead && drone.Room?.Native != destination.Native)
                         numbers.Add(drone.Number);
             }
-            else if (numbers.Count == 0 && Views.Mode == CameraMode.Drone && World.SelectedDrone != null)
-                numbers.Add(World.SelectedDrone.Number);
+            else if (numbers.Count == 0 && Views.Mode == CameraMode.Drone && NativePiloting.Selected is DroneHandle selected)
+                numbers.Add(selected.Number);
             if (numbers.Count == 0) return "Specify drones to transport.";
             var revisions = new int[PilotTable.Drones];
             for (int i = 0; i < revisions.Length; i++) revisions[i] = -1;

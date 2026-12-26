@@ -18,11 +18,25 @@ namespace CoopPlay
         static readonly FieldInfo pause = Field("_roomChangePauseTimer");
         static readonly FieldInfo notice = Field("timerUntilNextDamageNotification");
         static readonly FieldInfo hurt = Field("isInTakingDamageState");
+        static readonly AccessTools.FieldRef<DropableItem, DroneUIObject> overlay =
+            AccessTools.FieldRefAccess<DropableItem, DroneUIObject>("droneUIObject");
         float wait, cooldown, maximum;
         bool alert, hidden;
         int[] visited;
         float[] age;
         Vector2[] points;
+
+        // The native Update also explores rooms and chooses the next waypoint.
+        // On a guest advance only its local visuals and audio.
+        internal static void Render(ProbeItem probe)
+        {
+            if (probe.IsConnectedToBoardingShip && overlay(probe) != null)
+                overlay(probe).SetOverlayAlpha(DungeonManager.Instance.BoardingVessel.ShipAlpha);
+            if (GlobalSettings.IsGamePaused) return;
+            if (GlobalSettings.cameraMode == CameraMode.Drone && probe.hoverAudio != null)
+                probe.hoverAudio.volume = GameAudio.RemoteVolume;
+            DropFlash.Render(probe);
+        }
 
         internal static void Write(BinaryWriter w, ProbeItem probe)
         {

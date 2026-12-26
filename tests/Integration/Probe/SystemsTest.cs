@@ -16,6 +16,9 @@ public sealed partial class Probe
             bytes.Position = 0;
             var copy = EquipmentState.Read(new BinaryReader(bytes), 0).Create();
             Check(item.GetType() == copy.GetType() && bytes.Position == length, "Equipment type changed");
+            if (item is BaseShipUpgrade ship)
+                Check(((BaseShipUpgrade)copy).MissionCountBeforeCanBreak == ship.MissionCountBeforeCanBreak,
+                    "Ship wear threshold changed on copy");
             var original = bytes.ToArray();
             bytes.SetLength(0);
             EquipmentState.Write(new BinaryWriter(bytes), copy, 0);
@@ -58,7 +61,8 @@ public sealed partial class Probe
                 Next();
                 break;
             case 8:
-                if (!isolated.IsOnSchematic || !Together("weapon", isolated.Label + "/" + gun.Quantity)) return;
+                if (!isolated.IsOnSchematic || !Together("weapon", isolated.Label + "/" + gun.Quantity + "/" +
+                    ((BaseShipUpgrade)gun).MissionCountBeforeCanBreak)) return;
                 ammo = gun.Quantity;
                 Check(ammo > 0, "No ammunition");
                 if (index == 1)

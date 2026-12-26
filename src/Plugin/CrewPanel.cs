@@ -12,7 +12,7 @@ namespace CoopPlay
         const int Row = 35;
         static readonly string[] screens = { "System Map", "Galaxy Map", "Universe", "Modifications",
             "Ship Config", "Drone Config", "Boarding", "Travel", "Briefing", "Schematic", "Drone Cam",
-            "Log", "Aliases", "Swap", "Menu", "Loading" };
+            "Log", "Aliases", "Swap", "Menu", "Loading", "Trading Post" };
         static readonly string[,] droneLabels = new string[2, 7];
         internal static string ScreenName(Session game, int slot)
         {

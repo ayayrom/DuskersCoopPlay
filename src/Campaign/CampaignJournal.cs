@@ -32,10 +32,11 @@ namespace CoopPlay
         const string CacheName = "coopplay-journal.bin";
         static ObjectivesUI displayed;
         static bool Guest => NativePiloting.Game?.Hosting == false;
-        int missions, threat;
+        int threat, bestDays, plays;
         Step[] progress;
         bool[] completed;
         StoryHistory history;
+        CampaignScores scores;
         ApiInventory equipment;
         DroneUpgradeType[] known, exploring;
         Page[] logs, notes;
@@ -50,12 +51,19 @@ namespace CoopPlay
 
         public static void Clear()
         {
+            Reset();
+            displayCache = null;
+            inherited.Clear();
+        }
+
+        // A campaign reset keeps the pilot's log archive, including pages
+        // inherited when this player took over as host.
+        internal static void Reset()
+        {
             current = null;
             archived = latestPage = 0;
             recent = null;
             keys.Clear();
-            displayCache = null;
-            inherited.Clear();
             displayed = null;
             baked.Clear();
         }
@@ -82,10 +90,71 @@ namespace CoopPlay
             return types;
         }
 
+        // Boarding can repeat during recovery. Visit counts govern companion
+        // spawns, and rescues are kept in the universe rather than the fleet.
+        static readonly string[] counters = {
+            "UNIVERSE_PLAYS", "STAT_VDUN", "STAT_VSYS", "DBF_SPAWN", "DBF_DIED", "DBF_HOME"
+        };
+        static readonly string[] statistics = StatisticKeys();
+        int[] counts, totals;
+
+        // Only the authority executes upgrades, records kills and spends fuel.
+        // All three columns of the statistics screen belong to the active
+        // co-op slot. Reapplying a checkpoint must replace, never add, them.
+        static string[] StatisticKeys()
+        {
+            var fields = new List<string> {
+                "DAYS", "SYS_VISITED", "GAL_VISITED", "SCRAP_COL", "JFUEL_COL", "PFUEL_COL", "DRN_DEAD"
+            };
+            for (int i = 1; i < (int)ShipInfestationType.NumberOfInfestationTypes; i++)
+                fields.Add("ENKILL_" + (ShipInfestationType)i);
+            for (int i = 0; i < (int)DungeonTypeEnum.NumberOfDungeonTypes; i++)
+                fields.Add("VISITED_" + (DungeonTypeEnum)i);
+            for (int i = 0; i < (int)DroneUpgradeType.NumberOfUpgrades; i++)
+                fields.Add("DUPG_USED_" + (DroneUpgradeType)i);
+            for (int i = 1; i < (int)ShipUpgradeType.NumberOfShipUpgradeTypes; i++)
+                fields.Add("SUPG_USED_" + (ShipUpgradeType)i);
+            // The first-run checks for starting equipment, system details
+            // and ship logs use the campaign's play count after a reset.
+            var result = new List<string> {
+                "PLAYS", "PLAYS_SINCE_TUT", "MISSIONS", "RESETS", "ST_TTL_PLAYER_DEATH", "ST_TTL_UN_VISITED"
+            };
+            foreach (string prefix in new[] { "ST_CUR_", "ST_BST_", "ST_TTL_" })
+                foreach (string field in fields) result.Add(prefix + field);
+            return result.ToArray();
+        }
+
+        internal static string[] ScoreKeys(string prefix) =>
+            Array.FindAll(statistics, key => key.StartsWith(prefix, StringComparison.Ordinal));
+
+        void ApplyStatistics()
+        {
+            bool writing = false;
+            try
+            {
+                for (int i = 0; i < statistics.Length; i++)
+                {
+                    if (GameSaveFile.Get(statistics[i], -1) == totals[i]) continue;
+                    if (!writing) GameSaveFile.BeginBatch();
+                    writing = true;
+                    if (totals[i] < 0) GameSaveFile.Clear(statistics[i]);
+                    else GameSaveFile.Save(statistics[i], totals[i]);
+                }
+            }
+            finally { if (writing) GameSaveFile.EndBatch(); }
+        }
+
         public static void WriteProgress(BinaryWriter w)
         {
-            w.Write(GameSaveFile.Get("MISSIONS", 0));
             w.Write(Campaign.ThreatLevel);
+            w.Write(Campaign.BestDays);
+            // Soft reset increments the save counter without reloading the
+            // player's cached value. Preserve both until the next full load.
+            w.Write(GlobalSettings.NumUniversePlays);
+            foreach (string key in counters) w.Write(UniverseSaveFile.Get(key, 0));
+            // A takeover can record a zero payout. Keep that entry distinct
+            // from a counter which this campaign has never written.
+            foreach (string key in statistics) w.Write(GameSaveFile.Get(key, -1));
             Types(w, GlobalSettings.DiscoveredUpgrades);
             Types(w, GlobalSettings.DiscoveredUpgrades_Exploring);
             var file = LogManager.LogDataFile;
@@ -223,6 +292,7 @@ namespace CoopPlay
         public static void Write(BinaryWriter w)
         {
             WriteProgress(w);
+            CampaignScores.Write(w);
             var file = LogManager.LogDataFile;
             archived = file?.GetValue("LAST_LOG_ID", 0) ?? 0;
             recent = null;
@@ -241,7 +311,9 @@ namespace CoopPlay
         internal static CampaignJournal ReadProgress(BinaryReader r)
         {
             var journal = new CampaignJournal {
-                missions = r.Range(0), threat = r.Range(0, 4), known = Types(r), exploring = Types(r)
+                threat = r.Range(0, 4), bestDays = r.Range(0), plays = r.Range(0),
+                counts = Array.ConvertAll(counters, key => r.Range(0)),
+                totals = Array.ConvertAll(statistics, key => r.Range(-1)), known = Types(r), exploring = Types(r)
             };
             var steps = new List<Step>();
             var finished = new List<bool>();
@@ -260,6 +332,7 @@ namespace CoopPlay
         public static CampaignJournal Read(BinaryReader r)
         {
             var journal = ReadProgress(r);
+            journal.scores = CampaignScores.Read(r);
             journal.logs = ReadPages(r);
             journal.notes = new Page[r.Size(16)];
             for (int i = 0; i < journal.notes.Length; i++)
@@ -279,7 +352,16 @@ namespace CoopPlay
         internal bool ApplyProgress()
         {
             bool changed = equipment.Apply();
-            if (GameSaveFile.Get("MISSIONS", 0) != missions) GameSaveFile.Save("MISSIONS", missions);
+            ApplyStatistics();
+            if (GlobalSettings.BestDaysSurvived != bestDays)
+            {
+                GlobalSettings.BestDaysSurvived = bestDays;
+                GameSaveFile.SaveBestDaysSurvived(bestDays);
+            }
+            for (int i = 0; i < counters.Length; i++)
+                if (UniverseSaveFile.Get(counters[i], 0) != counts[i]) UniverseSaveFile.Save(counters[i], counts[i]);
+            GlobalSettings.NumUniversePlays = plays;
+            GlobalSettings.OwnsDronesBestFriend = UniverseSaveFile.Get("DBF_HOME", 0) > 0;
             // A replayed trip or a discarded attempt can leave a guest ahead
             // of the shared progression. Rebuild the stock unlock order.
             if (Campaign.ThreatLevel > threat)
@@ -325,6 +407,7 @@ namespace CoopPlay
         public void Apply()
         {
             bool changed = ApplyProgress();
+            scores.Apply();
             var ui = ObjectivesUI.Instance;
             changed |= displayed != ui || current == null || current.notes.Length != notes.Length;
             current = this;

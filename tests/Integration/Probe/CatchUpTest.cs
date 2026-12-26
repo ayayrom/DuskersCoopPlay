@@ -9,7 +9,7 @@ public sealed partial class Probe
 {
     static bool holdWorld, holdConnection, holdFirst;
     float pauseStarted, pauseLength;
-    int pauses;
+    int pauses, notedDrone;
 
     // Keep TCP and the guest's input stream alive while its game thread is
     // unable to install a snapshot. Only this scenario installs the hooks.
@@ -34,11 +34,19 @@ public sealed partial class Probe
         {
             case 7:
                 if (!Terminal.Available || !Together("ready")) return;
+                // Seed distinct pre-existing notes in the isolated profiles.
+                notedDrone = World.FindDrone(1).PersistentId;
+                ModStorage.Open(DuskersAPI.Plugin.PluginId, SaveScope.Campaign).Write("fleet.note." + notedDrone, "Local " + index);
+                Check(Fleet.Note(notedDrone) == "Local " + index, "Missing local note");
                 if (index == pilot) Focus(2);
                 Next();
                 break;
             case 8:
                 int owner = Session.Pilots.Owner(2);
+                // A slow load can cause a real repair before the deliberate
+                // stall. Give that repair its normal pause cooldown.
+                if (Host && (Session.Synchronizing || Time.realtimeSinceStartup <
+                    (float)AccessTools.Field(typeof(Session), "nextPause").GetValue(Session))) return;
                 if (owner < 0 || Session.Players[owner] != "Player 1" || !Together("seated")) return;
                 savedHealth = World.FindDrone(2).Health;
                 pauses = Session.SyncPauses;
@@ -157,7 +165,15 @@ public sealed partial class Probe
                     Session.Stage != Stage.Map || Travel.IsMoving || Maps.SelectedShip == null ||
                     SaveKey() != ReadMarker("arrived")) return;
                 if (Host || index == pilot) Check(Session.Reconnects == 1, "Unexpected connection count");
-                if (!Together("manifest", SaveKey())) return;
+                if (!Together("manifest", SaveKey() + "/" + GlobalSettings.MissionTime.ToString("R"))) return;
+                var flights = Fleet.History();
+                Check(flights.Length == 2 && flights[0].Outcome == MissionOutcome.Extracted &&
+                    flights[1].Kind == FlightKind.Travel && flights[1].ShipId == player.CurrentDockedDungeon.InternalId,
+                    "Missing extraction or duplicate trip after reconnect");
+                var visited = Maps.Systems.Single(s => s.InternalId == flights[0].SystemId);
+                Check(GalaxySaveFile.Get(visited.GroupKey, "VISITED", false), "Missing system visit after reconnect");
+                Check(Fleet.Note(notedDrone) == "Local " + index, "Flight recovery changed a local note");
+                if (!Together("flights", FlightKey())) return;
                 pauses = Session.SyncPauses;
                 holdFirst = index == pilot;
                 if (Host) Ok(Boarding.Open());

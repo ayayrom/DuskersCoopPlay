@@ -19,6 +19,7 @@ namespace CoopPlay
         internal readonly Reconciliation Checks = new Reconciliation();
 
         readonly CrewPanel crew = new CrewPanel();
+        readonly GalaxyHistory.Cache galaxies = new GalaxyHistory.Cache();
         readonly BinaryWriter missionHistory = new BinaryWriter(new MemoryStream(8192));
         CrewHighlights highlights;
 
@@ -27,10 +28,16 @@ namespace CoopPlay
             crew.Display(game);
             highlights.Render(game);
             if (game.Stage != Stage.Mission || !World.IsLoaded || !GlobalSettings.MissionStarted) return;
-            if (Guest) Motion.Render(game);
+            if (Guest)
+            {
+                if (heldTime.HasValue) GlobalSettings.MissionTime = heldTime.Value;
+                Motion.Render(game);
+                Drops.Render();
+            }
 
             // A room can finish appearing after the local player switches to the
             // schematic. Hide only the drone view, leaving discovery and scans intact.
+            if (GlobalSettings.cameraMode == CameraMode.Drone) LooseEquipment.RenderHardware();
             if (GlobalSettings.cameraMode != CameraMode.Schematic) return;
             var manager = DroneManager.Instance;
             if (manager.DroneCamera.gameObject.activeInHierarchy) manager.DeactivateDroneCamera();
@@ -48,6 +55,7 @@ namespace CoopPlay
         string appliedMission;
         float nextTransition;
         bool pausedHere, announcedPause;
+        float? heldTime;
         public bool Guest { get; private set; }
         static bool following { get => NavigationGuard.Applying; set => NavigationGuard.Applying = value; }
         IDisposable terminal, boarding, travel;
@@ -62,6 +70,7 @@ namespace CoopPlay
             highlights = new CrewHighlights(mod);
             NativePiloting.Game = game = session;
             Guest = !game.Hosting;
+            if (pendingFleet != null) game.ApplyingSnapshot = true;
             navigation = new CrewNavigation();
             if (!Guest)
             {
@@ -94,6 +103,12 @@ namespace CoopPlay
                 if (name.StartsWith("map.", StringComparison.Ordinal) || name.StartsWith("travel.", StringComparison.Ordinal) ||
                     name.StartsWith("boarding.", StringComparison.Ordinal) || name.StartsWith("takeover.", StringComparison.Ordinal) ||
                     name.StartsWith("cargo.", StringComparison.Ordinal) || name.StartsWith("ship.", StringComparison.Ordinal) ||
+                    name.StartsWith("trade.", StringComparison.Ordinal) ||
+                    name.StartsWith("workshop.", StringComparison.Ordinal) ||
+                    name.StartsWith("statistics.add.", StringComparison.Ordinal) ||
+                    name == "difficulty.apply" || name == "campaign.threat" || name == "campaign.discover" ||
+                    name == "derelict.configure" || name == "board.apply" || name == "board.select" ||
+                    name == "log.enqueue" || name == "log.discover" ||
                     name == "drone.grant" || name == "fleet.note" || name == "campaign.reset" ||
                     name == "mission.extract" || name == "mission.restart" || name == "mission.start")
                     request.Cancel(Guest ? "The host manages the campaign." : "Waiting for players.");
@@ -151,7 +166,9 @@ namespace CoopPlay
             accepted = null;
             memory = null;
             pausedHere = announcedPause = false;
+            heldTime = null;
             MissionMessages.Clear();
+            Presentation.ClearAlerts();
             HazardFrame.Clear();
             RoomEdges.Clear();
             controls.Clear();
@@ -173,6 +190,7 @@ namespace CoopPlay
             Active = null;
             NativePiloting.Game = game = null;
             NavigationGuard.Map = null;
+            SystemPreview.Clear();
             loading?.Dispose();
             exit?.Dispose();
             actions?.Dispose();
@@ -197,6 +215,9 @@ namespace CoopPlay
             nextNotice = 0;
             appliedRevision = 0;
             navigation = null;
+            resettingMap = null;
+            requestedReset = RunReset.None;
+            appliedReset = 0;
             nextHistory = nextFleet = fleetEpoch = 0;
             CampaignJournal.Clear();
             nextTransition = 0;
@@ -207,12 +228,13 @@ namespace CoopPlay
         public void Write(BinaryWriter writer)
         {
             // The host publishes the start packet before the local scene joins.
-            // The native takeover rearranges inventory while an overflow
-            // dialog is pending. Retain the last complete frame until resolved.
-            if (game == null || game.Stage == Stage.Mission && GlobalSettings.CommandeeringShip)
+            // A Fleet Full dialog still needs live acknowledgements. The
+            // takeover leaves the hulls intact until BeginExit commits it.
+            if (game == null || GlobalSettings.FirstTimeIn || requestedReset != RunReset.None)
                 writer.Write((byte)Stage.Loading);
             else
             {
+                if (!game.Restoring && OnlineRun.Active) game.Difficulty = CampaignDifficulty.Capture();
                 WorldFrame.Write(writer, Drops, !game.AllReady, resuming != null);
                 if (game.Stage == Stage.Exiting) game.MissionData = Departure.Locked;
                 else if (game.Stage == Stage.Mission && resuming == null && GlobalSettings.MissionStarted &&
@@ -245,7 +267,16 @@ namespace CoopPlay
         string[] hostEdits;
         byte[] beforeHostEdit;
         readonly System.Collections.Generic.Queue<WorldEvent> fleetUpdates = new System.Collections.Generic.Queue<WorldEvent>();
+        int noticeReset;
         float nextNotice;
+
+        void DropPreviousFleetNotices()
+        {
+            if (noticeReset == game.ResetEpoch) return;
+            noticeReset = game.ResetEpoch;
+            fleetUpdates.Clear();
+            nextNotice = 0;
+        }
 
         internal void TrackHostEdits(FleetEdit[] edits)
         {
@@ -300,18 +331,22 @@ namespace CoopPlay
             if (!force && game.Epoch == fleetEpoch && now < nextFleet && fleetState != null &&
                 BitConverter.ToInt32(fleetState, 0) == player.Inventory.Scrap) return;
             nextFleet = now + 0.15f;
-            if (force || history == null || game.Epoch != fleetEpoch || now >= nextHistory)
-            {
-                nextHistory = now + 1;
-                history = CampaignSnapshot.Archive();
-            }
             var state = FleetOperations.State(player);
             bool changed = fleetState == null || !Protocol.Matches(fleetState, state);
+            // A trade moves equipment between the fleet and the chart.
+            // Commit both sides of the exchange in the same checkpoint.
+            if (force || history == null || game.Epoch != fleetEpoch || now >= nextHistory ||
+                player.CurrentDockedDungeon is TradingPostInfo && (changed || CrewNavigation.Current == CrewView.Trading))
+            {
+                nextHistory = now + 1;
+                history = CampaignSnapshot.Archive(galaxies);
+            }
             if (editor < 0) FinishHostEdits(state);
             if (changed)
             {
                 fleetState = state;
                 game.FleetChanged(editor < 0 ? game.HostSlot : editor);
+                MapDisplay.Refresh();
             }
             var bytes = CampaignSnapshot.Capture(player, history);
             if (!force && now < nextCheckpoint && !changed && game.Epoch == fleetEpoch && published != null && Protocol.Matches(published, bytes)) return;
@@ -335,6 +370,7 @@ namespace CoopPlay
         {
             if (value.Kind == EventKind.FleetChange)
             {
+                DropPreviousFleetNotices();
                 fleetUpdates.Enqueue(value);
                 return;
             }
@@ -345,7 +381,13 @@ namespace CoopPlay
             }
             if (value.Kind == EventKind.Damage || value.Kind == EventKind.Projectile || value.Kind == EventKind.Effect)
             {
-                if (Guest && game.Stage == Stage.Mission) Effects.Enqueue(value);
+                if (!Guest) return;
+                if (value.Kind == EventKind.Effect && value.Effect == MissionEffect.MapIdle)
+                {
+                    if (!World.IsLoaded && (game.Stage == Stage.Map || game.Stage == Stage.Boarding))
+                        Presentation.Play(value, null);
+                }
+                else if (game.Stage == Stage.Mission) Effects.Enqueue(value);
                 return;
             }
             if (ConsoleWindow3.Instance == null) return;
@@ -357,6 +399,10 @@ namespace CoopPlay
         public void PrepareHost()
         {
             game.StableMap = false;
+            // The first native map update writes the intro to LAST_LOG_ID.
+            // Take the first checkpoint after that initialization on both
+            // peers so a slow reader cannot append to an imported counter.
+            if (GlobalSettings.FirstTimeIn) return;
             if (game.Restoring)
             {
                 if (Maps.View == GalaxyMapState.None || MissionLog.Reading || Dialogs.Visible) return;
@@ -367,6 +413,7 @@ namespace CoopPlay
                 if (pendingFleet == null && game.LocalReady && restoring != null)
                 {
                     if (game.Stage == Stage.Boarding && !Boarding.Preparing) return;
+                    Presentation.MapIdle(GalaxyMapManager.Instance) = restoring.MapIdle;
                     OnlineRun.Promote();
                     game.Restored();
                     restoring = null;
@@ -378,13 +425,21 @@ namespace CoopPlay
             var dock = player?.CurrentDockedDungeon;
             if (dock == null || player.CurrentStarSystem == null) return;
             var mission = Mission.Current;
+            if (requestedReset != RunReset.None && mission != null) return;
             if (mission == null)
             {
                 if (Maps.View == GalaxyMapState.None || Maps.Galaxy == null) return;
+                if (WaitingForReset()) return;
                 NavigationGuard.Map = GalaxyMapManager.Instance;
                 game.Views[game.HostSlot] = CrewNavigation.MapView;
                 game.Begin(Boarding.Preparing ? Stage.Boarding : Stage.Map,
-                    WorldFrame.DockedAt(player), WorldFrame.Destination(player).InternalId, GalaxySaveFile.CurrentGalaxyID);
+                    WorldFrame.DockedAt(player), WorldFrame.Destination(player).InternalId, GalaxySaveFile.CurrentGalaxyID,
+                    reset: requestedReset, seed: requestedReset == RunReset.None ? game.Seed : Campaign.UniverseSeed);
+                if (requestedReset != RunReset.None)
+                {
+                    OnlineRun.ChangeSeed(game.Seed);
+                    requestedReset = RunReset.None;
+                }
                 if (!Travel.IsMoving)
                 {
                     game.StableMap = game.Stage == Stage.Map && !Maps.Universe.IsInTravelMode &&
@@ -462,8 +517,11 @@ namespace CoopPlay
             foreach (var drone in DroneManager.Instance.dronesList)
                 if (drone != null && !drone.IsDead && !drone.IsInSpace && drone.DroneNumber >= 1 &&
                     drone.DroneNumber <= PilotTable.Drones) mask |= 1 << drone.DroneNumber;
+            // Revoke control on the transition. Clearing the seat every frame
+            // also invalidates later loot or swap orders targeting the wreck.
+            int disabled = game.Available & ~mask;
             for (int d = 1; d <= PilotTable.Drones; d++)
-                if ((mask & 1 << d) == 0) game.Pilots.Disable(d);
+                if ((disabled & 1 << d) != 0) game.Pilots.Disable(d);
             game.Available = mask;
         }
 
@@ -489,6 +547,7 @@ namespace CoopPlay
                 if (Guest && Input.GetKeyDown(KeyCode.F) && CrewNavigation.OnMap(game) &&
                     !game.Reconnecting && game.Views[game.HostSlot] != CrewView.Travel)
                     game.FollowHost = !game.FollowHost;
+                DropPreviousFleetNotices();
                 if (game.FleetNotice != null)
                 {
                     CrewHud.Notify(mod, game.FleetNotice, 4);
@@ -550,6 +609,7 @@ namespace CoopPlay
             latest = null;
             var player = GlobalSettings.GameState?.ThePlayer;
             if (player?.CurrentDockedDungeon == null || player.CurrentStarSystem == null) return;
+            CampaignDifficulty.Apply(game.Difficulty);
             if (World.IsLoaded)
             {
                 var mission = Mission.Current;
@@ -568,6 +628,16 @@ namespace CoopPlay
                     controls.Clear();
                     Departure.CatchUp(mission.IsExiting);
                     return;
+                }
+                // A full mission refresh includes the boarding snapshot
+                // for a possible host transfer. Session retains those bytes.
+                // Once aboard, never queue that old fleet for the next map
+                // or leave the guest waiting for a map edit to finish.
+                if (pendingFleet != null && frame.Dock == player.CurrentDockedDungeon.InternalId &&
+                    (frame.Stage == Stage.Mission || frame.Stage == Stage.Exiting))
+                {
+                    pendingFleet = null;
+                    game.ApplyingSnapshot = false;
                 }
                 if (frame.Stage == Stage.Exiting && frame.Dock == player.CurrentDockedDungeon.InternalId)
                 {
@@ -602,10 +672,20 @@ namespace CoopPlay
 
         void FollowMap(WorldFrame frame, LocalPlayer player)
         {
+            if (GlobalSettings.FirstTimeIn) return;
             if (Maps.View != GalaxyMapState.Universe && Maps.View != GalaxyMapState.StarSystems &&
                 Maps.View != GalaxyMapState.Dungeons) return;
             if (Maps.Galaxy == null || Maps.Universe.IsJumpingToGalaxy && !Maps.Universe.IsReadOnlyGalaxy) return;
+            if (WaitingForReset() || Guest && FollowReset()) return;
+            // A promoted guest must leave its private, unnumbered preview
+            // before it can publish the map as the new host.
+            if (game.Restoring && SystemPreview.Temporary != null)
+            {
+                Maps.SwitchTo(GalaxyMapState.StarSystems);
+                return;
+            }
             bool launch = frame.Stage == Stage.Mission || frame.Stage == Stage.Exiting;
+            if (!launch) GlobalSettings.MissionTime = frame.Seconds;
             bool board = frame.Stage == Stage.Boarding || launch;
             bool moving = Maps.Galaxy.InternalID != frame.Galaxy || player.CurrentStarSystem.InternalId != frame.SystemId ||
                 frame.Dock != 0 && player.CurrentDockedDungeon.InternalId != frame.Dock || frame.Gate ||
@@ -622,6 +702,7 @@ namespace CoopPlay
                 StarChart.Jump(frame.Galaxy, frame.Preview);
                 return;
             }
+            bool refreshTrade = false;
             if (pendingFleet != null && pendingFleet.Chart.Galaxy == frame.Galaxy &&
                 player.CurrentStarSystem.InternalId == frame.SystemId &&
                 (frame.Dock == 0 || player.CurrentDockedDungeon.InternalId == frame.Dock))
@@ -630,15 +711,19 @@ namespace CoopPlay
                     Checks.CheckMap(game, player, true);
                 var applyMods = Multiplayer.PrepareState(pendingFleet.ModState);
                 pendingFleet.Chart.Apply();
+                pendingFleet.Galaxies.Apply(galaxies);
                 if (appliedRevision != game.FleetRevision || !Protocol.Matches(FleetFrame.Capture(player), appliedFleet))
                 {
                     pendingFleet.Fleet.Apply(player);
                     frame.Resources.Apply(player);
                     appliedFleet = FleetFrame.Capture(player);
                     appliedRevision = game.FleetRevision;
-                    CrewNavigation.Refresh(game, game.FleetEditor);
+                    if (CrewNavigation.Current != CrewView.Trading) CrewNavigation.Refresh(game, game.FleetEditor);
+                    MapDisplay.Refresh();
                 }
                 pendingFleet.Journal.Apply();
+                pendingFleet.Flights?.Apply();
+                refreshTrade = CrewNavigation.Current == CrewView.Trading;
                 applyMods();
                 pendingFleet = null;
                 game.ApplyingSnapshot = false;
@@ -688,7 +773,12 @@ namespace CoopPlay
             bool travel = frame.Dock != 0 && player.CurrentDockedDungeon.InternalId != frame.Dock;
             if (!travel && frame.Stage == Stage.Map && (populated || !game.FollowHost) && (frame.Dock == 0 || ships.Length > 0))
             {
+                refreshTrade |= CrewNavigation.Current == CrewView.Trading &&
+                    (player.Inventory.Scrap != frame.Resources.Scrap ||
+                     player.Inventory.PropulsionFuelReserve != frame.Resources.Reserve ||
+                     player.Inventory.JumpFuel != frame.Resources.Jump);
                 frame.Resources.Apply(player);
+                if (refreshTrade) FleetFocus.RefreshTrade();
                 Checks.CheckMap(game, player);
                 if (!MissionLog.Reading && pendingFleet == null) game.Ready();
             }
@@ -777,6 +867,15 @@ namespace CoopPlay
                 for (int i = 0; i < doors.Length; i++)
                     if (doors[i].IsAirlock != frame.Doors[i].Airlock || !SamePoint(doors[i].Position, frame.Doors[i].Position))
                         throw new IOException("Door coordinates differ from host.");
+                if (!frame.Started)
+                    for (int i = 0; i < doors.Length; i++)
+                        Presentation.DoorSound.Board(doors[i].Native, frame.Doors[i].BoardingSound);
+                // The API records the original layout on its first checkpoint.
+                // A perpendicular redock swaps the bay collider's width and
+                // height. Record the generated layout before moving the bay,
+                // as the host did, then validate and restore the continuation
+                // once all actor references have been bound.
+                DuskersAPI.MissionCheckpoint.Capture(CheckpointParts.Clock);
                 appliedMission = mission.Id;
                 appliedEpoch = game.Epoch;
                 Motion.Clear();
@@ -787,13 +886,16 @@ namespace CoopPlay
             }
             bool snap = !Guest || Checks.CheckMission(game, frame, this, rooms, doors);
             snap |= frame.BoardingShip?.Apply() == true;
-            foreach (var device in frame.Devices) device.Apply(true);
+            foreach (var device in frame.Devices) device.Apply(true, frame.Drones);
             for (int i = 0; i < rooms.Length; i++) frame.Rooms[i].Apply(rooms[i]);
             for (int i = 0; i < doors.Length; i++) frame.Doors[i].Apply(doors[i]);
-            foreach (var device in frame.Devices) device.Apply(false);
+            foreach (var device in frame.Devices) device.Apply(false, frame.Drones);
             frame.Resources.Apply(GlobalSettings.GameState.ThePlayer);
             ApplyCrew(frame, snap || !mission.HasStarted || frame.Paused);
             Enemies.Apply(frame.Enemies);
+            var manager = EnemyManager.Instance;
+            if (manager != null && manager.DidEverHurtEnemy != frame.HurtEnemy)
+                Authority.Set(manager, "DidEverHurtEnemy", frame.HurtEnemy);
             continuation?.Invoke();
             if (Guest) Effects.Render(Enemies);
         }
@@ -818,7 +920,9 @@ namespace CoopPlay
             if (frame.Paused && !MissionControl.IsPaused) pausedHere = MissionControl.Pause().Succeeded;
             if (!frame.Paused && pausedHere && MissionControl.Resume().Succeeded) pausedHere = false;
             if (frame.Speed > 0 && frame.Speed != MissionControl.Speed) MissionControl.SetSpeed(frame.Speed);
-            if (frame.Paused || Mathf.Abs(MissionControl.Seconds - frame.Seconds) > 0.15f) MissionControl.SetTimer(frame.Seconds);
+            heldTime = frame.ClockHeld ? frame.Seconds : (float?)null;
+            if (frame.Paused || frame.ClockHeld || Mathf.Abs(MissionControl.Seconds - frame.Seconds) > 0.15f)
+                MissionControl.SetTimer(frame.Seconds);
             if (frame.Started && game.Stage == Stage.Mission && game.MissionData != null && memory?.Data != game.MissionData)
             {
                 memory = MissionMemory.Read(game.MissionData);

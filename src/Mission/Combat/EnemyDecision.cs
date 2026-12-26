@@ -16,6 +16,7 @@ namespace CoopPlay
         static readonly FieldInfo current = AccessTools.Field(typeof(StateMachine), "_currentState");
         static readonly FieldInfo patrol = AccessTools.Field(typeof(StatePatrol), "_subStateMachine");
         static readonly FieldInfo combat = AccessTools.Field(typeof(StateCombat), "_subStateMachine");
+        static readonly FieldInfo companion = AccessTools.Field(typeof(StateDbfCombat), "_subStateMachine");
         static readonly FieldInfo waypoint = AccessTools.Field(typeof(StateNavigatePath), "_targetWaypoint");
         static readonly FieldInfo previous = AccessTools.Field(typeof(StateNavigatePath), "_returnState");
         static readonly FieldInfo route = AccessTools.Field(typeof(StateNavigatePath), "_currentPath");
@@ -24,6 +25,7 @@ namespace CoopPlay
         static readonly FieldInfo slimeTarget = AccessTools.Field(typeof(StateSlimeCombat), "_combatTarget");
         static readonly FieldInfo curiousTarget = AccessTools.Field(typeof(StateCurious), "_combatTarget");
         static readonly FieldInfo chewing = AccessTools.Field(typeof(StatePatrolChewDoor), "_doorToChew");
+        static readonly FieldInfo navigating = AccessTools.Field(typeof(StateCombatNavigate), "_combatTarget");
         static readonly FieldInfo split = AccessTools.Field(typeof(SlimeBrain), "generalReplicateTimer");
         static readonly FieldInfo splitCombat = AccessTools.Field(typeof(SlimeBrain), "combatReplicateTimer");
 
@@ -58,7 +60,7 @@ namespace CoopPlay
                 case "SlimeReplicate": return checking;
                 case "NavigatePath":
                 case "CombatNavigate": return path;
-                default: return null;
+                default: return CompanionDecision.Clocks(name);
             }
         }
 
@@ -66,15 +68,34 @@ namespace CoopPlay
         {
             if (state is StatePatrol) return (StateMachine)patrol.GetValue(state);
             if (state is StateCombat) return (StateMachine)combat.GetValue(state);
+            if (state is StateDbfCombat) return (StateMachine)companion.GetValue(state);
             return null;
         }
 
         static IState Current(StateMachine states) => states == null ? null : (IState)current.GetValue(states);
 
+        // Pursuit and investigation keep a private target. The public brain
+        // can be targeting something else (often nothing) at the same time.
+        static FieldInfo Pursuit(string name)
+        {
+            switch (name)
+            {
+                case "PatrolBotCombat": return botTarget;
+                case "SlimeCombat": return slimeTarget;
+                case "Curious": return curiousTarget;
+                case "PatrolChewDoor": return chewing;
+                case "CombatNavigate": return navigating;
+                default: return null;
+            }
+        }
+
+        internal static bool Charging(BaseEnemyBrain brain) => Current(Child(brain.StateCombat)) is StateCombatCharge;
+
         internal string State;
         EnemyAwareness awareness;
+        CompanionDecision behavior;
         string sub;
-        int target, collision, lastDoor, lastRoom, destination;
+        int target, pursuit, collision, lastDoor, lastRoom, destination;
         bool ignoreCombat, fleeAfter, slime, checkSplit;
         float attack, charge, stealth, doorChew, wander, moving, idle, lure, chewed, remember;
         float replication, combatReplication;
@@ -112,12 +133,10 @@ namespace CoopPlay
             var child = Current(Child(root));
             w.Text(child?.StateId);
             var active = child ?? root;
-            object selected = brain.CombatTarget;
-            if (active is StatePatrolBotCombat) selected = botTarget.GetValue(active);
-            if (active is StateSlimeCombat) selected = slimeTarget.GetValue(active);
-            if (active is StateCurious) selected = curiousTarget.GetValue(active);
-            if (active is StatePatrolChewDoor) selected = chewing.GetValue(active);
-            w.Write(CombatSync.Id(selected));
+            w.Write(CombatSync.Id(brain.CombatTarget));
+            var focus = Pursuit(active.StateId);
+            if (focus != null)
+                w.Write(focus.DeclaringType.IsInstanceOfType(active) ? CombatSync.Id(focus.GetValue(active)) : 0);
             w.Write(Time.time - brain.LastAttackTimestamp);
             w.Write(brain.ChargeCooldownTimer);
             w.Write(brain.SeeStealthedDronesTimer);
@@ -134,6 +153,7 @@ namespace CoopPlay
             w.Write(brain.IgnoreCombatWhileNavigating);
             WriteClocks(w, root);
             WriteClocks(w, child);
+            CompanionDecision.Write(w, active);
             if (active.StateId == "NavigatePath" || active.StateId == "CombatNavigate")
             {
                 var end = active is StateNavigatePath ? (Waypoint)waypoint.GetValue(active) : null;
@@ -163,8 +183,12 @@ namespace CoopPlay
         {
             string name = r.GameName(64);
             if (name.Length == 0) return null;
+            string child = r.GameName(64);
+            string active = child.Length == 0 ? name : child;
+            int target = r.Range(-100000);
             var frame = new EnemyDecision {
-                State = name, sub = r.GameName(64), target = r.Range(-100000),
+                State = name, sub = child, target = target,
+                pursuit = Pursuit(active) == null ? target : r.Range(-100000),
                 attack = r.Real(-10000000, 10000000), charge = r.Real(), stealth = r.Real(),
                 doorChew = r.Real(), wander = r.Real(), moving = r.Real(), idle = r.Real(), lure = r.Real(),
                 chewed = r.Real(), lastDoor = r.Range(-1536, 0), lastRoom = r.Range(-1, 255),
@@ -173,7 +197,7 @@ namespace CoopPlay
             };
             frame.outer = ReadClocks(r, name);
             frame.inner = ReadClocks(r, frame.sub);
-            string active = frame.sub.Length == 0 ? name : frame.sub;
+            frame.behavior.Read(r, active);
             if (active == "NavigatePath" || active == "CombatNavigate")
             {
                 frame.destination = r.Range(-1, 255);
@@ -204,9 +228,11 @@ namespace CoopPlay
             var actor = CombatSync.Find(enemies, target);
             if (resume && brain.ThisEnemy != null)
             {
-                Enter(brain, actor);
+                Enter(brain, actor, pursuit == target ? actor : CombatSync.Find(enemies, pursuit));
                 var root = Current((StateMachine)machine.GetValue(brain));
-                awareness.Apply(brain, Current(Child(root)) ?? root, enemies);
+                var active = Current(Child(root)) ?? root;
+                behavior.Apply(active);
+                awareness.Apply(brain, active, enemies);
             }
             brain.SetCombatTarget(actor);
             brain.LastAttackTimestamp = Time.time - attack;
@@ -232,16 +258,16 @@ namespace CoopPlay
             }
         }
 
-        void Enter(BaseEnemyBrain brain, ICombatTarget actor)
+        void Enter(BaseEnemyBrain brain, ICombatTarget actor, ICombatTarget focus)
         {
             var main = (StateMachine)machine.GetValue(brain);
-            EnterState(brain, main, State, actor, false);
+            EnterState(brain, main, State, sub.Length == 0 ? focus : actor, false);
             var root = Current(main);
             if (root == null || root.StateId != State) return;
             ApplyClocks(root, State, outer);
             var child = Child(root);
             if (child == null || sub.Length == 0) return;
-            EnterState(brain, child, sub, actor, true);
+            EnterState(brain, child, sub, focus, true);
             ApplyClocks(Current(child), sub, inner);
         }
 
@@ -250,10 +276,13 @@ namespace CoopPlay
             if (states.CurrentState == name) return;
             var bot = brain as PatrolBotBrain;
             var colony = brain as SlimeBrain;
+            var friend = brain as DbfBrain;
             BaseEnemyState idleState = bot != null ? (BaseEnemyState)bot.StatePatrolBotScan : brain.StatePatrolIdle;
+            if (friend != null) idleState = friend.StateDbfPatrolIdle;
             if (nested && State == "Patrol" && name != "NavigatePath" && name != "PatrolChewDoor" &&
-                name != "Curious" && name != idleState?.StateId) return;
+                name != "Curious" && name != idleState?.StateId && !(friend != null && name == "DbfSniffAround")) return;
             if (nested && State == "Combat" && name != "CombatCharge" && name != "CombatNavigate" && name != "CombatAttack") return;
+            if (nested && State == "DbfCombat" && name != "CombatNavigate" && !CompanionDecision.IsAction(name)) return;
             IState next = null;
             List<Waypoint> nodes = null;
             switch (name)
@@ -307,7 +336,8 @@ namespace CoopPlay
                     if (name == "CombatNavigate")
                     {
                         if (actor == null || brain.StateCombatNavigate == null) return;
-                        brain.StateCombatNavigate.Initialize(end, actor);
+                        if (friend != null) brain.StateCombatNavigate.Initialize(end, actor, friend.StateDbfCombatIdle);
+                        else brain.StateCombatNavigate.Initialize(end, actor);
                         next = brain.StateCombatNavigate;
                         break;
                     }
@@ -326,6 +356,7 @@ namespace CoopPlay
                     next = colony.StateSlimeCombat;
                     break;
                 case "Nil": next = brain.StateNil; break;
+                default: next = behavior.Restore(friend, name, actor, nested); break;
             }
             if (next == null) return;
             states.ChangeState(next);

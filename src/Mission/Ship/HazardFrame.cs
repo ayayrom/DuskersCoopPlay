@@ -34,7 +34,7 @@ namespace CoopPlay
         internal static void Clear() => Active = empty;
         ActiveHazard[] records;
         internal static bool CloseDisabled => GlobalSettings.CrippledCommandList?.Contains("close") == true;
-        bool lost, pending, shown, temporary;
+        bool lost, pending, shown, temporary, schematicFailed;
         float timer, restore, duration, elapsed, loss, warnAt, minimum, maximum;
 
         static ActiveHazard[] Capture(DungeonInfo ship, RoomHandle[] rooms, DoorHandle[] doors, List<ActiveHazard> list)
@@ -96,6 +96,7 @@ namespace CoopPlay
             w.Write(ship.TimerVideoSignalLostWarning);
             w.Write(ship.TimeOfNextVideoRestore);
             w.Write(ship.VideoLossDuration);
+            w.Write(FleetFrame.SchematicFailed(ship));
             Active = Capture(ship, rooms, doors, warnings);
             w.Size(Active.Length, 2048);
             foreach (var record in Active)
@@ -113,6 +114,7 @@ namespace CoopPlay
                 minimum = r.Real(), maximum = r.Real(),
                 lost = r.ReadBoolean(), pending = r.ReadBoolean(), shown = r.ReadBoolean(), temporary = r.ReadBoolean(),
                 timer = r.Real(), restore = r.Real(-1, 100000000), duration = r.Real(),
+                schematicFailed = r.ReadBoolean(),
                 records = new ActiveHazard[r.Size(2048)]
             };
             for (int i = 0; i < frame.records.Length; i++)
@@ -139,6 +141,7 @@ namespace CoopPlay
             ship.TimeOfNextVideoRestore = restore;
             ship.VideoLossDuration = duration;
             if (ship.VideoSignalLost != lost) ship.VideoSignalLost = lost;
+            FleetFrame.SchematicFailed(ship, schematicFailed);
             bool broken = Array.Exists(records, h => h.Kind == Danger.CloseDisabled);
             if (broken && !CloseDisabled)
             {

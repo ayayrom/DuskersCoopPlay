@@ -55,8 +55,7 @@ namespace CoopPlay
 
         static int Operator(Order order)
         {
-            var selected = World.SelectedDrone;
-            if (Views.Mode == CameraMode.Drone && selected != null) return selected.Number;
+            if (Views.Mode == CameraMode.Drone) return NativePiloting.Selected?.Number ?? 0;
             int only = 0;
             foreach (var drone in World.Drones)
             {
@@ -310,7 +309,7 @@ namespace CoopPlay
                     destinationDrone = numbers[numbers.Count - 1];
                     numbers.RemoveAt(numbers.Count - 1);
                 }
-                else if (Views.Mode == CameraMode.Drone) destinationDrone = World.SelectedDrone?.Number ?? 0;
+                else if (Views.Mode == CameraMode.Drone) destinationDrone = NativePiloting.Selected?.Number ?? 0;
                 if (destinationDrone == 0) return "Specify a destination drone or room.";
                 var destination = Find(destinationDrone)?.CurrentRoom;
                 if (destination == null || numbers.Contains(destinationDrone)) return "Specify a different destination drone.";

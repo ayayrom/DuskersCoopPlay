@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using CoopPlay;
 using DuskersAPI;
@@ -15,11 +16,53 @@ public sealed partial class Probe
     static void SelectGalaxy(UniverseNode galaxy) =>
         AccessTools.PropertySetter(typeof(UniverseMapManager), "selectedViewNode").Invoke(Maps.Universe, new object[] { galaxy });
 
+    static string MapKeys()
+    {
+        var map = GalaxyMapManager.Instance;
+        var used = new HashSet<KeyCode>();
+        string Key(int id, object node, UITextLabel label)
+        {
+            var key = Traverse.Create(node).Field("shortcutKey").GetValue<KeyCode>();
+            Check(key != KeyCode.None && used.Add(key) && !map.invalidDungeonKeys.Contains(key),
+                "Missing, duplicate or reserved shortcut on " + id);
+            Check(label.label.text == "[" + key + "]", "Shortcut differs from its label");
+            return id + "/" + key;
+        }
+        if (Maps.View == GalaxyMapState.Universe)
+            return string.Join(",", Maps.Galaxies.Where(g => g.IsVisible).OrderBy(g => g.InternalID)
+                .Select(g => Key(g.InternalID, g.nodeObject, g.nodeObject.keyUI)).ToArray());
+        if (Maps.View == GalaxyMapState.StarSystems)
+            return string.Join(",", Maps.Systems.OrderBy(s => s.InternalId)
+                .Select(s => Key(s.InternalId, s.galaxyNode, s.galaxyNode.keyUI) + "/" + s.galaxyNode.IsScanned +
+                    "/" + s.galaxyNode.IsVisible + "/" + s.galaxyNode.inRange + "/" + s.VisitedCount).ToArray());
+        return string.Join(",", Maps.Locations.OrderBy(d => d.InternalId).Select(d =>
+        {
+            var node = map.GetNodeFromDungeonInfo(d);
+            var overlay = Traverse.Create(node).Field("UIOverlayMat").GetValue<Material>();
+            return Key(d.InternalId, node, node.keyUI) + "/" + node.inRange + "/" +
+                (node.inRange && d.HasRequiredEquipment) + "/" + overlay.color.ToString("F2");
+        }).ToArray());
+    }
+
+    // The saved scan type, enabled shortcuts and revealed background are
+    // separate in Duskers. Sample the actual mask once per checkpoint.
+    bool SameScans(string marker)
+    {
+        if (Seen(marker, index)) return Together(marker, ReadMarker(marker, index));
+        uint alpha = 0;
+        foreach (var pixel in StarField.Instance.cutoutWorkspaceTexture.GetPixels32())
+            alpha = unchecked(31 * alpha + pixel.a);
+        return Together(marker, alpha + "/" + string.Join(",", Maps.Systems.OrderBy(s => s.InternalId)
+            .Select(s => s.InternalId + "/" + s.galaxyNode.IsScanned + "/" +
+                GalaxySaveFile.Get(s.GroupKey, "SCNTYPE", -1) + "/" + s.ScannedBackground).ToArray()));
+    }
+
     void Navigation()
     {
         Check(Session != null, "Session ended");
         var player = GlobalSettings.GameState?.ThePlayer;
         if (Travel.IsMoving || !Session.AllReady || player?.CurrentDockedDungeon == null) return;
+        if (step == 4 && !PreviewSystems(player)) return;
         switch (step)
         {
             case 4:
@@ -56,7 +99,7 @@ public sealed partial class Probe
                 Next();
                 break;
             case 6:
-                if (Maps.SelectedShip?.InternalId != shipTarget || !Together("ship")) return;
+                if (Maps.SelectedShip?.InternalId != shipTarget || !Together("ship", MapKeys())) return;
                 if (Host) Ok(Travel.Visit(Maps.SelectedShip));
                 Next();
                 break;
@@ -85,7 +128,7 @@ public sealed partial class Probe
                 Next();
                 break;
             case 9:
-                if (Maps.SelectedSystem?.InternalId != systemTarget || !Together("selected")) return;
+                if (Maps.SelectedSystem?.InternalId != systemTarget || !Together("selected", MapKeys())) return;
                 CheckCrew(true);
                 if (Host) Ok(Maps.SwitchTo(GalaxyMapState.Universe));
                 Next();
@@ -105,15 +148,23 @@ public sealed partial class Probe
                 Next();
                 break;
             case 11:
-                if (Maps.Universe.selectedViewNode?.InternalID != galaxyTarget || !Together("galaxy")) return;
-                CheckCrew(true);
+                // The host can return to the galaxy map between recording
+                // our result and observing the last player's marker.
+                if (!Seen("galaxy", index))
+                {
+                    if (Maps.View != GalaxyMapState.Universe || Maps.Universe.selectedViewNode?.InternalID != galaxyTarget) return;
+                    CheckCrew(true);
+                    Mark("galaxy", MapKeys());
+                }
+                if (!Together("galaxy", ReadMarker("galaxy", index))) return;
                 Log("Replicated host universe, system and ship selections");
                 if (Host) Ok(Maps.SwitchTo(GalaxyMapState.StarSystems));
                 Next();
                 break;
             case 12:
-                if (Maps.View != GalaxyMapState.StarSystems || !Together("jumping")) return;
-                day = Campaign.DaysAlive;
+                if (Maps.View != GalaxyMapState.StarSystems) return;
+                if (!Seen("jumping", index)) day = Campaign.DaysAlive;
+                if (!Together("jumping", day.ToString())) return;
                 if (Host) Ok(Travel.Jump(Maps.Systems.First(s => s.InternalId == systemTarget)));
                 Next();
                 break;
@@ -130,6 +181,8 @@ public sealed partial class Probe
                 Check(Cargo.Get(Supply.Jump) < 50, "No jump fuel spent");
                 string ids = string.Join(",", Maps.Locations.Select(d => d.InternalId + "/" + d.Name).ToArray());
                 if (!Together("arrival", Balances() + " " + ids + " " + player.CurrentDockedDungeon.InternalId)) return;
+                if (!Together("arrival-keys", MapKeys())) return;
+                if (!Together("travel-log", FlightLogKey())) return;
                 Log("Matched star system jump " + Balances() + " " + ids);
                 Next();
                 break;

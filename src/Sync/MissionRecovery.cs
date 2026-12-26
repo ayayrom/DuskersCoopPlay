@@ -6,7 +6,7 @@ namespace CoopPlay
     internal sealed partial class GameSync
     {
         // A checkpoint contains only decoded wire data. None of the destroyed
-        // scene's Unity objects, callbacks or queued commands survive a transfer.
+        // scene's Unity objects, callbacks or command instances survive a transfer.
         internal sealed class MissionCheckpoint
         {
             internal int Epoch, Generation;
@@ -139,6 +139,7 @@ namespace CoopPlay
                 }
                 RefreshAvailable();
                 game.ResumePilots();
+                foreach (var state in frame.Drones) QueuedOrder.Resume(game, state.Pending);
                 FollowPilot();
                 // The previous authority's network pause has expired. A manual
                 // pause belongs to the crew and must survive until they resume.

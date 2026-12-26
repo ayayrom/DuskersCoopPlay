@@ -28,6 +28,10 @@ namespace CoopPlay
         public int Corrections { get; private set; }
         public int Predictions { get; private set; }
         public int Interpolations { get; private set; }
+
+        internal bool KnockedBack(Drone drone) =>
+            samples.TryGetValue(drone, out var sample) && sample.Target?.KnockedBack == true;
+
         [HarmonyPatch(typeof(DroneBrain), "get_CurrentState")]
         internal static class ObservedState
         {
@@ -43,6 +47,37 @@ namespace CoopPlay
         {
             if (NativePiloting.Game?.Hosting == true) return RouteFrame.Capture(drone.brain);
             return samples.TryGetValue(drone, out var sample) ? sample.Target?.Route : null;
+        }
+
+        // Drone.Update clears these flags even with steering and the brain
+        // suspended. Camera changes and the drone manager read them before
+        // LateUpdate, often several frames before the next snapshot.
+        [HarmonyPatch(typeof(Drone), "Update")]
+        internal static class ObservedMovement
+        {
+            static void Postfix(Drone __instance)
+            {
+                var sync = GameSync.Active;
+                if (sync?.Guest != true || !sync.Motion.samples.TryGetValue(__instance, out var sample) ||
+                    sample.Serial != sync.Motion.serial || NativePiloting.Predicting(__instance)) return;
+                sample.Target.ApplyMovement(__instance);
+            }
+        }
+
+        // Simulation suspension normally clears a local slot highlight each
+        // frame. Keep it while it belongs to the current snapshot and item.
+        [HarmonyPatch(typeof(BaseDroneUpgrade), nameof(BaseDroneUpgrade.StopBlinkForUI))]
+        internal static class SlotHighlight
+        {
+            static bool Prefix(BaseDroneUpgrade __instance)
+            {
+                var sync = GameSync.Active;
+                if (sync?.Guest != true || __instance.drone == null || __instance.Definition == null ||
+                    !sync.Motion.samples.TryGetValue(__instance.drone, out var sample) || sample.Target == null) return true;
+                foreach (var gear in sample.Target.Gear)
+                    if (gear.Id == __instance.Id && gear.DroneType == __instance.Definition.Type) return !gear.Blinking;
+                return true;
+            }
         }
 
         public bool IsNavigating(int number)
@@ -79,6 +114,7 @@ namespace CoopPlay
                             current.DVPSeed = saved.DVPSeed;
                             current.CSID = saved.CSID;
                             current.OriginalSpeed = saved.OriginalSpeed;
+                            current.TraitPitchOffset = saved.TraitPitchOffset;
                             current.engineType = saved.engineType;
                         }
                         current.DroneName = state.Name;
@@ -91,13 +127,7 @@ namespace CoopPlay
                     throw new InvalidDataException("Inconsistent drone roster.");
                 return drone.Native;
             }
-            var item = manager.LootableDronesList.Find(d => d != null && d.DroneNumber == state.Number);
-            if (item != null) return item;
-            var rooms = DungeonManager.Instance.rooms;
-            if (state.Room < 0 || state.Room >= rooms.Length) return null;
-            int count = manager.LootableDronesList.Count;
-            manager.PlaceLootableDrone(state.Number, rooms[state.Room], state.Position, true, state.Repairable);
-            return count < manager.LootableDronesList.Count ? manager.LootableDronesList[count] : null;
+            return state.ResolveWreck(manager);
         }
 
         public void Apply(DroneFrame[] drones, bool instant)
@@ -186,13 +216,17 @@ namespace CoopPlay
         public void Render(Session game)
         {
             float now = Time.realtimeSinceStartup;
+            bool motor = false;
             foreach (var s in samples.Values)
             {
                 var d = s.Drone;
-                if (d == null || s.Serial != serial || d.IsInSpace) continue;
+                if (d == null || s.Serial != serial) continue;
                 var state = s.Target;
                 float age = Mathf.Max(0, now - s.Received);
                 s.Predicted = age < 0.15f && NativePiloting.Predicting(d) && !state.Dead && !state.Automatic;
+                bool moving = state.MotorSound(d, s.Predicted);
+                motor |= moving;
+                if (d.IsInSpace) continue;
                 Vector3 point;
                 float angle;
                 if (s.Predicted)
@@ -211,9 +245,32 @@ namespace CoopPlay
                     angle = Mathf.LerpAngle(s.Angle, state.Angle, t);
                     if (t < 1 && s.From != state.Position) Interpolations++;
                 }
+                bool moved = moving && !s.Predicted && (point != d.Position ||
+                    Mathf.Abs(Mathf.DeltaAngle(d.transform.eulerAngles.z, angle)) > 0.01f);
                 d.MoveToPosition(point);
                 Rotate(d, angle);
+                if (moved) LeaveLight(d);
             }
+            // The schematic uses one non-looping clip for the fleet. Native
+            // movement retriggers it while needed and lets the last play finish.
+            // StopMovement is for a camera change, not for parking a drone.
+            if (motor && !GlobalSettings.IsGamePaused && GlobalSettings.cameraMode == CameraMode.Schematic)
+                DroneManager.Instance.PlaySingleSVDroneSound();
+        }
+
+        // Interpolation skips PostMoveStep. Leave the same short-lived light
+        // at the displayed pose, with the listener's camera and graphics options.
+        static void LeaveLight(Drone drone)
+        {
+            var manager = DroneManager.Instance;
+            if (GlobalSettings.IsGamePaused || GlobalSettings.cameraMode != CameraMode.Drone ||
+                !manager.EnableStaleData || drone.IsBraking || drone.isPumpingFuel ||
+                manager.EnableStaleDataOnCurrentOnly && manager.CurrentDrone != drone) return;
+            Transform spot;
+            if (manager.DebugUseCameraArraySpotlight) spot = drone.transform.Find("SpotlightTestCameraArray");
+            else if (manager.DebugUseTestSpotlight && drone.Swival != null) spot = drone.Swival.transform.Find("SpotlightTest");
+            else spot = drone.transform.Find("Spotlight");
+            if (spot != null && spot.GetComponent<Light>() is Light light) manager.DropLight(drone, light);
         }
     }
 }

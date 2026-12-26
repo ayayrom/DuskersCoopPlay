@@ -41,9 +41,10 @@ internal static class RecoveryTests
     {
         Run(false);
         Run(true);
+        Run(false, missedReset: true);
     }
 
-    static void Run(bool delayedSuccessor)
+    static void Run(bool delayedSuccessor, bool missedReset = false)
     {
         var hub = new Hub();
         float time = 0;
@@ -95,11 +96,37 @@ internal static class RecoveryTests
         if (!games.All(g => g.Chat.Length == 64 && g.Chat[0] == "Operator1 > Message 6" &&
             g.Chat[63] == "Operator1 > Message 69")) throw new Exception("Unbounded or missing chat history");
         host.Start(77);
+        host.Difficulty = 0x3261;
         host.Begin(Stage.Map, 4);
         host.SetSnapshot([55]);
         host.SetCheckpoint([42]);
         host.StableMap = true;
         Until(() => games.All(g => g.AllReady));
+        if (games.Any(g => g.Difficulty != host.Difficulty))
+            throw new Exception("Missing initial difficulty settings");
+        if (missedReset)
+        {
+            // A received the new campaign, but B's link stalled before the
+            // reset. After a transfer both must use A's restored universe.
+            games.Remove(b);
+            host.Begin(Stage.Loading, 0);
+            host.Difficulty = 0x81242;
+            host.Begin(Stage.Map, 5, reset: RunReset.Universe, seed: 88);
+            host.SetSnapshot([56]);
+            host.SetCheckpoint([42]);
+            Until(() => a.Seed == 88 && a.RestoreCampaign.Single() == 56);
+            if (b.Seed != 77 || b.Difficulty != 0x3261) throw new Exception("Missing the stalled guest");
+            Exit(host);
+            hub.Owner = 2;
+            games.Add(b);
+            Until(() => games.All(g => g.Generation == 2 && g.AllReady));
+            if (games.Any(g => g.Seed != 88 || g.Ship != 5 || g.RestoreCampaign.Single() != 56 ||
+                    g.Difficulty != 0x81242))
+                throw new Exception("A stale guest kept the previous universe");
+            foreach (var game in games) game.Dispose();
+            Console.WriteLine("A stalled guest followed the successor's reset campaign.");
+            return;
+        }
         if (delayedSuccessor)
         {
             int edits = 0;

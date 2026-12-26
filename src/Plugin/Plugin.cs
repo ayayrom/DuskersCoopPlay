@@ -51,7 +51,7 @@ namespace CoopPlay
             Departure.Install(mod);
             MissionLog.Install(mod);
             CampaignJournal.Install(mod);
-            Authority.Install(mod);
+            Authority.Install(mod, () => reloading);
             CombatSync.Install(mod);
             MissionMessages.Install(mod);
             mod.Patch(typeof(CrewMenu));
@@ -158,8 +158,7 @@ namespace CoopPlay
         {
             if (session == null || !session.Hosting || !session.Connected || session.Started) return;
             resume = selected;
-            int seed = selected?.Seed ?? (BitConverter.ToInt32(Guid.NewGuid().ToByteArray(), 0) & int.MaxValue);
-            session.Start(Math.Max(1, seed), selected?.ScriptedOpening == true);
+            session.Start(selected?.Seed ?? Session.NewSeed(), selected?.ScriptedOpening == true);
         }
 
         GameSync.MissionCheckpoint checkpoint;
@@ -273,6 +272,13 @@ namespace CoopPlay
                 {
                     if (Time.realtimeSinceStartup > reloadDeadline) throw new System.IO.IOException("Host migration timed out.");
                     if (GameMenus.Kind != MenuKind.Main || Controls.Focus != InputLayer.MainMenu) return;
+                    // A guest can miss the old host's final reset. Let the
+                    // successor supply its seed before generating the map.
+                    if (session.AwaitingOwner)
+                    {
+                        session.Tick(Time.realtimeSinceStartup, readInput, writeWorld, readWorld);
+                        if (session.AwaitingOwner || session.Hosting) return;
+                    }
                     OnlineRun.Restore();
                     sync.Join(mod, session);
                     if (session.Hosting) sync.Recover(checkpoint);
@@ -300,7 +306,7 @@ namespace CoopPlay
                 {
                     if (!(GameMenus.Current is LobbyMenu lobby)) { Leave(); return; }
                     lobby.Refresh();
-                    if (!session.Started) return;
+                    if (!session.Started || !session.Hosting && session.Difficulty < 0) return;
 
                     // LaunchGameFinal expects the main menu at the top of the native stack.
                     MenuPanelUI.Instance.PopMenu(lobby);

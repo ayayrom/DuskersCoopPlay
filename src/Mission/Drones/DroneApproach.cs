@@ -134,7 +134,7 @@ namespace CoopPlay
                     if (tow == null || ReferenceEquals(tow, drone) || !tow.CanBeTowed || tow.IsBeingTowed) return false;
                     name = "tow";
                     obj = tow.UnderlyingGameObject;
-                    args.Add(tow.TowId);
+                    args.Add(tow.TowId.ToLower());
                     collision = CollisionType.Proximity;
                     break;
                 default: return false;
@@ -143,7 +143,7 @@ namespace CoopPlay
             var pending = new ExecutedCommand(new CommandDefinition(name, ""), args, new List<int>(), name);
             var brain = drone.brain;
             brain.SetProximity(collision == CollisionType.Proximity ? 1.2f : 0f);
-            manual.SetValue(drone, false);
+            DroneFrame.ManualControl(drone) = false;
             busy.SetValue(drone, true);
             brain.NavigateToObjectAndExecuteCommand(obj, pending, collision);
             RestoreTimer(brain.StateMoveToAndExecuteCommand);

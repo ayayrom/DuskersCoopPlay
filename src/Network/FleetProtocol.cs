@@ -4,7 +4,7 @@ using System.IO;
 namespace CoopPlay
 {
     internal enum CrewView : byte { System, Galaxy, Universe, Modifications, Ship, Drones, Boarding, Travel,
-        Briefing, Schematic, Drone, Log, Aliases, Swap, Menu, Loading }
+        Briefing, Schematic, Drone, Log, Aliases, Swap, Menu, Loading, Trading }
     internal enum FleetAction : byte { Assign, Equip, Store, InstallShip, StoreShip, Modify, Craft, Scrap, Rename }
 
     // A cursor identifies a native object or list position, never screen
@@ -144,7 +144,7 @@ namespace CoopPlay
         static CrewView ReadView(BinaryReader r)
         {
             var view = (CrewView)r.ReadByte();
-            if (view > CrewView.Loading) throw new InvalidDataException("Unknown crew view.");
+            if (view > CrewView.Trading) throw new InvalidDataException("Unknown crew view.");
             return view;
         }
 

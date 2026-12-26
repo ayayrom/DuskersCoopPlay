@@ -19,8 +19,8 @@ namespace CoopPlay
 
         public static string Parse(string[] words, List<PilotInput> requests)
         {
-            if (Views.Mode != CameraMode.Drone || World.SelectedDrone == null) return "Select a drone to swap upgrades.";
-            var left = World.SelectedDrone.Native;
+            var left = NativePiloting.Selected?.Native;
+            if (Views.Mode != CameraMode.Drone || left == null) return "Select a drone to swap upgrades.";
             var numbers = new List<int>();
             var items = new List<string>();
             for (int i = 1; i < words.Length; i++)

@@ -23,12 +23,15 @@ namespace CoopPlay
         static readonly FieldInfo outage = AccessTools.Field(typeof(TransporterShipUpgrade), "isDeadAir");
         static readonly FieldInfo restore = AccessTools.Field(typeof(TransporterShipUpgrade), "timerForceReceiverOnline");
         static readonly FieldInfo attempt = AccessTools.Field(typeof(TransporterShipUpgrade), "timerLastAttempt");
+        static readonly FieldInfo retry = AccessTools.Field(typeof(TransporterShipUpgrade), "failSafe");
+        static readonly FieldInfo stability = AccessTools.Field(typeof(TransporterShipUpgrade), "strengthErraticFactor");
         EquipmentState[] installed;
-        bool deadAir;
+        bool deadAir, terminalAccessed;
+        float idle, barkAge;
         float nextSignal, lastAttempt;
         int[] drones;
-        bool canJump, jumping;
-        float remaining, recharge;
+        bool canJump, jumping, canSignal, retryPending;
+        float remaining, recharge, signalFactor;
         int signals, target, inlet;
 
         internal static TransporterShipUpgrade.ReceiverData Signal(TransporterReceiver receiver)
@@ -42,13 +45,24 @@ namespace CoopPlay
 
         internal static void Write(BinaryWriter w)
         {
+            // The first connection unlocks terminal commands for the rest of
+            // the mission, even after the operator or upgrade disconnects.
+            w.Write(TerminalManager.Instance != null && TerminalManager.Instance.TerminalAccessed);
+            // The next host continues the current cooldown on its own clock.
+            w.Write(Presentation.ShipIdle(DungeonManager.Instance));
+            w.Write(UnityEngine.Mathf.Clamp(UnityEngine.Time.time - Presentation.LastBark, 0, 7));
             var items = ShipSystems.Installed;
             w.Size(items.Length, 32);
             foreach (var item in items)
             {
                 EquipmentState.Write(w, item, -1);
-                if (item is TransporterShipUpgrade)
+                if (item is TransporterShipUpgrade transport)
                 {
+                    // Exhaustion stops receiver updates. The jump cooldown
+                    // and the retry window are independent of that switch.
+                    w.Write(transport.CanTransport);
+                    w.Write((bool)retry.GetValue(item));
+                    w.Write((float)stability.GetValue(item));
                     w.Write((bool)ready.GetValue(item));
                     w.Write((bool)delayed.GetValue(item));
                     w.Write((float)delay.GetValue(item));
@@ -72,12 +86,18 @@ namespace CoopPlay
 
         internal static SystemsFrame Read(BinaryReader r)
         {
-            var state = new SystemsFrame { installed = new EquipmentState[r.Size(32)] };
+            var state = new SystemsFrame {
+                terminalAccessed = r.ReadBoolean(), idle = r.Real(0, 420), barkAge = r.Real(0, 7),
+                installed = new EquipmentState[r.Size(32)]
+            };
             for (int i = 0; i < state.installed.Length; i++)
             {
                 var item = state.installed[i] = EquipmentState.Read(r, -1, true);
                 if (item.ShipType == ShipUpgradeType.Transporter)
                 {
+                    state.canSignal = r.ReadBoolean();
+                    state.retryPending = r.ReadBoolean();
+                    state.signalFactor = r.Real(0, 1);
                     state.canJump = r.ReadBoolean();
                     state.jumping = r.ReadBoolean();
                     state.remaining = r.Real();
@@ -97,15 +117,21 @@ namespace CoopPlay
 
         internal void Apply()
         {
+            if (TerminalManager.Instance != null) TerminalManager.Instance.TerminalAccessed = terminalAccessed;
+            Presentation.ShipIdle(DungeonManager.Instance) = idle;
+            Presentation.LastBark = UnityEngine.Time.time - barkAge;
             var rooms = DungeonManager.Instance.rooms;
             foreach (var state in installed)
             {
                 var item = ShipSystems.Get(state.ShipType);
                 if (item == null || item.Id != state.Id) throw new InvalidDataException("Ship upgrade mismatch.");
                 state.Apply(item);
-                if (item is TransporterShipUpgrade)
+                if (item is TransporterShipUpgrade transport)
                 {
                     if (target >= rooms.Length) throw new InvalidDataException("Unknown transporter room.");
+                    if (transport.CanTransport != canSignal) Authority.Set(transport, "CanTransport", canSignal);
+                    retry.SetValue(item, retryPending);
+                    stability.SetValue(item, signalFactor);
                     ready.SetValue(item, canJump);
                     delayed.SetValue(item, jumping);
                     delay.SetValue(item, remaining);

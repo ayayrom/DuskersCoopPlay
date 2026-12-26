@@ -7,10 +7,22 @@ namespace CoopPlay
     {
         internal static Session Game;
 
+        // A breach or Collector recovery can remove a drone from the roster
+        // while the camera still points at its preserved native object.
+        internal static DroneHandle Selected
+        {
+            get
+            {
+                var drone = World.SelectedDrone;
+                return drone?.IsCurrent == true ? drone : null;
+            }
+        }
+
         internal static bool Predicting(Drone drone)
         {
             if (Game == null || Game.Hosting || !Game.AllReady || Game.Synchronizing || Game.Stage != Stage.Mission ||
-                drone == null || drone.isBeingPulledOut || drone.IsInSpace ||
+                drone == null || drone.IsDead || drone.IsStunned || drone.isBeingPulledOut || drone.IsInSpace ||
+                GameSync.Active?.Motion.KnockedBack(drone) == true ||
                 !GuestControls.Manual || DroneManager.Instance.CurrentDrone != drone) return false;
             var input = Game.LocalInput;
             return input.Epoch == Game.Epoch && input.Drone == drone.DroneNumber && input.Buttons != 0 &&

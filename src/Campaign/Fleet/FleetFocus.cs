@@ -73,6 +73,43 @@ namespace CoopPlay
             for (int i = list.CurrentHighlightedIndex; i < Math.Min(index, list.ItemCount - 1); i++) list.MoveDown();
         }
 
+        // Both lists cache their first source, even across Hide and Show.
+        // Discard those references whenever a checkpoint replaced the fleet.
+        internal static void RebindTrade()
+        {
+            var window = TradeUI.Instance;
+            if (window == null) return;
+            AccessTools.Field(typeof(UIFuelList), "sourceInventory").SetValue(window.FuelListPlayer, null);
+            AccessTools.Field(typeof(UIShipUpgradeSellableList), "sourceInventoryDict")
+                .SetValue(window.ShipUpgradeListPlayer, null);
+        }
+
+        internal static void RefreshTrade()
+        {
+            var window = TradeUI.Instance;
+            if (window == null || !window.IsShowing || !(Maps.SelectedShip is TradingPostInfo)) return;
+            var ui = Traverse.Create(window);
+            var list = ui.Field("selectedList").GetValue<IUIList>() ?? window.CategoryList;
+            int category = window.CategoryList.CurrentHighlightedIndex;
+            int index = list.CurrentHighlightedIndex, page = list.CurrentPageIndex;
+            var state = ui.Field("currentViewState").GetValue();
+            window.Refresh();
+            window.RefreshScrap();
+            Move(window.CategoryList, category, 0);
+            ui.Field("selectedCategoryItem").SetValue(window.CategoryList.SelectHighlightedItem());
+            if (list.ItemCount == 0)
+            {
+                state = Enum.Parse(state.GetType(), "CategoryList");
+                list = window.CategoryList;
+            }
+            bool browsing = !ReferenceEquals(list, window.CategoryList);
+            if (browsing) Move(list, index, page);
+            ui.Field("selectedItem").SetValue(browsing ? list.SelectHighlightedItem() : null);
+            ui.Field("selectedList").SetValue(list);
+            ui.Method("SetView", state).GetValue();
+            list.GetHighlightedItem()?.Highlight();
+        }
+
         internal static void RefreshMods(ModificationUI window, bool ownEdit)
         {
             var ui = Traverse.Create(window);

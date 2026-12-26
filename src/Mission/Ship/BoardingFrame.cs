@@ -15,9 +15,12 @@ namespace CoopPlay
         static readonly FieldInfo leaving = Field("isFadingOutShip");
         static readonly FieldInfo arriving = Field("isFadingInShip");
         static readonly FieldInfo moving = Field("isMovingShip");
-        static readonly FieldInfo turn = Field("isDockingChanging90Deg");
-        static readonly FieldInfo flipX = Field("isDockingOnOppositeX");
-        static readonly FieldInfo flipY = Field("isDockingOnOppositeY");
+        static readonly AccessTools.FieldRef<BoardingShip, bool> turn =
+            AccessTools.FieldRefAccess<BoardingShip, bool>("isDockingChanging90Deg");
+        static readonly AccessTools.FieldRef<BoardingShip, bool> flipX =
+            AccessTools.FieldRefAccess<BoardingShip, bool>("isDockingOnOppositeX");
+        static readonly AccessTools.FieldRef<BoardingShip, bool> flipY =
+            AccessTools.FieldRefAccess<BoardingShip, bool>("isDockingOnOppositeY");
         static readonly FieldInfo facing = Field("dockingChange");
         static readonly FieldInfo fade = Field("timerFade");
         static readonly FieldInfo transit = Field("timerMove");
@@ -66,7 +69,12 @@ namespace CoopPlay
             }
             var phase = !ship.IsRedockingShip ? Phase.Docked : (bool)leaving.GetValue(ship) ? Phase.Departing :
                 (bool)arriving.GetValue(ship) ? Phase.Arriving : Phase.Moving;
-            w.Write((int)phase);
+            // The game retains the last turn and reflections when docking
+            // ends, even after releasing the passenger lists.
+            w.Write((byte)phase);
+            w.Write(turn(ship));
+            w.Write(flipX(ship));
+            w.Write(flipY(ship));
             if (phase == Phase.Docked) return;
             w.Write(ship.ShipAlpha);
             w.Write((float)(phase == Phase.Moving ? transit : fade).GetValue(ship));
@@ -75,9 +83,6 @@ namespace CoopPlay
             w.Write(point.y);
             w.Write(point.z);
             w.Write(ship.transform.eulerAngles.z);
-            w.Write((bool)turn.GetValue(ship));
-            w.Write((bool)flipX.GetValue(ship));
-            w.Write((bool)flipY.GetValue(ship));
             w.Write((int)facing.GetValue(ship));
             for (int group = 0; group < manifests.Length; group++)
             {
@@ -114,15 +119,16 @@ namespace CoopPlay
                 state.remaining = r.Real(0, 10000);
                 state.next = r.Range(-1, 10000);
             }
-            state.phase = r.Kind<Phase>();
+            state.phase = (Phase)r.ReadByte();
+            if (state.phase > Phase.Arriving) throw new InvalidDataException("Invalid docking phase.");
+            state.quarterTurn = r.ReadBoolean();
+            state.reverseX = r.ReadBoolean();
+            state.reverseY = r.ReadBoolean();
             if (state.phase == Phase.Docked) return state;
             state.alpha = r.Real(0, 1);
             state.time = r.Real(0, 10000);
             state.position = new Vector3(r.Real(), r.Real(), r.Real());
             state.angle = r.Real(-360, 360);
-            state.quarterTurn = r.ReadBoolean();
-            state.reverseX = r.ReadBoolean();
-            state.reverseY = r.ReadBoolean();
             state.change = r.Range(0, 13);
             state.passengers = new Passenger[manifests.Length][];
             for (int i = 0; i < state.passengers.Length; i++)
@@ -162,6 +168,9 @@ namespace CoopPlay
                 countdown.SetValue(ship, remaining);
                 notice.SetValue(ship, next);
             }
+            turn(ship) = quarterTurn;
+            flipX(ship) = reverseX;
+            flipY(ship) = reverseY;
             if (phase == Phase.Docked && !ship.IsRedockingShip) return changed;
             Authority.Set(ship, "IsRedockingShip", phase != Phase.Docked);
             Authority.Set(ship, "destinationAirlock", detached ? port : null);
@@ -175,9 +184,6 @@ namespace CoopPlay
             arriving.SetValue(ship, phase == Phase.Arriving);
             transit.SetValue(ship, phase == Phase.Moving ? time : 0);
             fade.SetValue(ship, phase == Phase.Moving ? 0 : time);
-            turn.SetValue(ship, quarterTurn);
-            flipX.SetValue(ship, reverseX);
-            flipY.SetValue(ship, reverseY);
             facing.SetValue(ship, Enum.ToObject(facing.FieldType, change));
             float opacity = phase == Phase.Docked ? 1 : alpha;
             Authority.Set(ship, "ShipAlpha", opacity);

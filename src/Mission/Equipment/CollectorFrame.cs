@@ -31,9 +31,62 @@ namespace CoopPlay
         }, name => Field("countCollected" + name));
         static readonly FieldInfo removing = AccessTools.Field(typeof(DroneManager), "dronesToRemoveList");
         internal static List<Drone> Pending => (List<Drone>)removing.GetValue(DroneManager.Instance);
+
+        // Punctures pass active drones to the wreck collector. This loses
+        // their player records and can collide with a real wreck's number.
+        [HarmonyPatch(typeof(Room), "VaporizePlayerDrones")]
+        internal static class Breach
+        {
+            static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions) =>
+                Transpilers.MethodReplacer(instructions,
+                    AccessTools.Method(typeof(CollectorPermUpgrade), nameof(CollectorPermUpgrade.CollectLootableDrone)),
+                    AccessTools.Method(typeof(Breach), nameof(Collect)));
+
+            static bool Collect(CollectorPermUpgrade collector, Drone drone) => NativePiloting.Game == null ?
+                collector.CollectLootableDrone(drone) : drone.IsInSpace || collector.CollectFleetDrone(drone);
+        }
+
+        // Room.Update can pull a passenger a second time before deferred
+        // removal, or after Reclaim restores the roster for exit. Keep
+        // recovered crew out of the vacuum until they reach the ship.
+        [HarmonyPatch(typeof(Drone), nameof(Drone.Vaporize))]
+        internal static class Ejection
+        {
+            static void Postfix(Drone __instance)
+            {
+                if (NativePiloting.Game == null || !__instance.IsInSpace ||
+                    !DroneManager.Instance.dronesList.Contains(__instance)) return;
+                __instance.CurrentRoom = null;
+                __instance.CurrentCorridor = null;
+            }
+        }
+
+        // A direct puncture calls PullOutOfRoom immediately after Vaporize.
+        // A moving drone's own Update can also put it back in the breached
+        // room that same frame. Neither should simulate a stored passenger.
+        [HarmonyPatch]
+        internal static class Stowed
+        {
+            static IEnumerable<MethodBase> TargetMethods()
+            {
+                yield return AccessTools.Method(typeof(Drone), "Update");
+                yield return AccessTools.Method(typeof(Drone), nameof(Drone.PullOutOfRoom));
+            }
+
+            static bool Prefix(Drone __instance) => !__instance.IsInSpace || NativePiloting.Game == null;
+        }
+
+        // Depressurization and the room's regular update can see the same
+        // mine, trap or stun charge until Unity destroys it at frame end.
+        [HarmonyPatch(typeof(CollectorPermUpgrade), nameof(CollectorPermUpgrade.CollectDroppableItem))]
+        internal static class RecoverDrop
+        {
+            static bool Prefix(DropableItem __0) => NativePiloting.Game == null || !__0.IsInSpace;
+        }
+
         internal static CollectorPermUpgrade Current =>
             CollectorPermUpgrade.Instance != null && (GlobalSettings.GameState.ThePlayer.HasShipUpgradeInstalled(ShipUpgradeType.PermCollector) ||
-                Departure.HullChanged && (CollectorPermUpgrade.Instance.collectedFleetDrones != null ||
+                GlobalSettings.CommandeeringShip && (CollectorPermUpgrade.Instance.collectedFleetDrones != null ||
                     CollectorPermUpgrade.Instance.collectedLootableDrones != null)) ? CollectorPermUpgrade.Instance : null;
         Passenger[] passengers;
         int[] counts;
@@ -230,23 +283,27 @@ namespace CoopPlay
             }
         }
 
-        // The vanilla report counts probe references instead of its own counter.
+        // The vanilla report counts probe references. A guest or promoted
+        // host holds credits for destroyed objects and may also collect more
+        // probes locally before the next attempt to leave.
         [HarmonyPatch(typeof(CollectorPermUpgrade), "GetMissionStatusString")]
         internal static class Report
         {
             static void Prefix(CollectorPermUpgrade __instance, out List<ProbeItem> __state)
             {
-                __state = null;
-                if (NativePiloting.Game == null) return;
-                int count = (int)totals[3].GetValue(__instance);
-                if (count == 0) return;
                 __state = (List<ProbeItem>)probes.GetValue(__instance);
-                probes.SetValue(__instance, new List<ProbeItem>(new ProbeItem[count]));
+                var game = GameSync.Active;
+                if (game == null || Current != __instance) return;
+                int count = (int)totals[3].GetValue(__instance);
+                foreach (var credit in game.RecoveredItems)
+                    if (credit.Type == DropItemType.Probe) count++;
+                if (count != 0)
+                    probes.SetValue(__instance, new List<ProbeItem>(new ProbeItem[count + (__state?.Count ?? 0)]));
             }
 
             static void Finalizer(CollectorPermUpgrade __instance, List<ProbeItem> __state)
             {
-                if (NativePiloting.Game != null && (int)totals[3].GetValue(__instance) > 0)
+                if (GameSync.Active != null && !ReferenceEquals(probes.GetValue(__instance), __state))
                     probes.SetValue(__instance, __state);
             }
         }

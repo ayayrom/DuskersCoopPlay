@@ -8,7 +8,7 @@ using UnityEngine;
 
 public sealed partial class Probe
 {
-    static string finalReport;
+    static string finalReport, finalStatistics;
     static int finalDays;
     static bool nativeDefeat;
     bool soloStarted;
@@ -51,7 +51,8 @@ public sealed partial class Probe
                 if (finalReport != null)
                 {
                     Check(nativeDefeat && finalReport.Length > 30, "Native game over or statistics missing");
-                    if (!Together("ended", finalDays + "/" + finalReport)) return;
+                    if (!Together("ended", finalDays + "/" + finalReport) ||
+                        !Together("totals", finalStatistics)) return;
                     Log("Matched final statistics at day " + finalDays + " after four boarded ships");
                     Next();
                     return;

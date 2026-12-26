@@ -12,16 +12,20 @@ namespace CoopPlay
         const int MaxArchive = 8 * Protocol.MaxWorld;
         public FleetFrame Fleet;
         public StarChart Chart;
+        public GalaxyHistory Galaxies;
         public CampaignJournal Journal;
+        public FlightHistory Flights;
         public byte[] ModState;
 
-        public static byte[] Archive()
+        public static byte[] Archive(GalaxyHistory.Cache galaxies)
         {
             using (var raw = new MemoryStream())
             using (var data = new BinaryWriter(raw))
             {
                 StarChart.Write(data);
+                GalaxyHistory.Write(data, galaxies);
                 CampaignJournal.Write(data);
+                FlightHistory.Write(data);
                 if (raw.Length > MaxArchive) throw new InvalidOperationException("Campaign history is too large.");
                 using (var packed = new MemoryStream())
                 using (var writer = new BinaryWriter(packed))
@@ -88,7 +92,9 @@ namespace CoopPlay
         void ReadHistory(BinaryReader r)
         {
             Chart = StarChart.Read(r);
+            Galaxies = GalaxyHistory.Read(r, Chart.Galaxy);
             Journal = CampaignJournal.Read(r);
+            Flights = FlightHistory.Read(r);
         }
     }
 }

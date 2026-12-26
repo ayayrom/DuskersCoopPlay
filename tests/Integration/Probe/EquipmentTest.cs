@@ -2,21 +2,33 @@ using System;
 using System.Collections.Generic;
 using CoopPlay;
 using DuskersAPI;
+using HarmonyLib;
 using UnityEngine;
 
 public sealed partial class Probe
 {
-    int trapCharges, trapIdentity;
+    int trapCharges, trapIdentity, weaponAlerts, deployments;
+    bool heardStun, heardMine, sensorFlash, probeFlash;
+    AudioClip stunClip;
+    AudioClip[] mineClips;
     string deviceRoster;
 
-    static void PlaceHardware(Drone drone)
+    static ColorBlinkManager DamageFlash(DropableItem item) =>
+        (ColorBlinkManager)AccessTools.Field(item.GetType(), "_blinkManager").GetValue(item);
+
+    static void AdvanceFlash(DropableItem item, float seconds)
+    {
+        item.GetComponent<Renderer>().material.color = DamageFlash(item).Update(seconds);
+    }
+
+    static ShipUpgradeInGameObject PlaceHardware(Drone drone, float distance = 0.72f)
     {
         var dungeon = DungeonManager.Instance;
         var module = Instantiate(ResourceManager.ShipUpgradeObjectPrefab).GetComponent<ShipUpgradeInGameObject>();
         module.ThisUpgrade = ShipUpgradeFactory.CreateUpgrade(ShipUpgradeType.RemotePower);
         module.roomLocation = drone.CurrentRoom;
         module.ShipUpgradeStatus = ShipUpgradeInGameObject.ShipUpgradeStatusEnum.Loose;
-        module.MoveToPosition(drone.Position + Vector3.up * 0.72f);
+        module.MoveToPosition(drone.Position + Vector3.up * distance);
         dungeon.ShipUpgrades.Add(module);
         module.Scanned();
         var pickup = (UpgradePickupItem)Instantiate(dungeon.PickupItemTemplate, drone.Position, Quaternion.identity);
@@ -24,6 +36,7 @@ public sealed partial class Probe
         pickup.roomLocation = drone.CurrentRoom;
         drone.CurrentRoom.roomItems.Add(pickup);
         pickup.UpdateCameraView();
+        return module;
     }
 
     bool PrepareSharedItem()
@@ -73,8 +86,13 @@ public sealed partial class Probe
                     relay.Charges == 3 && relay.Cooldown > 0 && (Host ? relay.Data == "local-only" : string.IsNullOrEmpty(relay.Data)),
                     "Lost shared equipment across boarding");
                 ListenForResults();
+                PresentationEvents.Playing.Subscribe(probeMod, sound =>
+                {
+                    if (!sound.IsCancelled && sound.Sound == GameAudio.SoundEnum.WeaponTriggered) weaponAlerts++;
+                });
                 Session.Notification += value =>
                 {
+                    if (value.Kind == EventKind.Effect && value.Effect == MissionEffect.Drop) deployments++;
                     if (value.Kind == EventKind.Damage && value.Amount == 13)
                     {
                         if (!Host) Check(CombatSync.Find(Sync.Enemies, value.Target) == (ICombatTarget)
@@ -97,10 +115,17 @@ public sealed partial class Probe
                 Next();
                 break;
             case 8:
-                if (hardware == null || !hardware.WasScanned || !hardware.CanBeTowed || pickup == null ||
-                    trap == null || two.Upgrade(DroneUpgradeType.Stun) == null) return;
-                trapCharges = trap.Quantity;
-                if (!Together("hardware", hardware.TowId + "/" + pickup.UpgradeItem.Id + "/" + trapCharges)) return;
+                if (!Seen("hardware", index))
+                {
+                    if (hardware == null || !hardware.WasScanned || !hardware.CanBeTowed || pickup == null ||
+                        trap == null || two.Upgrade(DroneUpgradeType.Stun) == null) return;
+                    trapCharges = trap.Quantity;
+                    int nextDrone = UniverseSaveFile.Get("LAST_DU_ID", 1), nextShip = UniverseSaveFile.Get("LAST_SU_ID", 1);
+                    Check(nextDrone > pickup.UpgradeItem.Id && nextShip > hardware.ThisUpgrade.Id, "Live upgrade ID could be reused");
+                    Mark("hardware", hardware.TowId + "/" + pickup.UpgradeItem.Id + "/" + trapCharges +
+                        "/" + nextDrone + "/" + nextShip);
+                }
+                if (!Together("hardware", ReadMarker("hardware", index))) return;
                 if (index == 1)
                 {
                     Issue("sensor 1");
@@ -128,36 +153,67 @@ public sealed partial class Probe
                 deviceRoster = string.Join("|", roster.ToArray());
                 trapIdentity = Sync.Drops.Id(bomb.Native);
                 Check(trap.Quantity == trapCharges - 1 && sensor.Motion != MotionReading.Inactive, "Device charge");
-                if (!Together("placed", deviceRoster)) return;
+                if (!Together("placed", deviceRoster) || !Together("statistics", StatisticsKey())) return;
                 if (Host)
                 {
+                    Ok(MissionControl.Pause());
                     Ok(probe.SetConnection(false));
-                    ((ICombatTarget)sensor.Native).TakeDamage(13, DamageType.Physical, null);
+                    ((ICombatTarget)sensor.Native).TakeDamage(13, DamageType.Physical, two.Native);
+                    ((ICombatTarget)probe.Native).TakeDamage(10, DamageType.Physical, two.Native);
+                    AdvanceFlash(sensor.Native, 0.07f);
+                    AdvanceFlash(probe.Native, 0.13f);
                     pickup.collected = true;
                     hardware.MoveToPosition(one.Position + Vector3.right * 0.95f);
                 }
                 Next();
                 break;
             case 10:
-                if (hits != 1 || sensor.Health != 87 || probe.Connected || !Host && pickup != null ||
-                    Vector3.Distance(hardware.transform.position, one.Position + Vector3.right * 0.95f) > 0.05f ||
-                    !Together("changed")) return;
+                sensorFlash |= DamageFlash(sensor.Native).IsActive;
+                probeFlash |= DamageFlash(probe.Native).IsActive;
+                if (hits != 1 || sensor.Health != 87 || probe.Health != 90 || probe.Connected || !Host && pickup != null ||
+                    Vector3.Distance(hardware.transform.position, one.Position + Vector3.right * 0.95f) > 0.05f) return;
+                if (!Seen("changed", index))
+                {
+                    if (!MissionControl.IsPaused) return;
+                    Mark("changed", sensor.Native.GetComponent<Renderer>().material.color.ToString("F3") + "/" +
+                        probe.Native.GetComponent<Renderer>().material.color.ToString("F3"));
+                }
+                if (!Together("changed", ReadMarker("changed", index))) return;
+                Check(probeFlash && sensorFlash, "Missing device damage flash " + probeFlash + "/" + sensorFlash);
+                Check((bool)HarmonyLib.AccessTools.Field(typeof(SensorItem), "hasBeenAttacked").GetValue(sensor.Native),
+                    "Sensor lost its first attack warning");
+                Check(deployments == 6, "Incorrect deployment cue count " + deployments);
+                if (Host && MissionControl.IsPaused)
+                {
+                    // Leave the collected object in the room until every guest has
+                    // confirmed its removal, then clean up the test object too.
+                    Check(pickup != null && pickup.collected && room.roomItems.Remove(pickup),
+                        "Host lost the collected upgrade before cleanup");
+                    Destroy(pickup.gameObject);
+                    Ok(MissionControl.Resume());
+                }
+                if (MissionControl.IsPaused || index == 1 && !Terminal.Available) return;
                 if (index == 1) Issue("trap 1 pickup");
                 Next();
                 break;
             case 11:
+                Check(pickup == null, "Collected upgrade still present after cleanup");
                 if (!AllObserved("retrieved", devices.Length == 5 && bomb == null && trap.Quantity == trapCharges &&
                     results.Count == 7)) return;
                 if (index == 1) Issue("trap 1");
                 Next();
                 break;
             case 12:
-                if (bomb == null || devices.Length != 6 || results.Count != 8) return;
-                int fresh = Sync.Drops.Id(bomb.Native);
-                if (fresh == 0) return;
-                Check(fresh > trapIdentity && trap.Quantity == trapCharges - 1 && denied == 0, "Trap alias or charge");
-                if (!Together("replaced", deviceRoster + "/" + fresh)) return;
-                Log("Shared six drops " + deviceRoster + ", retrieval, replacement " + fresh + " and loose equipment");
+                if (!Seen("replaced", index))
+                {
+                    if (bomb == null || devices.Length != 6 || results.Count != 8) return;
+                    int fresh = Sync.Drops.Id(bomb.Native);
+                    if (fresh == 0) return;
+                    Check(fresh > trapIdentity && trap.Quantity == trapCharges - 1 && denied == 0, "Trap alias or charge");
+                    Mark("replaced", deviceRoster + "/" + fresh);
+                    Log("Shared six drops " + deviceRoster + ", retrieval, replacement " + fresh + " and loose equipment");
+                }
+                if (!Together("replaced", ReadMarker("replaced", index))) return;
                 if (index == 1)
                 {
                     Issue("sensor 1 pickup");
@@ -175,6 +231,8 @@ public sealed partial class Probe
                 if (!Together("recoverables")) return;
                 if (Host)
                 {
+                    // Park the roaming probe while slower clients confirm range.
+                    HarmonyLib.AccessTools.Field(typeof(ProbeItem), "_roomChangePauseTimer").SetValue(probe.Native, 10f);
                     one.Native.MoveToPosition(probe.Native.transform.position);
                     one.Native.CurrentRoom = probe.Room.Native;
                 }
@@ -189,7 +247,15 @@ public sealed partial class Probe
                 if (devices.Length != 1 || sensor == null || probe != null || results.Count != 13) return;
                 if (!Together("devices-returned", string.Join("|", results.ToArray()))) return;
                 Log("Recovered trap, lure, mine, stun and probe. Sensor remained deployed.");
-                if (Host) Issue("trap 1 drop");
+                if (Host)
+                {
+                    // Keep the listener and its equipment outside the trap blast.
+                    foreach (var enemy in Enemies.All) Ok(enemy.Remove());
+                    var target = Array.Find(World.Rooms, r => !r.IsBoardingVessel);
+                    one.Native.MoveToPosition(target.Center);
+                    one.Native.CurrentRoom = target.Native;
+                    Issue("trap 1 drop");
+                }
                 Next();
                 break;
             case 16:
@@ -198,7 +264,68 @@ public sealed partial class Probe
                 Next();
                 break;
             case 17:
-                if (!AllObserved("detonated", results.Count == 15 && bomb == null)) return;
+                if (!AllObserved("detonated", results.Count == 15 && bomb == null && weaponAlerts > 0)) return;
+                Check(weaponAlerts == 1, "Duplicate detonation alert");
+                if (Host)
+                {
+                    var target = Array.Find(World.Rooms, r => !r.IsBoardingVessel && r.Native != one.Native.CurrentRoom);
+                    two.Native.Drop(DropItemType.ProximityMine, (IDropperUpgrade)two.Upgrade(DroneUpgradeType.ProximityMine),
+                        target.Center, target.Native);
+                    two.Native.Drop(DropItemType.StunBomb, (IDropperUpgrade)two.Upgrade(DroneUpgradeType.Stun),
+                        target.Center, target.Native);
+                }
+                Next();
+                break;
+            case 18:
+                if (!Host && Views.Mode != CameraMode.Drone) Focus(2);
+                var stun = Array.Find(devices, d => d.Native is StunItem)?.Native as StunItem;
+                var mine = Array.Find(devices, d => d.Native is ProximityMineItem)?.Native as ProximityMineItem;
+                if (stun == null || mine == null || !Host && Views.Mode != CameraMode.Drone) return;
+                stunClip = stun.stunSound.clip;
+                mineClips = mine.explosionSoundArray;
+                if (!Together("deployed-charges")) return;
+                var mineLight = AccessTools.Field(typeof(ProximityMineItem), "timer");
+                var stunLight = AccessTools.Field(typeof(StunItem), "timer");
+                if (Host && !MissionControl.IsPaused)
+                {
+                    Ok(MissionControl.Pause());
+                    mineLight.SetValue(mine, 0.2f);
+                    stunLight.SetValue(stun, 0.8f);
+                    mine.GetComponent<Renderer>().material = mine.detonatedMtl;
+                    stun.GetComponent<Renderer>().material = stun.normalMtl;
+                }
+                if (!MissionControl.IsPaused || !Together("frozen-lights")) return;
+                if (!Host)
+                    Check(hardware != null && hardware.Show && hardware.GetComponent<Renderer>().enabled,
+                        "Host schematic hid loose hardware in the guest's drone view");
+                Check((float)mineLight.GetValue(mine) == 0.2f && (float)stunLight.GetValue(stun) == 0.8f &&
+                    mine.GetComponent<Renderer>().material.color == mine.detonatedMtl.color &&
+                    stun.GetComponent<Renderer>().material.color == stun.normalMtl.color, "Device lights out of phase");
+                Next();
+                break;
+            case 19:
+                if (!Together("explosives")) return;
+                if (Host && !Seen("fired"))
+                {
+                    Ok(MissionControl.Resume());
+                    Mark("fired");
+                    ((StunItem)Array.Find(devices, d => d.Native is StunItem).Native).Detonate();
+                    ((ProximityMineItem)Array.Find(devices, d => d.Native is ProximityMineItem).Native).Detonate();
+                }
+                // One-shots must outlive their source even when the host is
+                // using the schematic and the listener is in drone view.
+                if (!Host && !(heardStun && heardMine))
+                {
+                    foreach (var source in FindObjectsOfType<AudioSource>())
+                    {
+                        if (!source.isPlaying || source.clip == null) continue;
+                        heardStun |= source.clip == stunClip;
+                        heardMine |= Array.IndexOf(mineClips, source.clip) >= 0;
+                    }
+                }
+                if (!AllObserved("exploded", weaponAlerts >= 3 && (Host || heardStun && heardMine))) return;
+                Check(weaponAlerts == 3, "Duplicate mine or stun alert");
+                Log("Matched mine and stun detonations after deployment");
                 Finish("PASS");
                 break;
         }

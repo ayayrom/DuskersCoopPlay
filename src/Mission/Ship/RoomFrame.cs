@@ -6,23 +6,26 @@ using UnityEngine;
 
 namespace CoopPlay
 {
-    internal struct RoomFrame
+    internal partial struct RoomFrame
     {
         [Flags]
         enum State
         {
-            // Reserve 0x04 for compatibility with frames carrying host camera visibility.
-            Known = 1, Explored = 2, Scanned = 8, OnMap = 16, Powered = 32,
+            Known = 1, Explored = 2, ScanBlink = 4, Scanned = 8, OnMap = 16, Powered = 32,
             NoScanner = 64, NoMotion = 128, Vacuum = 256, Puncture = 512, LosingAir = 1024, RestoringAir = 2048,
             Warning = 4096, Filling = 8192, Radiation = 16384, Venting = 32768, Pending = 65536,
             Decontaminating = 131072, Possible = 262144, Likely = 524288, Boarding = 1048576,
-            InitialExposure = 2097152, PendingVent = 4194304, ExposedRadiation = 8388608, Creak = 16777216
+            InitialExposure = 2097152, PendingVent = 4194304, ExposedRadiation = 8388608, Creak = 16777216,
+            Entered = 1 << 25, PressureOverlay = 1 << 26, RadiationOverlay = 1 << 27,
+            PressureBlink = 1 << 28, RadiationBlink = 1 << 29, Schematic = 1 << 30
         }
         public Vector3 Center;
         public bool Boarding => Has(State.Boarding);
         State state;
         string label;
         SensorFrame motion;
+        BlinkFrame mapping, decompression, contamination;
+        Tint tint;
         int airlock;
         float factor;
         // The same timer fields are read or restored for every room on every tick.
@@ -37,8 +40,13 @@ namespace CoopPlay
         static readonly AccessTools.FieldRef<Room, bool> creak = AccessTools.FieldRefAccess<Room, bool>("isPendingMothershipCreak");
         float[] timers;
         bool warningFails;
-        static readonly System.Reflection.FieldInfo pressure = AccessTools.Field(typeof(Room), "_blinkManagerPressureLayer");
-        static readonly System.Reflection.FieldInfo radiation = AccessTools.Field(typeof(Room), "_blinkManagerRadiationLayer");
+        static readonly AccessTools.FieldRef<Room, ColorBlinkManager> pressure =
+            AccessTools.FieldRefAccess<Room, ColorBlinkManager>("_blinkManagerPressureLayer");
+        static readonly AccessTools.FieldRef<Room, ColorBlinkManager> radiation =
+            AccessTools.FieldRefAccess<Room, ColorBlinkManager>("_blinkManagerRadiationLayer");
+        static readonly System.Reflection.MethodInfo baseColor = AccessTools.Method(typeof(Room), "GetBaseColor");
+        static readonly AccessTools.FieldRef<Room, bool> pressureLayer = AccessTools.FieldRefAccess<Room, bool>("isEnvPressureStatusPlaneActive");
+        static readonly AccessTools.FieldRef<Room, bool> radiationLayer = AccessTools.FieldRefAccess<Room, bool>("isEnvRadiationStatusPlaneActive");
         static readonly AccessTools.FieldRef<Room, float> source = AccessTools.FieldRefAccess<Room, float>("radiationSourceFactor");
         bool flagged;
         int edgeCount;
@@ -62,6 +70,11 @@ namespace CoopPlay
                 (d.RadiationPossible ? State.Possible : 0) | (d.RadiationLikely ? State.Likely : 0) |
                 (initial(d) ? State.InitialExposure : 0) | (vent(d) ? State.PendingVent : 0) |
                 (exposed(d) ? State.ExposedRadiation : 0) | (creak(d) ? State.Creak : 0) |
+                (d.hasDroneEverEnteredRoom ? State.Entered : 0) |
+                (pressureLayer(d) ? State.PressureOverlay : 0) | (radiationLayer(d) ? State.RadiationOverlay : 0) |
+                (pressure(d).IsActive ? State.PressureBlink : 0) | (radiation(d).IsActive ? State.RadiationBlink : 0) |
+                (GlobalSettings.cameraMode == CameraMode.Schematic ? State.Schematic : 0) |
+                (d.isScanning && scan(d).IsActive ? State.ScanBlink : 0) |
                 (d.boardingVessel ? State.Boarding : 0);
             var center = room.Center;
             w.Write(center.x);
@@ -74,6 +87,7 @@ namespace CoopPlay
             w.Write(d.isFlagged);
             w.Write(falseAlarm(d));
             foreach (var field in clocks) w.Write(field(d));
+            WriteLights(w, d, bits);
             RoomEdges.Write(w, d);
         }
 
@@ -81,10 +95,11 @@ namespace CoopPlay
         {
             var frame = new RoomFrame {
                 Center = new Vector3(r.Real(), r.Real(), 0), label = r.GameName(24),
-                state = (State)r.Range(0, (1 << 25) - 1), motion = SensorFrame.Read(r),
+                state = (State)r.Range(0), motion = SensorFrame.Read(r),
                 airlock = r.Range(-1, 511), factor = r.Real(), flagged = r.ReadBoolean(),
                 warningFails = r.ReadBoolean(), timers = Array.ConvertAll(clocks, field => r.Real(-10000000, 10000000))
             };
+            frame.ReadLights(r);
             frame.edges = RoomEdges.Read(r, out frame.edgeCount);
             return frame;
         }
@@ -110,6 +125,7 @@ namespace CoopPlay
                 else Authority.Set(d, "onSchematic", false);
             }
             if (!Has(State.Known) && d.hasBeenDiscovered) Authority.Set(d, "hasBeenDiscovered", false);
+            if (d.hasDroneEverEnteredRoom != Has(State.Entered)) Authority.Set(d, "hasDroneEverEnteredRoom", Has(State.Entered));
             if (d.isScanned != Has(State.Scanned))
             {
                 if (Has(State.Scanned)) d.scan(false);
@@ -154,24 +170,29 @@ namespace CoopPlay
                 Authority.Set(d, "IsDepressurized", Has(State.Vacuum));
                 d.IsPendingDepressure = Has(State.LosingAir);
                 d.IsPendingPressurize = Has(State.RestoringAir);
-                var blink = (ColorBlinkManager)pressure.GetValue(d);
-                if (d.IsDepressurized || d.IsPendingDepressure)
-                    blink.Start(d.DecompressedColorOn, d.DecompressedColorOff, 0.2f, false);
-                else blink.Stop();
+                refresh = true;
+            }
+            // Initial exposure flashes only briefly even if the vacuum lasts.
+            // A radiation warning can also precede a leak or be a false alarm.
+            if (pressure(d).IsActive != Has(State.PressureBlink))
+            {
+                if (Has(State.PressureBlink)) pressure(d).Start(d.DecompressedColorOn, d.DecompressedColorOff, 0.2f, false);
+                else pressure(d).Stop();
                 refresh = true;
             }
             source(d) = factor;
             if (d.IsInPreNaturalRadiationState != Has(State.Warning) || d.IsRadiated != Has(State.Radiation) ||
-                d.IsFillingWithRadiation != Has(State.Filling) || d.IsVentingRadiation != Has(State.Venting))
+                d.IsFillingWithRadiation != Has(State.Filling) || d.IsVentingRadiation != Has(State.Venting) ||
+                radiation(d).IsActive != Has(State.RadiationBlink))
             {
                 Authority.Set(d, "IsInPreNaturalRadiationState", Has(State.Warning));
                 Authority.Set(d, "IsRadiated", Has(State.Radiation));
                 Authority.Set(d, "IsFillingWithRadiation", Has(State.Filling));
                 Authority.Set(d, "IsVentingRadiation", Has(State.Venting));
-                var blink = (ColorBlinkManager)radiation.GetValue(d);
-                if (d.IsFillingWithRadiation || d.IsVentingRadiation || d.IsInPreNaturalRadiationState)
-                    blink.Start(d.IrradiatedColorOn, d.IrradiatedColorOff, 0.2f, false);
-                else blink.Stop();
+                if (!Has(State.RadiationBlink)) radiation(d).Stop();
+                else if (d.IsVentingRadiation)
+                    radiation(d).Start((Color)baseColor.Invoke(d, null), d.SchematicViewExploredDestroyedMtl.color, 0.2f);
+                else radiation(d).Start(d.IrradiatedColorOn, d.IrradiatedColorOff, 0.2f, false);
                 refresh = true;
             }
             falseAlarm(d) = warningFails;
@@ -181,6 +202,18 @@ namespace CoopPlay
                 d.SetSchematicViewMaterial();
                 d.RefreshCameraView();
             }
+            RenderLights(d);
+            // Native hazard completion clears the planes separately. In a
+            // scanned room SetSchematicViewMaterial can leave the old ones on.
+            SetOverlay(d.SVEnvPressureStatusLayer, ref pressureLayer(d), Has(State.PressureOverlay));
+            SetOverlay(d.SVEnvRadiationStatusLayer, ref radiationLayer(d), Has(State.RadiationOverlay));
+        }
+
+        static void SetOverlay(GameObject layer, ref bool active, bool show)
+        {
+            if (active == show) return;
+            active = show;
+            if (layer != null) layer.GetComponent<Renderer>().enabled = show && GlobalSettings.cameraMode == CameraMode.Schematic;
         }
     }
 }

@@ -13,7 +13,9 @@ public sealed partial class Probe
     sealed class TestRelay : IRelay, ILobbyMembers
     {
         readonly Probe probe;
-        readonly int[] sent = new int[4], received = new int[4];
+        readonly BinaryReader[] incoming = new BinaryReader[PilotTable.Slots];
+        readonly BinaryWriter[] outgoing = new BinaryWriter[PilotTable.Slots];
+        bool disconnected;
         public TestRelay(Probe probe) { this.probe = probe; }
         public IntPtr Local => new IntPtr(probe.index + 1);
         public IntPtr Owner { get; private set; }
@@ -24,51 +26,106 @@ public sealed partial class Probe
         {
             if (!restarted && probe.scenario == "restart" && probe.Seen("fresh"))
             {
+                CloseStreams();
                 restarted = true;
-                Array.Clear(sent, 0, sent.Length);
-                Array.Clear(received, 0, received.Length);
             }
             Owner = new IntPtr(probe.Seen("extract-owner") ? 1 : probe.Seen("combat-owner") ? 2 :
                 probe.Seen("board-owner") ? 1 : probe.Seen("change") ? 2 : 1);
             return true;
         }
 
-        string FileName(int from, int to, int n) => Path.Combine(probe.sync, (restarted ? "fresh-" : "frame-") + from + "-" + to + "-" + n);
+        // One writer per direction. Creating and renaming a file for every
+        // fragment can stall the four-player host inside relay polling.
+        FileStream Open(int from, int to)
+        {
+            var path = Path.Combine(probe.sync, (restarted ? "fresh-" : "frame-") + from + "-" + to);
+            return new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.ReadWrite);
+        }
+
         public bool Send(IntPtr peer, byte[] packet, int length)
         {
             int to = peer.ToInt32() - 1;
-            var file = FileName(probe.index, to, sent[to]++);
-            using (var stream = File.Create(file + ".tmp")) stream.Write(packet, 0, length);
-            File.Move(file + ".tmp", file);
+            if (outgoing[to] == null) outgoing[to] = new BinaryWriter(Open(probe.index, to));
+            var writer = outgoing[to];
+            writer.Write(length);
+            writer.Write(packet, 0, length);
+            writer.Flush();
             return true;
+        }
+
+        // EosProcess delivers an empty helper message as a disconnect on
+        // each endpoint. Release the operator even if reconnect is delayed.
+        internal void Disconnect()
+        {
+            Send(Owner, new byte[0], 0);
+            disconnected = true;
         }
 
         public int Receive(out IntPtr peer, byte[] packet)
         {
+            if (disconnected)
+            {
+                disconnected = false;
+                peer = Owner;
+                return -1;
+            }
             peer = IntPtr.Zero;
             for (int from = 0; from < probe.count; from++)
             {
                 if (from == probe.index) continue;
-                var file = FileName(from, probe.index, received[from]);
-                if (!File.Exists(file)) continue;
-                byte[] bytes;
-                try { bytes = File.ReadAllBytes(file); } catch (IOException) { continue; }
-                received[from]++;
+                if (incoming[from] == null) incoming[from] = new BinaryReader(Open(from, probe.index));
+                var reader = incoming[from];
+                var stream = reader.BaseStream;
+                long available = stream.Length - stream.Position;
+                if (available < sizeof(int)) continue;
+                int length = reader.ReadInt32();
+                if (length < 0 || length > packet.Length) throw new InvalidDataException("Invalid test packet size");
+                if (available - sizeof(int) < length)
+                {
+                    stream.Position -= sizeof(int);
+                    continue;
+                }
                 peer = new IntPtr(from + 1);
-                bytes.CopyTo(packet, 0);
-                return bytes.Length;
+                if (length == 0) return -1;
+                for (int read = 0; read < length;)
+                {
+                    int part = reader.Read(packet, read, length - read);
+                    if (part == 0) throw new EndOfStreamException();
+                    read += part;
+                }
+                return length;
             }
             return 0;
         }
 
         public void Close(IntPtr peer) { }
-        public void Dispose() { }
+        public void Dispose()
+        {
+            // Leaving the EOS lobby notifies the remaining members. Without
+            // this the host would wait forever for a reader that has already
+            // returned to the main menu after the final report.
+            try
+            {
+                foreach (var writer in outgoing)
+                    if (writer != null) writer.Write(0);
+            }
+            finally { CloseStreams(); }
+        }
+
+        void CloseStreams()
+        {
+            foreach (var reader in incoming) reader?.Close();
+            foreach (var writer in outgoing) writer?.Close();
+            Array.Clear(incoming, 0, incoming.Length);
+            Array.Clear(outgoing, 0, outgoing.Length);
+        }
     }
 
     [HarmonyPatch(typeof(CoopPlay.Plugin), "CreateRelay")]
     static class SimulatedLobby
     {
         internal static Probe current;
+        internal static TestRelay Connection;
         internal static string Code;
         static bool Prefix(bool hosting, string lobbyCode, ref IRelay __result)
         {
@@ -76,7 +133,7 @@ public sealed partial class Probe
                 "Invalid private lobby request");
             if (!hosting) Check(lobbyCode == current.ReadMarker("code"), "Joined the wrong lobby");
             Code = lobbyCode;
-            __result = new TestRelay(current);
+            __result = Connection = new TestRelay(current);
             return false;
         }
     }
@@ -137,6 +194,20 @@ public sealed partial class Probe
         Finish("PASS");
     }
 
+    static string ActiveViews() => string.Join("|", DroneManager.Instance.dronesList
+        .Where(d => d != null).OrderBy(d => d.DroneNumber).Select(d => d.InternalID + "/" +
+            d.DVPName + "/" + d.DVPSeed + "/" + d.DVP?.dvpName + "/" + d.DVP?.seed).ToArray());
+
+    static string ExitVideoClocks()
+    {
+        var ship = GlobalSettings.GameState.ThePlayer.MyShip;
+        return ship.TimeInMission.ToString("R") + "/" + ship.TimeOfNextVideoLoss.ToString("R") + "/" +
+            ship.TimeOfNextWarningVideoLoss.ToString("R") + "/" + ship.TimeOfNextVideoRestore.ToString("R") + "|" +
+            string.Join("|", DroneManager.Instance.dronesList.Where(d => d != null).OrderBy(d => d.DroneNumber)
+                .Select(d => d.InternalID + "/" + d.TimeInMission.ToString("R") + "/" +
+                    d.TimeOfNextVideoLoss.ToString("R") + "/" + d.TimeOfNextVideoRestore.ToString("R")).ToArray());
+    }
+
     // A generation barrier uses the original process index only as test
     // coordinator. All campaign actions below run on the current owner.
     void Transfers()
@@ -150,6 +221,16 @@ public sealed partial class Probe
         {
             case 4:
                 if (Session.RestoreFrame == null || !Together("stable", state)) return;
+                if (!Seen("before-map-transfer", index))
+                {
+                    ChoosePreview(GlobalSettings.GameState.ThePlayer);
+                    if (index == 1)
+                    {
+                        Session.FollowHost = false;
+                        OpenSystem(true);
+                    }
+                }
+                if (!Together("before-map-transfer", preview.InternalId + "/" + firstNumber)) return;
                 original = state;
                 if (Host) Mark("change");
                 Next();
@@ -158,6 +239,10 @@ public sealed partial class Probe
                 if (generation != 2 || Session.Stage != Stage.Map || Maps.SelectedShip == null ||
                     !Together("map-restored", state)) return;
                 Check(state == original, "Map recovery changed dock");
+                var prior = Maps.Systems.Single(s => s.InternalId == preview.InternalId);
+                Check(prior.Dungeons == null && GalaxySaveFile.Get(prior.GroupKey, "FIRST_SHIP_ID", 0) == 0 &&
+                    UniverseSaveFile.Get("LAST_SHIP_ID", 0) == firstNumber, "Host transfer retained a private preview");
+                if (!Together("restored-preview", RouteKey())) return;
                 if (Session.Hosting) Ok(Boarding.Open());
                 Next();
                 break;
@@ -174,6 +259,7 @@ public sealed partial class Probe
                 break;
             case 8:
                 if (!GlobalSettings.MissionStarted || !World.IsLoaded || !Together("flight", state)) return;
+                if (!Together("flight-views", ActiveViews())) return;
                 if (Host) Mark("combat-owner");
                 Next();
                 break;
@@ -181,14 +267,23 @@ public sealed partial class Probe
                 if (generation != 4 || !GlobalSettings.MissionStarted || !World.IsLoaded ||
                     !Together("combat-restored", state)) return;
                 Check(state == original, "Mission recovery changed dock");
+                Check(ActiveViews() == ReadMarker("flight-views"), "Active drone camera changed on host transfer");
                 if (Session.Hosting)
                 {
                     if (Session.Synchronizing || MissionControl.IsPaused || BoardingShip.Instance.IsRedockingShip) return;
                     GameSaveFile.Save("MSG_DJ", true);
                     GameSaveFile.Save("HNT_DISABLE", true);
+                    // An exit can be the only frame carrying the last change.
+                    var ship = GlobalSettings.GameState.ThePlayer.MyShip;
+                    ship.TimeOfNextVideoLoss = ship.TimeInMission + 1718;
+                    ship.TimeOfNextWarningVideoLoss = ship.TimeOfNextVideoLoss - 10;
+                    ship.TimeOfNextVideoRestore = ship.TimeOfNextVideoLoss + 15;
+                    FleetFrame.SchematicFailed(ship, true);
                     var result = MissionControl.Extract();
                     if (!result.Succeeded && !Dialogs.Visible) result = MissionControl.Extract();
                     Check(DungeonManager.Instance.IsExiting, "Extraction failed " + result.Reason);
+                    Mark("leaving-ship", DockedGearKey());
+                    Mark("leaving-clocks", ExitVideoClocks());
                 }
                 Next();
                 break;
@@ -202,6 +297,15 @@ public sealed partial class Probe
                     !DungeonManager.Instance.IsExiting || Departure.Summary == null ||
                     !Together("extract-restored", state + "/" + Departure.Summary)) return;
                 Check(state == original, "Extraction recovery changed dock");
+                Check(DockedGearKey() == ReadMarker("leaving-ship", 1), "Changed derelict during extraction recovery");
+                Check(ActiveViews() == ReadMarker("flight-views"), "Active drone camera changed during extraction");
+                var restored = GlobalSettings.GameState.ThePlayer.MyShip;
+                Check(FleetFrame.SchematicFailed(restored) &&
+                    Mathf.Abs(restored.TimeOfNextVideoLoss - restored.TimeInMission - 1718) < 0.25f &&
+                    Mathf.Abs(restored.TimeOfNextVideoRestore - restored.TimeOfNextVideoLoss - 15) < 0.25f,
+                    "Lost schematic repair or schedule during extraction");
+                Check(ExitVideoClocks() == ReadMarker("leaving-clocks", 1),
+                    "Video clocks changed during extraction " + ExitVideoClocks());
                 Log("Map, boarding, mission and extraction ownership changes completed");
                 Finish("PASS");
                 break;
@@ -230,6 +334,25 @@ public sealed partial class Probe
         .FirstOrDefault(shot => shot?.WeaponId == transferWeapon);
 
     string original;
+
+    EnemyHandle TransferPatrol()
+    {
+        int id = int.Parse(ReadMarker("hunter"));
+        return Array.Find(Enemies.All, e => e.Key.Number == id && e.Kind == EnemyKind.PatrolBot);
+    }
+
+    static bool CompanionReady()
+    {
+        var item = Array.Find(Enemies.All, e => e.Kind == EnemyKind.Companion);
+        if (!(item?.Native is DronesBestFriend friend) || !friend.IsWagging) return false;
+        var skipped = (System.Collections.IDictionary)AccessTools.Field(typeof(DronesBestFriend), "_ignoreTargetMemory")
+            .GetValue(friend);
+        var drone = World.FindDrone(3).Native;
+        return skipped.Contains(drone) && (float)skipped[drone] == 17 &&
+            (float)AccessTools.Field(typeof(DronesBestFriend), "_wagTimer").GetValue(friend) == 9 &&
+            UniverseSaveFile.Get("DBF_SPAWN", 0) == 1;
+    }
+
     void Migration()
     {
         if (step == 7)
@@ -259,24 +382,63 @@ public sealed partial class Probe
                 if (Session.Pilots.Position(2, 1) != 1 || !Together("pilot-queue")) return;
                 buttons = 0;
                 var courier = World.FindDrone(1);
+                if (!Seen("watch-command", index))
+                {
+                    ListenForResults();
+                    Mark("watch-command");
+                }
                 if (Host && !Seen("ordered"))
                 {
                     // Hold the first waypoint long enough to observe it on every client.
                     Ok(MissionControl.SetSpeed(0.05f));
+                    Fit(3, DroneUpgradeType.StealthField);
+                    ((StealthUpgrade)World.FindDrone(3).Upgrade(DroneUpgradeType.StealthField)).OverridePower(50);
                     var home = courier.Room;
                     var next = Array.Find(World.Rooms, r => !r.IsBoardingVessel);
+                    Ok(Enemies.Spawn(EnemyKind.Companion, next, out _));
+                    Ok(Enemies.Spawn(EnemyKind.PatrolBot, World.Rooms.Last(r => !r.IsBoardingVessel), out patrol));
+                    Mark("hunter", patrol.Key.Number.ToString());
+                    UniverseSaveFile.Save("DBF_SPAWN", 1);
                     Ok(courier.Follow(new RouteStop(home, home.Center, 17), new RouteStop(next)));
+                    // The native order queue is separate from the API waypoint queue.
+                    var revision = Session.Pilots.Revision(1);
+                    OrderExecution.Apply(Session, 1, new PilotInput {
+                        Command = Order.Gather, Option = Option.List, OrderDrone = 1, Chained = true,
+                        Epoch = Session.Epoch, Ship = Session.Ship, OrderRevision = revision,
+                        OrderLease = Session.Pilots.CaptureLease(1, 1, revision)
+                    });
+                    Check(PendingOrders(courier) == 1, "Follow-up was not queued");
                     Ok(Combat.Fire(transferWeapon, World.FindDrone(2).Native, World.FindDrone(3).Native, out _));
                     Mark("ordered");
                 }
                 var route = Motion.Route(courier.Native);
                 var shot = TransferShot();
                 initialHealth = World.FindDrone(3).Health;
+                var cell = World.FindDrone(3).Upgrade(DroneUpgradeType.StealthField);
+                if (cell == null || !(bool)AccessTools.Field(typeof(StealthUpgrade), "delayRechargeState").GetValue(cell)) return;
+                var companion = Array.Find(Enemies.All, e => e.Kind == EnemyKind.Companion);
+                if (companion?.Brain == null || !Seen("hunter") || TransferPatrol()?.Brain == null) return;
                 if (route?.State != "NavigatingPath" || route.Points == null || route.Points.Length == 0 || shot == null ||
                     !Together("path", route.Room + "/" + MissionEntities.Identify(shot.Native) + "/" + initialHealth)) return;
                 if (Session.Synchronizing) return;
-                if (Host && !MissionControl.IsPaused) Ok(MissionControl.Pause());
-                if (!MissionControl.IsPaused || !Together("paused")) return;
+                if (Host && !MissionControl.IsPaused)
+                {
+                    Ok(MissionControl.Pause());
+                    World.FindDrone(2).Native.RegisterDirectionalHit(Vector3.left);
+                    var friend = (DronesBestFriend)companion.Native;
+                    friend.IgnoreTarget(World.FindDrone(3).Native, 17);
+                    friend.StartTimedWag(9);
+                    Ok(patrol.Pursue(courier.Native));
+                    // A parked drone still has a direction for the next push.
+                    var parked = World.FindDrone(3).Native;
+                    parked.CurrentRawSpeed = 0;
+                    parked.RotateForced(Quaternion.Euler(0, 0, 37));
+                }
+                if (!MissionControl.IsPaused || !Host && !Motion.KnockedBack(World.FindDrone(2).Native) ||
+                    !CompanionReady() || TransferPatrol().State != "PatrolBotCombat") return;
+                CheckParkedHeading();
+                Check(TransferPatrol().Target == null, "Pursuit overwrote the patrol bot's general target");
+                if (!Together("paused", UniverseSaveFile.Get("STAT_VDUN", 0).ToString())) return;
                 if (Host) Mark("change");
             }
             else if (Host) Mark("terminate");
@@ -330,11 +492,24 @@ public sealed partial class Probe
             Check(courier.MovementState == "NavigatingPath" && queue?.Stops.Length == 2 &&
                 queue.Stops[0].Point == (Vector2)courier.Room.Center && queue.Stops[0].DoorTimeout == 17 &&
                 !queue.Stops[1].Room.IsBoardingVessel, "Host transfer lost a point, deadline or subsequent stop");
+            Check(PendingOrders(courier) == 1 && results.Count == 0, "Host transfer lost or executed a queued order early");
             Check(TransferShot() != null && Combat.Cooldown(transferWeapon, World.FindDrone(2).Native) > 0,
                 "Host transfer lost shot or cooldown");
             Check(transferTimer != null && transferTimer.Remaining > 0 && transferTimer.Remaining <= 120,
                 "Host transfer lost the scheduled hazard");
             Check(MissionControl.IsPaused && !Session.Synchronizing, "Host transfer lost the manual pause");
+            CheckParkedHeading();
+            Check(CompanionReady() && ReadMarker("paused") == UniverseSaveFile.Get("STAT_VDUN", 0).ToString(),
+                "Host transfer lost companion memory or counted an extra boarding");
+            var hunter = TransferPatrol();
+            Check(hunter?.State == "PatrolBotCombat" && hunter.Target == null &&
+                ReferenceEquals(AccessTools.Field(typeof(Duskers.EnemyStates.StatePatrolBotCombat), "_combatTarget")
+                    .GetValue(((PatrolBotBrain)hunter.Brain).StatePatrolBotCombat), courier.Native),
+                "Host transfer lost the patrol bot's pursuit target");
+            var hit = World.FindDrone(2).Native;
+            Check((Vector3)AccessTools.Field(typeof(Drone), "_directionalForce").GetValue(hit) == Vector3.left &&
+                (float)AccessTools.Field(typeof(Drone), "_directionalBrakesDelayTimer").GetValue(hit) == 0.35f,
+                "Host transfer lost knockback or braking delay");
             Ok(MissionControl.Resume());
             Ok(MissionControl.SetSpeed(1));
             Mark("continued");
@@ -343,6 +518,11 @@ public sealed partial class Probe
         if (scenario == "migration")
         {
             if (!Seen("continued", 1) || World.FindDrone(3).Health == initialHealth || TransferShot() != null) return;
+            if (results.Count == 0) return;
+            if (!(World.FindDrone(3).Upgrade(DroneUpgradeType.StealthField) is StealthUpgrade field) ||
+                field.CurrentPower <= 50) return;
+            Check(results.Count == 1 && results[0].Contains("Player 1 > gather 1 list") && denied == 0,
+                "Queued order repeated or changed owner after transfer");
             Check(Session.Pilots.Owner(2) == 0 && Session.Pilots.Position(2, 1) == 1, "Lost pilot queue on transfer");
             Check(World.FindDrone(3).Health == initialHealth - 3 && transferredHits == (Session.Hosting ? 1 : 0),
                 "Transferred projectile did not hit exactly once on the new host");
@@ -351,5 +531,13 @@ public sealed partial class Probe
         for (int i = scenario == "loss" ? 1 : 0; i < count; i++)
             if (!Seen("restored", i)) return;
         Finish("PASS");
+    }
+
+    static void CheckParkedHeading()
+    {
+        var drone = World.FindDrone(3).Native;
+        var direction = Quaternion.Euler(0, 0, 37) * Vector3.up;
+        Check(drone.CurrentRawSpeed == 0 && Vector3.Distance(drone.GetVelocityVectorRawNoDelta(1), direction) < 0.001f,
+            "Stopped drone lost its heading");
     }
 }

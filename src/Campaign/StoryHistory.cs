@@ -48,7 +48,7 @@ namespace CoopPlay
         }, name => AccessTools.Field(typeof(LogManager), name));
         static readonly string[] flags = {
             "OBSAMSTD", "OBSAMFIRST", "OBSAMCMPLTE", "FIRST_CLR_LG",
-            "AREASENSOR_USED", "STEALTH_USED", "INTERFACE_USED"
+            "AREASENSOR_USED", "STEALTH_USED", "INTERFACE_USED", "SCAVENGER", "DIED"
         };
         static readonly string[] values = { "OBSAMNXT", "OBSAMLSTENTRY", "LAST_LOG_ID", "LAST_NOTICE_ID" };
         static readonly int[] group = { 0, 0, 1, 1, 1, 1, 2, 2, 3, 3, 4, 4 };
@@ -71,6 +71,7 @@ namespace CoopPlay
 
         int[] numbers, side;
         bool[] settings, ready;
+        byte scans, logs;
         List<string> viewed;
         List<string>[] pending;
 
@@ -102,6 +103,17 @@ namespace CoopPlay
         {
             var file = LogManager.LogDataFile;
             foreach (var key in flags) w.Write(GameSaveFile.Get(key, false));
+            // Super-Predator tracks three scans outside the story journal.
+            // The scavenger log uses the active universe's own objective file.
+            var hunt = GalaxyProcessor.ObjectiveFile;
+            int scans = 0, logs = hunt?.GetSetting("COMPLETED", false) == true ? 8 : 0;
+            for (int i = 0; i < 3; i++)
+            {
+                if (GameSaveFile.Get("SP", "scn" + (i + 1), false)) scans |= 1 << i;
+                if (hunt?.GetSetting("LOG_" + (i + 1), "VIEWED", false) == true) logs |= 1 << i;
+            }
+            w.Write((byte)scans);
+            w.Write((byte)logs);
             w.Write(GameSaveFile.Get(values[0], 0));
             w.Write(GameSaveFile.Get(values[1], -1));
             w.Write(file?.GetValue(values[2], 0) ?? 0);
@@ -118,9 +130,11 @@ namespace CoopPlay
         {
             var data = new StoryHistory {
                 settings = Array.ConvertAll(flags, _ => r.ReadBoolean()),
+                scans = r.ReadByte(), logs = r.ReadByte(),
                 numbers = new[] { r.Range(0), r.Range(-1, 15), r.Range(0), r.Range(0) },
                 side = new int[r.Size(sam.Length)]
             };
+            if (data.scans > 7 || data.logs > 15) throw new InvalidDataException("Invalid objective flags.");
             for (int i = 0; i < data.side.Length; i++) data.side[i] = r.Range(-1, sam.Length - 1);
             data.viewed = ReadList(r, false) ?? new List<string>();
             data.ready = Array.ConvertAll(initialized, _ => r.ReadBoolean());
@@ -144,6 +158,21 @@ namespace CoopPlay
             var file = LogManager.LogDataFile;
             for (int i = 0; i < flags.Length; i++)
                 if (GameSaveFile.Get(flags[i], false) != settings[i]) GameSaveFile.Save(flags[i], settings[i]);
+            var hunt = GalaxyProcessor.ObjectiveFile;
+            for (int i = 0; i < 3; i++)
+            {
+                string scan = "scn" + (i + 1), log = "LOG_" + (i + 1);
+                bool found = (scans & 1 << i) != 0, read = (logs & 1 << i) != 0;
+                if (GameSaveFile.Get("SP", scan, false) != found)
+                {
+                    if (found) GameSaveFile.Save("SP", scan, true);
+                    else GameSaveFile.Clear("SP", scan);
+                }
+                if (hunt != null && hunt.GetSetting(log, "VIEWED", false) != read)
+                    hunt.SaveValue(log, "VIEWED", read);
+            }
+            bool completed = (logs & 8) != 0;
+            if (hunt != null && hunt.GetSetting("COMPLETED", false) != completed) hunt.SaveValue("COMPLETED", completed);
             GlobalSettings.InterfaceUsedOnce = GameSaveFile.Get("INTERFACE_USED", false);
             for (int i = 0; i < 2; i++)
                 if (GameSaveFile.Get(values[i], -i) != numbers[i]) GameSaveFile.Save(values[i], numbers[i]);

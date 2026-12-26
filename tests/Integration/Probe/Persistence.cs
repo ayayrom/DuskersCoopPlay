@@ -30,8 +30,13 @@ public sealed partial class Probe
         Check(ship.Key != null && ship.Value != null &&
             ship.Key.name == UniverseSaveFile.Get("PLAYER", "DEFINITION", "") &&
             ship.Value.name == UniverseSaveFile.Get("PLAYER", "CLASS", ""), "Wrong saved ship model");
-        string state = Session.Seed + "/" + Maps.Galaxy.InternalID + "/" + Maps.CurrentSystem.InternalId + "/" +
-            player.CurrentDockedDungeon.InternalId + "/" + player.MyShip.Name + "/" + Balances();
+        return Session.Seed + "/" + Maps.Galaxy.InternalID + "/" + Maps.CurrentSystem.InternalId + "/" +
+            player.CurrentDockedDungeon.InternalId + "/" + player.MyShip.Name + "/" + Balances() + LoadoutKey();
+    }
+
+    static string LoadoutKey()
+    {
+        string state = "";
         foreach (var d in Fleet.Members.OrderBy(member => member.DroneNumber))
         {
             state += " #" + d.InternalID + "/" + d.DroneNumber + "/" + d.DroneName + "/" + d.CurrentHitPoints;
@@ -42,6 +47,18 @@ public sealed partial class Probe
         foreach (var item in ShipSystems.Installed) state += " +" + item.Id + "=" + item.UpgradeType;
         foreach (var item in Cargo.Items) state += " " + item.Name;
         return state;
+    }
+
+    static void CheckSpareProbe()
+    {
+        var probe = Cargo.Items.OfType<ProbeUpgrade>().Single();
+        Check(probe.Quantity == 1 && probe.HasStealthMod && probe.BrokenState == BrokenStateEnum.ErrorsDetected,
+            "Wrong probe in cargo");
+        Check(UniverseSaveFile.Get(probe.GroupKey, "P", "") == "PLAYER" &&
+            UniverseSaveFile.Get(probe.GroupKey, "QTY", -1) == 1 &&
+            UniverseSaveFile.Get(probe.GroupKey, "INV_MODS", 0) == (int)ModificationStorageIdEnum.ProbeStealth &&
+            UniverseSaveFile.Get(probe.GroupKey, "STATE", "") == "ErrorsDetected",
+            "Stored probe lost charges, modification or condition in the save");
     }
 
     void Persistence()
@@ -56,10 +73,22 @@ public sealed partial class Probe
             Check(actual == expected, "Resume differs from save " + actual + " expected " + expected);
             Check(CampaignSlot.List().Length == (Host ? 1 : 0), "Guest save advertised");
             Check(File.Exists(GameFileHelper.AliasFullPath()), "Missing alias file after resume");
+            // Older saves can have a different set of ships in an unseen
+            // system and mounts belonging to a previous hull.
+            var mounts = UniverseSaveFile.GetAllGroups("SLOT_").OrderBy(key => key).Select(key =>
+                key + "/" + UniverseSaveFile.Get(key, "P", "") + "/" + UniverseSaveFile.Get(key, "SLOTNUM", -1) +
+                "/" + UniverseSaveFile.Get(key, "MCOUNT", 0) + "/" + UniverseSaveFile.Get(key, "BREAK_PROB", 0f));
+            if (!Together("saved-mounts", string.Join(",", mounts.ToArray())) ||
+                !Together("saved-destinations", DestinationKey())) return;
             if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable("COOP_TEST_SAVE_BUILD")))
+            {
                 Check(CommandHelper.GetAliasCommands().Exists(a => a.CommandName == "savedcheck") == Host,
                     "Resumed aliases did not match the local campaign");
-            if (!Together("resumed", actual)) return;
+                Check(GameSaveFile.Get("ST_TTL_UN_VISITED", 0) == 7, "Lost universes visited on resume");
+                CheckSpareProbe();
+                CheckPlayCounts();
+            }
+            if (!Together("resumed", actual + "/" + Maps.CurrentSystem.IsNursery)) return;
             Log("Resumed " + actual);
             Finish("PASS");
             return;
@@ -85,6 +114,14 @@ public sealed partial class Probe
                 {
                     GameSaveFile.Save("HNT_DISABLE", true);
                     GameSaveFile.Save("MSG_DJ", true);
+                    // Seeded starts bypass the native increment for universes visited.
+                    GameSaveFile.Save("ST_TTL_UN_VISITED", 7);
+                    // Resume with a crew whose progress is beyond the
+                    // first run, even when guests start with fresh slots.
+                    GameSaveFile.Save("PLAYS", 10);
+                    UniverseSaveFile.Save("UNIVERSE_PLAYS", 3);
+                    GlobalSettings.NumUniversePlays = 3;
+                    GlobalSettings.SubmitBestDaysSurvived(17);
                     Ok(Cargo.Set(Supply.Reserve, 30));
                     Refit();
                     GlobalSettings.GameState.ThePlayer.MyShip.Name = "Courier";
@@ -119,6 +156,11 @@ public sealed partial class Probe
                 if (!Member(2).Upgrades.Any(item => item is ScannerUpgrade) || !Together("guest-equipped", FleetKey())) return;
                 if (Host)
                 {
+                    Ok(DroneAbilities.Grant(DroneUpgradeType.Probe, out var spare));
+                    ((ProbeUpgrade)spare).OverrideQuantity(1);
+                    spare.AppliedModifications = ModificationStorageIdEnum.ProbeStealth;
+                    spare.OverrideBrokenState(BrokenStateEnum.ErrorsDetected);
+                    spare.SaveData("PLAYER", Cargo.Native.Items.IndexOf(spare));
                     var ship = Travel.Routes(false, true).OrderBy(x => x.Days).First().Destination;
                     Ok(Maps.Select(ship));
                     Ok(Travel.Visit(ship));
@@ -127,11 +169,21 @@ public sealed partial class Probe
                 break;
             case 8:
                 if (Campaign.DaysAlive <= 0 || Time.realtimeSinceStartup - started < 1) return;
+                Check(GameSaveFile.Get("ST_TTL_UN_VISITED", 0) == 7, "Lost universes visited before save");
+                CheckSpareProbe();
+                CheckPlayCounts();
                 if (!Together("state", SaveKey())) return;
                 if (Host) File.AppendAllText(GameFileHelper.AliasFullPath(), "\nsavedcheck=status\n");
                 Log("Saved " + SaveKey());
                 Finish("PASS");
                 break;
         }
+    }
+
+    static void CheckPlayCounts()
+    {
+        Check(GameSaveFile.Get("PLAYS", 0) == 10 && UniverseSaveFile.Get("UNIVERSE_PLAYS", 0) == 3 &&
+            GlobalSettings.NumUniversePlays == 3, "New pilot profile replaced the campaign's play counts");
+        Check(Campaign.BestDays == 17 && GameSaveFile.GetBestDaysSurvived() == 17, "Lost best days survived");
     }
 }

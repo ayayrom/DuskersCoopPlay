@@ -20,20 +20,31 @@ namespace CoopPlay
             return mask;
         }
 
-        public static void Install(ModContext mod)
+        public static void Install(ModContext mod, Func<bool> reloading)
         {
-            Simulation.Control(mod, Suspended, NativePiloting.Read);
+            // Ownership can change before Unity runs the old rooms' final
+            // Update. The session and console have already detached then.
+            // Don't let a puncture eject a recovered passenger a second time.
+            Simulation.Control(mod, () => reloading() ? SimulationSystem.All : Suspended(), NativePiloting.Read);
             mod.Patch(typeof(AliasInput));
             mod.Patch(typeof(QueuedOrder));
             mod.Patch(typeof(QueuedOrder.GatherFinished));
+            mod.Patch(typeof(QueuedOrder.Disabled));
             mod.Patch(typeof(UpgradeApproach));
             mod.Patch(typeof(SwapOrders.Submit));
             mod.Patch(typeof(SwapOrders.Refresh));
             mod.Patch(typeof(EquipmentState.SlotChanges));
+            mod.Patch(typeof(CollectorFrame.Breach));
+            mod.Patch(typeof(CollectorFrame.Ejection));
+            mod.Patch(typeof(CollectorFrame.Stowed));
+            mod.Patch(typeof(CollectorFrame.RecoverDrop));
             mod.Patch(typeof(CollectorFrame.Reclaim));
             mod.Patch(typeof(CollectorFrame.Report));
             mod.Patch(typeof(EnemySync.ObservedState));
             mod.Patch(typeof(MotionSync.ObservedState));
+            mod.Patch(typeof(MotionSync.ObservedMovement));
+            mod.Patch(typeof(MotionSync.SlotHighlight));
+            mod.Patch(typeof(DroneFrame.WreckVisual));
             mod.Patch(typeof(EnemyRemoval));
         }
 

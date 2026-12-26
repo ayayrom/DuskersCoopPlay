@@ -11,6 +11,10 @@ public sealed partial class Probe
     static bool witnessed;
     EnemyHandle patrol, slime, swarm;
     int shots, hits, enemyId;
+    int shells;
+    bool heardGun, heardCharge, heardRam;
+    int damageSounds;
+    GameAudio.SoundEnum damageSound;
     float initialHealth;
     Vector3 startPoint;
     DoorHandle passage;
@@ -30,8 +34,10 @@ public sealed partial class Probe
         {
             if (__instance.Stage != Stage.Mission || GlobalSettings.MissionStarted || witnessed) return;
             var room = Array.Find(World.Rooms, r => !r.IsBoardingVessel && Array.Exists(r.Doors, d => !d.IsAirlock));
-            if (__instance.Hosting)
+            if (__instance.Hosting && guard == null)
             {
+                // A generated brute in a different room could mask the test
+                // brute and cause every ready poll to spawn another enemy.
                 ClearGeneratedEnemies();
                 Ok(Enemies.Spawn(EnemyKind.Brute, room, out guard));
                 Ok(room.SetSensorOutage(true, true));
@@ -52,10 +58,19 @@ public sealed partial class Probe
         var bot = Array.Find(enemies, e => e.Kind == EnemyKind.PatrolBot);
         var blob = Array.Find(enemies, e => e.Kind == EnemyKind.Slime);
         var cloud = Array.FindAll(enemies, e => e.Kind == EnemyKind.Swarm);
+        var turret = drone.Upgrade(DroneUpgradeType.BruteTurret) as BruteTurretUpgrade;
+        if (step >= 15) heardGun |= drone.Native.turretSound.isPlaying;
+        var attacker = Array.Find(enemies, e => e.Kind == EnemyKind.Brute && !e.IsDead)?.Native as BruteEnemy;
+        if (attacker != null)
+        {
+            heardCharge |= attacker.bruteScreamSound.isPlaying;
+            heardRam |= attacker.bruteHitSound.isPlaying;
+        }
         switch (step)
         {
             case 7:
                 Check(witnessed && brute != null, "Enemy and hazard absent before ready");
+                if ((Host || !Seen("initial-combat", index)) && (Session.Synchronizing || MissionControl.IsPaused)) return;
                 if (!Together("initial-combat", enemies.Length.ToString())) return;
                 if (Host) Ok(MissionControl.Pause());
                 Next();
@@ -63,6 +78,13 @@ public sealed partial class Probe
             case 8:
                 if (!MissionControl.IsPaused) return;
                 initialHealth = drone.Health;
+                PresentationEvents.Playing.Subscribe(probeMod, sound =>
+                {
+                    if (sound.IsCancelled || sound.Sound < GameAudio.SoundEnum.Remote_MicGlitchA ||
+                        sound.Sound > GameAudio.SoundEnum.Remote_MicStaticE) return;
+                    damageSound = sound.Sound;
+                    damageSounds++;
+                });
                 Session.Notification += value =>
                 {
                     if (value.Kind == EventKind.Projectile && value.Target == -1) shots++;
@@ -84,6 +106,10 @@ public sealed partial class Probe
                     Ok(Enemies.Spawn(EnemyKind.PatrolBot, den, out patrol));
                     Ok(Enemies.Spawn(EnemyKind.Swarm, den, out swarm, 3));
                     Ok(Enemies.Spawn(EnemyKind.Slime, den, out slime));
+                    Fit(2, DroneUpgradeType.Lure);
+                    var carrier = World.FindDrone(2);
+                    carrier.Native.Drop(DropItemType.Lure, (IDropperUpgrade)carrier.Upgrade(DroneUpgradeType.Lure),
+                        den.Center, den.Native);
                 }
                 Next();
                 break;
@@ -94,6 +120,8 @@ public sealed partial class Probe
                 if (!Together("spawned", enemies.Length + "/" + bot.Room.Label + "/" + blob.Room.Label)) return;
                 if (Host)
                 {
+                    var bait = AccessTools.Method(typeof(PatrolBotEnemy), "GetLocalLureToAttack").Invoke(patrol.Native, null);
+                    Check(bait is LureItem, "Bot did not inspect the lure");
                     EnemyFrame.Brain(((SwarmEnemy)cloud[0].Native).swarmManager).SetCombatTarget(drone.Native);
                     patrol.Brain.SetCombatTarget(drone.Native);
                     patrol.Brain.ChargeCooldownTimer = 2.5f;
@@ -110,31 +138,53 @@ public sealed partial class Probe
                     shots + "/" + hits + " health " + drone.Health);
                 if (!Host) Check(Sync.Effects.Shots == 1 && Sync.Effects.Hits >= 2, "Guest effects");
                 Check(ReferenceEquals(bot.Target, drone.Native) && bot.Brain.ChargeCooldownTimer == 2.5f, "Lost patrol target or cooldown");
+                var lure = Array.Find(Deployables.All, d => d.Kind == DropItemType.Lure)?.Native as LureItem;
+                Check(lure != null && ((PatrolBotEnemy)bot.Native).RemembersLure(lure), "Patrol forgot a visited lure");
+                var scores = (System.Collections.Generic.Dictionary<ICombatTarget, float>)
+                    AccessTools.Field(typeof(BaseEnemy), "_attackerThreat").GetValue(brute.Native);
+                Check(EnemyManager.Instance.DidEverHurtEnemy && scores.TryGetValue(drone.Native, out float damage) &&
+                    damage == 11, "Enemy lost attacker identity or damage");
                 var leader = EnemyFrame.Brain(((SwarmEnemy)cloud[0].Native).swarmManager);
                 Check(ReferenceEquals(leader.CombatTarget, drone.Native), "Lost swarm target");
-                if (!Together("shot", brute.Health + "/" + drone.Health + "/" + bot.State + "/" + leader.CurrentState)) return;
+                Check(damageSounds == 1, "Missing or duplicate microphone burst " + damageSounds);
+                if (!Together("shot", brute.Health + "/" + drone.Health + "/" + bot.State + "/" + leader.CurrentState +
+                    "/" + damageSound)) return;
                 if (!Host)
                 {
                     var prior = (WorldFrame)AccessTools.Field(typeof(Reconciliation), "previous").GetValue(Sync.Checks);
+                    var dormant = Array.Find(prior.Enemies, e => e.Id == blob.Native.Id);
+                    Check(dormant.Hibernating && !dormant.Dead && dormant.Matches(Sync.Enemies),
+                        "Hibernation caused a spurious resync");
                     var state = Array.Find(prior.Enemies, e => e.Id == bot.Native.Id);
                     Check(state.Matches(Sync.Enemies), "False patrol drift");
                     bot.Brain.SetCombatTarget(null);
                     Check(!state.Matches(Sync.Enemies), "Missed patrol target drift");
                     bot.Brain.SetCombatTarget(drone.Native);
-                    AccessTools.Field(typeof(BaseEnemy), "_currentHitpoints").SetValue(bot.Native, bot.Health - 1f);
+                    var health = AccessTools.Field(typeof(BaseEnemy), "_currentHitpoints");
+                    var before = bot.Health;
+                    health.SetValue(bot.Native, before - 1f);
                     Check(!state.Matches(Sync.Enemies), "Missed patrol health drift");
+                    health.SetValue(bot.Native, before);
                 }
-                Log("Saw exactly one patrol shot and one drone hit, HP " + drone.Health + ", brute HP " + brute.Health);
+                Log("Matched visited lure, attacker, one patrol shot and one drone hit, HP " + drone.Health + ", brute HP " + brute.Health);
                 if (Host)
                 {
                     Ok(slime.Hibernate(false));
                     Ok(patrol.Remove());
+                    // The last member supplies the group's continuous audio.
+                    // Removing it must leave a usable two-member swarm.
+                    Ok(Array.FindLast(cloud, e => !e.IsAlpha).Remove());
                     guard.Native.TakeDamage(9999, DamageType.Impact, drone.Native);
                 }
                 Next();
                 break;
             case 12:
-                if (bot != null || blob == null || blob.IsHibernating || brute == null || !brute.IsDead || cloud.Length != 3) return;
+                if (bot != null || blob == null || blob.IsHibernating || brute == null || !brute.IsDead || cloud.Length != 2) return;
+                var group = ((SwarmEnemy)cloud[0].Native).swarmManager;
+                Check(((System.Collections.IList)AccessTools.Field(typeof(SwarmManager), "_swarmEnemies")
+                    .GetValue(group)).Count == 2 && Array.Exists(cloud, member =>
+                        ((SwarmEnemy)member.Native).swarmContinuousSound == group.asRSwarmContinuous &&
+                        group.asRSwarmContinuous != null), "Lost swarm roster or audio source");
                 if (!Together("killed")) return;
                 if (Host)
                 {
@@ -166,9 +216,85 @@ public sealed partial class Probe
                 if (!MissionControl.IsPaused || !Seen("sentinel")) return;
                 enemyId = int.Parse(ReadMarker("sentinel"));
                 if (!Host) Check(Sync.Enemies.Find(enemyId) == bot.Native, "Wrong enemy after removal");
-                if (!Together("moving", bot.Position.ToString("F2") + "/" + bot.Health + "/" + bot.State)) return;
+                if (!Seen("moving", index))
+                    Mark("moving", bot.Position.ToString("F2") + "/" + bot.Health + "/" + bot.State + "/" + StatisticsKey());
+                if (!Together("moving", ReadMarker("moving", index))) return;
                 Log("Host enemy " + enemyId + " moved " + Vector3.Distance(startPoint, bot.Position) +
                     " with the same final position after deaths and removals");
+                if (Host)
+                {
+                    Ok(patrol.Remove());
+                    var arena = Array.Find(World.Rooms, r => !r.IsBoardingVessel && r.Bounds.size.y > 4);
+                    Ok(Enemies.Spawn(EnemyKind.Brute, arena, out guard));
+                    drone.Native.MoveToPosition(guard.Position - Vector3.up * 1.5f);
+                    drone.Native.CurrentRoom = arena.Native;
+                    drone.Native.transform.up = Vector3.up;
+                    Fit(1, DroneUpgradeType.BruteTurret);
+                    turret = (BruteTurretUpgrade)drone.Upgrade(DroneUpgradeType.BruteTurret);
+                    turret.Arm();
+                    turret.EngageSaftey(true);
+                }
+                Next();
+                break;
+            case 15:
+                if (!Seen("safety", index))
+                {
+                    if (attacker == null || turret == null || !turret.isSaftey() ||
+                        turret.previousState != UpgradeState.Armed) return;
+                    if (Views.Mode != CameraMode.Drone) Focus(1);
+                    shells = turret.Quantity;
+                    initialHealth = drone.Health;
+                    if (simulateRelay && !Host) holdWorld = true;
+                }
+                // The slot began blinking before the host armed the turret.
+                // A guest receives both changes in the same snapshot.
+                var highlight = (ColorBlinkManager)AccessTools.Field(typeof(BaseDroneUpgrade), "blinkManager")
+                    .GetValue(turret);
+                Check(turret.IsBlinking && highlight != null, "Lost turret slot flash while paused");
+                if (!Together("safety", shells + "/" + initialHealth + "/" + highlight.endColor)) return;
+                if (Host)
+                {
+                    turret.EngageSaftey(false);
+                    guard.Brain.SetCombatTarget(drone.Native);
+                    Ok(MissionControl.Resume());
+                }
+                Next();
+                break;
+            case 16:
+                if (frames == 240) Log("Firing sound " + heardGun + " armed " + turret.isArmed() +
+                    " shells " + turret.Quantity + "/" + shells + " previous " + turret.previousState);
+                // On the simulated relay skip the whole burst. Its leading
+                // edge should still sound once on the next applied update.
+                if (simulateRelay)
+                {
+                    if (Host && turret.isArmed())
+                    {
+                        if (!heardGun || turret.Quantity >= shells) return;
+                        turret.Disarm();
+                        initialTick = Session.TickNumber;
+                    }
+                    if (Host && Session.TickNumber - initialTick >= 6) Mark("burst-over");
+                    if (!Seen("burst-over")) return;
+                    holdWorld = false;
+                }
+                if (!AllObserved("firing", heardGun && turret.isArmed() != simulateRelay && turret.Quantity < shells &&
+                    turret.previousState == UpgradeState.SafteyMode)) return;
+                if (Host && !simulateRelay) turret.Disarm();
+                Next();
+                break;
+            case 17:
+                if (!Seen("rammed", index))
+                {
+                    if (frames == 240) Log("Charge " + heardCharge + ", ram " + heardRam + ", stunned " +
+                        attacker?.IsStunned + ", HP " + drone.Health + "/" + initialHealth + ", shells " + turret.Quantity);
+                    if (turret.isArmed() || drone.Native.turretSound.isPlaying || !heardCharge || !heardRam ||
+                        drone.Health >= initialHealth || attacker == null || !attacker.IsStunned) return;
+                    Check(attacker.GetComponent<Renderer>().material.color == attacker.StunColor,
+                        "Brute lost the stun indicator");
+                    Mark("rammed", turret.Quantity + "/" + drone.Health);
+                }
+                if (!Together("rammed", ReadMarker("rammed", index))) return;
+                Log("Turret safety, gunfire, disarm, brute charge and impact matched");
                 Finish("PASS");
                 break;
         }

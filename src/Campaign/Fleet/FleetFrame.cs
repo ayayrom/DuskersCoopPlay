@@ -6,7 +6,7 @@ using DuskersAPI;
 namespace CoopPlay
 {
     // Native fleet and cargo objects are local. Only these bounded fields pass between games.
-    internal sealed class FleetFrame
+    internal sealed partial class FleetFrame
     {
         struct Mount
         {
@@ -16,11 +16,14 @@ namespace CoopPlay
         }
 
         int hull, capacity, scrapLimit, droneId, shipId;
-        string name, model, variant;
-        float difficulty, missionTime, failure, warning, restore, minimum, maximum, duration;
-        bool signalLost;
+        string name;
+        ShipInfestationType[] threats;
+        ShipHull vessel;
+        float missionTime, failure, warning, restore, minimum, maximum, duration;
+        bool signalLost, savedSignal;
         CrewMember[] crew;
         Mount[] mounts;
+        StoredMount[] previousMounts;
         EquipmentState[] installed, cargo;
 
         public static byte[] Capture(LocalPlayer player)
@@ -31,22 +34,19 @@ namespace CoopPlay
                 var ship = player.MyShip;
                 w.Write(ship.InternalId);
                 w.Text(ship.Name);
-                w.Text(ship.Definition.Key.name);
-                w.Text(ship.Definition.Value?.name);
-                w.Write(UniverseSaveFile.Get(ship.GroupKey, "DMIN", 0f));
-                w.Write(ship.TimeInMission);
-                w.Write(ship.TimeOfNextVideoLoss);
-                w.Write(ship.TimeOfNextWarningVideoLoss);
-                w.Write(ship.TimeOfNextVideoRestore);
-                w.Write(ship.TimeTilNextFailMin);
-                w.Write(ship.TimeTilNextFailMax);
-                w.Write(ship.VideoLossDuration);
-                w.Write(ship.VideoSignalLost);
+                ShipHull.Write(w, ship);
+                MapManifest.WriteThreats(w, ship);
+                WriteSignal(w, ship);
+                w.Write(HasSavedSignal);
+                w.Write(SchematicFailed(ship));
                 w.Write(player.Inventory.MaxInventorySpace);
                 w.Write(MapManifest.ScrapLimit(ship));
                 w.Write(UniverseSaveFile.Get("LAST_DU_ID", 1));
                 w.Write(UniverseSaveFile.Get("LAST_SU_ID", 1));
                 WriteLoadout(w, ship);
+                // Legacy universe files also hold mounts for earlier hulls.
+                // The live loadout above only describes the current ship.
+                StoredMount.Write(w, UniverseSaveFile.Instance, ship.GroupKey);
                 var inventory = player.Inventory.Items;
                 w.Size(inventory.Count, 256);
                 for (int i = 0; i < inventory.Count; i++)
@@ -118,18 +118,18 @@ namespace CoopPlay
             return item;
         }
 
-        internal void Install(DungeonInfo ship, List<BaseShipUpgrade> gear)
+        internal void Install(DungeonInfo ship, List<BaseShipUpgrade> gear, bool commandeered = false)
         {
             foreach (var m in mounts)
             {
-                var slot = ship.slotList?.Find(s => s.SlotNumber == m.Slot);
-                // The unclaimed derelict generates local slot IDs. Slot numbers
-                // describe the shared layout before the hull becomes player-owned.
-                if (slot == null || ship == GlobalSettings.GameState.ThePlayer.MyShip && slot.InternalId != m.Id)
+                // Both hulls keep their mount identities across a takeover.
+                // Once the records are cleared every old number reads as zero.
+                var slot = ship.slotList?.Find(s => s.InternalId == m.Id);
+                if (slot == null || slot.SlotNumber != m.Slot)
                     throw new InvalidDataException("Unknown exit slot.");
-                slot.BrokenState = m.Condition;
-                slot.NumMissions = m.Missions;
-                slot.BreakProbability = m.Wear;
+                if (slot.BrokenState != m.Condition) slot.BrokenState = m.Condition;
+                if (slot.NumMissions != m.Missions) slot.NumMissions = m.Missions;
+                if (slot.BreakProbability != m.Wear) slot.BreakProbability = m.Wear;
             }
             var inventory = ship.InstalledInventory;
             foreach (var state in installed)
@@ -145,7 +145,7 @@ namespace CoopPlay
                     else if (item.IsPermanentUpgrade && state.Slot == -1) inventory.AddInventoryItem(item);
                     else throw new InvalidDataException("Invalid exit slot assignment.");
                 }
-                if (ship == GlobalSettings.GameState.ThePlayer.MyShip)
+                if (commandeered || ship == GlobalSettings.GameState.ThePlayer.MyShip)
                     item.SaveData("SHIP", state.Slot < 0 ? inventory.GetSlotIndex(item) : state.Slot);
             }
         }
@@ -153,13 +153,18 @@ namespace CoopPlay
         public static FleetFrame Read(BinaryReader r)
         {
             var frame = new FleetFrame {
-                hull = r.Range(1), name = r.GameName(), model = r.GameName(), variant = r.GameName(),
-                difficulty = r.Real(), missionTime = r.Real(0, 100000000), failure = r.Real(-1, 100000000),
-                warning = r.Real(-1, 100000000), restore = r.Real(-1, 100000000), minimum = r.Real(),
-                maximum = r.Real(), duration = r.Real(), signalLost = r.ReadBoolean(),
-                capacity = r.Range(1, 256), scrapLimit = r.Range(0), droneId = r.Range(1), shipId = r.Range(1)
+                hull = r.Range(1), name = r.GameName(), vessel = ShipHull.Read(r),
+                threats = MapManifest.ReadThreats(r)
             };
+            frame.ReadSignal(r);
+            frame.savedSignal = r.ReadBoolean();
+            frame.schematicFailed = r.ReadBoolean();
+            frame.capacity = r.Range(1, 256);
+            frame.scrapLimit = r.Range(0);
+            frame.droneId = r.Range(1);
+            frame.shipId = r.Range(1);
             frame.ReadLoadout(r);
+            frame.previousMounts = StoredMount.Read(r);
             frame.cargo = new EquipmentState[r.Size(256)];
             for (int i = 0; i < frame.cargo.Length; i++) frame.cargo[i] = EquipmentState.Read(r, 255);
             frame.crew = new CrewMember[r.Size(7)];
@@ -183,16 +188,21 @@ namespace CoopPlay
 
         internal void Restore(LocalPlayer player)
         {
-            var definition = DungeonConfigurationManager.DungeonHelper.GetDungeonDefinition(
-                DungeonTypeEnum.Derelict, model, variant);
-            if (definition.Key == null) throw new InvalidDataException("Unknown player ship.");
             UniverseSaveFile.BeginBatch();
             try
             {
                 // Remove obsolete associations first, including drones left behind and dismantled items.
-                foreach (var kind in new[] { "DRONE", "INVITMD", "INVITMS", "SLOT" })
-                    foreach (var key in UniverseSaveFile.GetAllGroups(kind))
-                        if (key.StartsWith(kind + "_", StringComparison.Ordinal)) UniverseSaveFile.ClearGroup(key);
+                foreach (var key in UniverseSaveFile.GetAllGroups("DRONE_"))
+                    UniverseSaveFile.ClearGroup(key);
+                StoredMount.Apply(UniverseSaveFile.Instance, previousMounts);
+                // The chart was applied first. Trading posts own drone and
+                // ship upgrades, and derelict slots also point into INVITMS.
+                foreach (var key in UniverseSaveFile.GetAllGroups("INVITMD_"))
+                    if (!UniverseSaveFile.Get(key, "P", "").StartsWith("OBJ_", StringComparison.Ordinal))
+                        UniverseSaveFile.ClearGroup(key);
+                foreach (var owner in new[] { "SHIP", "PLAYER" })
+                    foreach (var key in UniverseSaveFile.GetAllGroups("INVITMS_", "P", owner))
+                        UniverseSaveFile.ClearGroup(key);
 
                 var ship = player.MyShip;
                 if (ship.InternalId != hull)
@@ -203,26 +213,18 @@ namespace CoopPlay
                     };
                 }
                 ship.Name = name;
-                ship.Definition = definition;
+                vessel.Apply(ship);
+                // The current ship's live list can be empty while its save
+                // retains the original threats for the next hull exchange.
+                Authority.Set(ship, "InfestationType", threats == null ? null : new List<ShipInfestationType>(threats));
                 if (ship.ScrapMax != scrapLimit) ship.ScrapMax = scrapLimit;
-                ship.UpdateCommonDifficultyValues(difficulty);
-                ship.TimeInMission = missionTime;
-                ship.TimeOfNextVideoLoss = failure;
-                ship.TimeOfNextWarningVideoLoss = warning;
-                ship.TimeOfNextVideoRestore = restore;
-                ship.TimeTilNextFailMin = minimum;
-                ship.TimeTilNextFailMax = maximum;
-                ship.VideoLossDuration = duration;
-                ship.VideoSignalLost = signalLost;
-                UniverseSaveFile.Save("PLAYER", "MTIME", missionTime);
-                UniverseSaveFile.Save("PLAYER", "FAIL_NXT", failure);
-                UniverseSaveFile.Save("PLAYER", "FAIL_NXT_WRN", warning);
-                UniverseSaveFile.Save("PLAYER", "RESTORE_NXT", restore);
-                UniverseSaveFile.Save("PLAYER", "FAIL_NXT_MIN", minimum);
-                UniverseSaveFile.Save("PLAYER", "FAIL_NXT_MAX", maximum);
+                ApplySignal(ship);
+                SchematicFailed(ship, schematicFailed);
+                if (savedSignal) SaveSignal(ship);
+                else if (HasSavedSignal) ClearSignal();
                 UniverseSaveFile.Save("PLAYER", "SHIP_ID", ship.GroupKey);
-                UniverseSaveFile.Save("PLAYER", "DEFINITION", model);
-                UniverseSaveFile.Save("PLAYER", "CLASS", variant);
+                UniverseSaveFile.Save("PLAYER", "DEFINITION", vessel.Model);
+                UniverseSaveFile.Save("PLAYER", "CLASS", vessel.Variant);
                 UniverseSaveFile.Save(ship.GroupKey, "P", "PLAYER");
                 UniverseSaveFile.Save(ship.GroupKey, "VISITED", true);
                 UniverseSaveFile.Save("LAST_DU_ID", droneId);
@@ -242,10 +244,16 @@ namespace CoopPlay
                     else throw new InvalidDataException("Missing ship upgrade slot.");
                     equipment.SaveData("SHIP", slot?.SlotNumber ?? ship.InstalledInventory.InventoryCount - 1);
                 }
+                if (mounts.Length == 0 && !vessel.HasSlotList) ship.slotList = null;
                 player.Inventory = new Inventory(capacity, "PLAYER", false);
-                foreach (var item in cargo) player.Inventory.AddInventoryItem(item.Create());
+                // InsertItem runs the full native SaveData path, including
+                // remaining charges, modifications, condition and hit points.
+                for (int i = 0; i < cargo.Length; i++)
+                    player.Inventory.InsertItem(cargo[i].Create(), i);
                 player.Drones.Clear();
                 foreach (var member in crew) player.Drones.Add(member.Restore());
+                player.Inventory.InitialRefresh();
+                FleetFocus.RebindTrade();
             }
             finally { UniverseSaveFile.EndBatch(); }
             SystemOverlayUI.Instance?.RefreshDroneInfo();

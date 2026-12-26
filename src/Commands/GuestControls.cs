@@ -49,7 +49,7 @@ namespace CoopPlay
                     followUps.Add(orders.Dequeue());
                 input.FollowUps = followUps.ToArray();
             }
-            var drone = World.SelectedDrone;
+            var drone = NativePiloting.Selected;
             if (Views.Mode == CameraMode.Drone && drone != null && drone.Number >= 1 &&
                 drone.Number <= PilotTable.Drones && !drone.Native.IsDead)
             {

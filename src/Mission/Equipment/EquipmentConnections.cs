@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Reflection;
 using HarmonyLib;
+using UnityEngine;
 
 namespace CoopPlay
 {
@@ -13,9 +14,14 @@ namespace CoopPlay
         static readonly FieldInfo generator = AccessTools.Field(typeof(GeneratorUpgrade), "_powerInletRoomItem");
         static readonly FieldInfo source = AccessTools.Field(typeof(DungeonPowerInlet), "poweringDrone");
         static readonly FieldInfo terminal = AccessTools.Field(typeof(InterfaceUpgrade), "_terminalRoomItem");
+        static readonly FieldInfo terminalCue = AccessTools.Field(typeof(InterfaceUpgrade), "delayInterfaceSecondSound");
+        static readonly FieldInfo terminalDelay = AccessTools.Field(typeof(InterfaceUpgrade), "timerInterfaceSecondSound");
         static readonly FieldInfo pump = AccessTools.Field(typeof(GathererUpgrade), "currentFuelAccess");
         static readonly FieldInfo pumping = AccessTools.Field(typeof(GathererUpgrade), "isNavigatingToFuelPump");
         static readonly FieldInfo gathering = AccessTools.Field(typeof(GathererUpgrade), "gathering");
+        static readonly AccessTools.FieldRef<GathererUpgrade, Color> pumpColor =
+            AccessTools.FieldRefAccess<GathererUpgrade, Color>("originalFuelAccessColor");
+        static readonly MethodInfo endFuel = AccessTools.Method(typeof(GathererUpgrade), "EndPumpFuel");
         static readonly FieldInfo propulsion = AccessTools.Field(typeof(GathererUpgrade), "summaryPFuel");
         static readonly FieldInfo jumps = AccessTools.Field(typeof(GathererUpgrade), "summaryJFuel");
         static readonly FieldInfo gatherCommand = AccessTools.Field(typeof(GathererUpgrade), "gatheringLootCommand");
@@ -26,8 +32,25 @@ namespace CoopPlay
         static readonly FieldInfo origin = AccessTools.Field(typeof(AreaSensorUpgrade), "prevPosition");
 
         int device, pumped, cells;
-        bool approaching, collecting, wasActive, pickup, gatherAll;
+        bool approaching, collecting, wasActive, pickup, gatherAll, pendingCue;
+        float cueDelay;
+        Color beforePumping;
         int[] monitored, failed;
+
+        internal static bool SuppliedBy(DungeonPowerInlet inlet, Drone drone) =>
+            (Drone)source.GetValue(inlet) == drone && (drone == null || GeneratorSound.Motor(inlet) != null);
+
+        internal static Drone GeneratorAt(DroneFrame[] crew, int socket)
+        {
+            foreach (var drone in crew)
+            {
+                if (drone.Salvage || drone.Dead) continue;
+                foreach (var gear in drone.Gear)
+                    if (gear.DroneType == DroneUpgradeType.Generator && gear.Active && gear.device == socket)
+                        return DuskersAPI.World.FindDroneById(drone.Id)?.Native;
+            }
+            return null; // Remote power has no drone or generator motor.
+        }
 
         // The native gatherer only sets this flag if scrap was visible when
         // the order started. Keep "all" through the pump approach so EndPumpFuel
@@ -37,6 +60,32 @@ namespace CoopPlay
             if (item is GathererUpgrade gear && gear.drone != null &&
                 (gear.drone.isPumpingFuel || (bool)pumping.GetValue(gear)))
                 gear.drone.isGatheringLoot = true;
+        }
+
+        // Kill powers down the upgrade but its Update can still drain the pump
+        // or keep ordering a disabled drone to approach a pile.
+        internal static void CancelGathering(Drone drone)
+        {
+            drone.isGatheringLoot = false;
+            foreach (var item in drone.Upgrades)
+            {
+                if (!(item is GathererUpgrade gear)) continue;
+                pumping.SetValue(gear, false);
+                gathering.SetValue(gear, false);
+                var access = (FuelAccess)pump.GetValue(gear);
+                if (!drone.isPumpingFuel || access == null) continue;
+                endFuel.Invoke(gear, new object[] { true });
+                if (access.hasFuel && !access.IsDead && !access.IsStunned)
+                {
+                    access.ActiveColor = pumpColor(gear);
+                    access.SetActive();
+                }
+            }
+            if (drone.isPumpingFuel)
+            {
+                drone.isPumpingFuel = false;
+                drone.fuelGatherSound.Stop();
+            }
         }
 
         static void WriteList(BinaryWriter w, List<Room> rooms)
@@ -72,9 +121,12 @@ namespace CoopPlay
                     break;
                 case DroneUpgradeType.Interface:
                     w.Write(DeviceFrame.Index((RoomItem)terminal.GetValue(item)));
+                    w.Write((bool)terminalCue.GetValue(item));
+                    w.Write((float)terminalDelay.GetValue(item));
                     break;
                 case DroneUpgradeType.Gatherer:
                     w.Write(DeviceFrame.Index((RoomItem)pump.GetValue(item)));
+                    DeviceFrame.WriteColor(w, pumpColor((GathererUpgrade)item));
                     w.Write((bool)pumping.GetValue(item));
                     w.Write((bool)gathering.GetValue(item));
                     w.Write((int)propulsion.GetValue(item));
@@ -96,11 +148,16 @@ namespace CoopPlay
             switch (DroneType)
             {
                 case DroneUpgradeType.Generator:
+                    device = r.Range(-1, 4095);
+                    break;
                 case DroneUpgradeType.Interface:
                     device = r.Range(-1, 4095);
+                    pendingCue = r.ReadBoolean();
+                    cueDelay = r.Real();
                     break;
                 case DroneUpgradeType.Gatherer:
                     device = r.Range(-1, 4095);
+                    beforePumping = DeviceFrame.ReadColor(r);
                     approaching = r.ReadBoolean();
                     collecting = r.ReadBoolean();
                     pumped = r.Range(0, 10000);
@@ -158,10 +215,15 @@ namespace CoopPlay
                     break;
                 case DroneUpgradeType.Interface:
                     terminal.SetValue(item, Device<DungeonTerminal>());
+                    // Only the host advances the delayed follow-up sound.
+                    // A successor must inherit the pending cue and time left.
+                    terminalCue.SetValue(item, pendingCue);
+                    terminalDelay.SetValue(item, cueDelay);
                     break;
                 case DroneUpgradeType.Gatherer:
                     var access = Device<FuelAccess>();
                     pump.SetValue(item, access);
+                    pumpColor((GathererUpgrade)item) = beforePumping;
                     pumping.SetValue(item, approaching);
                     gathering.SetValue(item, collecting);
                     propulsion.SetValue(item, pumped);

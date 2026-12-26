@@ -15,7 +15,7 @@ namespace CoopPlay
         static Session Game => NativePiloting.Game;
         static DeploymentResult result;
         static bool replaying;
-        internal static bool HullChanged { get; set; }
+        static bool exchanging;
         internal static byte[] Locked => result?.Data;
         internal static bool Returning => result?.Returning == true;
         internal bool Takeover => takeover;
@@ -37,7 +37,12 @@ namespace CoopPlay
         public static void Install(ModContext mod)
         {
             mod.Patch(typeof(Commandeer));
+            mod.Patch(typeof(CheckCapacity));
+            mod.Patch(typeof(CancelTakeover));
+            mod.Patch(typeof(SaveTakeover));
+            mod.Patch(typeof(SaveDrone));
             mod.Patch(typeof(Committed));
+            mod.Patch(typeof(ExitVideo));
             mod.Patch(typeof(Countdown));
             mod.Patch(typeof(Statistics));
             mod.Patch(typeof(Report));
@@ -47,17 +52,77 @@ namespace CoopPlay
         public static void Clear()
         {
             result = null;
-            HullChanged = false;
         }
 
+        // The native swap moves equipment, clears the old hull's slots and
+        // deducts excess scrap before it asks about fleet capacity. Run the
+        // same exit checks first. Only exchange hulls inside BeginExit, once
+        // the host has confirmed which drones will be left behind.
         [HarmonyPatch(typeof(DungeonManager), "CommandeerCurrentDerelict")]
         static class Commandeer
         {
-            static bool Prefix()
+            static bool Prefix(DungeonManager __instance)
             {
+                if (exchanging || Game == null) return true;
                 if (!NavigationGuard.HostAction) return false;
-                if (Game?.Hosting == true) HullChanged = true;
-                return true;
+                GlobalSettings.CommandeeringShip = true;
+                AccessTools.Method(typeof(DungeonManager), "ProcessCommandToLeaveDungeon", new[] { typeof(bool) })
+                    .Invoke(__instance, new object[] { false });
+                return false;
+            }
+        }
+
+        // The last call in CommandeerCurrentDerelict would otherwise ask
+        // the same question and enter BeginExit a second time.
+        [HarmonyPatch(typeof(DungeonManager), "ProcessCommandToLeaveDungeon", typeof(bool))]
+        static class CheckCapacity
+        {
+            static bool Prefix() => !exchanging;
+        }
+
+        // Declining Fleet Full cancels the native swap after the review
+        // window has closed. The API still holds the approved request and
+        // would reject the next confirmation, even after a successful review.
+        [HarmonyPatch(typeof(DialogUI), "CloseDialogWithResult")]
+        static class CancelTakeover
+        {
+            static void Prefix(out bool __state) =>
+                __state = Game?.Hosting == true && GlobalSettings.CommandeeringShip;
+
+            static void Postfix(bool __state)
+            {
+                if (__state && !GlobalSettings.CommandeeringShip && DungeonManager.Instance?.IsExiting == false)
+                    TransferReport.Cancel();
+            }
+        }
+
+        // The map's takeover path writes both the failure and the warning
+        // into FAIL_NXT. A promoted guest would then resume on a different
+        // schedule from the original host.
+        [HarmonyPatch(typeof(GalaxyMapManager), "DoAwake")]
+        static class SaveTakeover
+        {
+            static void Prefix(out bool __state) =>
+                __state = Game != null && OnlineRun.Active && GlobalSettings.CommandeeringShip;
+
+            static void Postfix(bool __state)
+            {
+                if (__state && !GlobalSettings.CommandeeringShip)
+                    FleetFrame.SaveSignal(GlobalSettings.GameState.ThePlayer.MyShip);
+            }
+        }
+
+        // The Collector restores a drone after its save group was cleared.
+        // The native transfer sets these two properties in memory only,
+        // including the engine on a newly salvaged drone. Preserve them on
+        // the original host just as a guest restoring the fleet does.
+        [HarmonyPatch(typeof(GameplayManager), "SyncSingleSceneDroneToGlobal")]
+        static class SaveDrone
+        {
+            static void Postfix(IDrone __0)
+            {
+                if (Game != null && OnlineRun.Active && __0.InternalID > 0)
+                    CrewMember.SaveAppearance(__0);
             }
         }
 
@@ -67,7 +132,7 @@ namespace CoopPlay
             if (result != null) result.Returning = true;
             if (exiting)
             {
-                GameplayManager.Instance.ReturnToHomeShip();
+                ReturnToShip();
                 return;
             }
 
@@ -76,7 +141,10 @@ namespace CoopPlay
             if (DroneManager.Instance != null) DroneManager.Instance.CleanUpBeforeClose();
             GlobalSettings.CommandeeringShip = false;
             GlobalSettings.IsGamePaused = false;
-            GalaxyMapManager.hasBoardedDungeon = false;
+            // Reuse the current galaxy, just as ReturnToHomeShip does. A fresh
+            // start chooses another galaxy while the old system is still loaded
+            // and can leave the map unable to build its ship nodes or tick travel.
+            GalaxyMapManager.hasBoardedDungeon = true;
             GameplayManager.ResetPerDungeonState();
             UnityEngine.SceneManagement.SceneManager.LoadScene("GalaxyMapScene");
         }
@@ -87,9 +155,16 @@ namespace CoopPlay
         [HarmonyPatch(typeof(DungeonManager), "BeginExit")]
         static class Committed
         {
-            static void Prefix(List<Drone> __0, List<ShipUpgradeInGameObject> __1, List<Drone> __2)
+            [HarmonyPriority(Priority.First)]
+            static void Prefix(DungeonManager __instance, List<Drone> __0, List<ShipUpgradeInGameObject> __1, List<Drone> __2)
             {
                 if (replaying || Game?.Hosting != true || !Game.AllReady) return;
+                if (GlobalSettings.CommandeeringShip)
+                {
+                    exchanging = true;
+                    try { __instance.CommandeerCurrentDerelict(); }
+                    finally { exchanging = false; }
+                }
                 result = new DeploymentResult { Frame = new Departure {
                     transported = Numbers(__0), collected = Numbers(__2),
                     ignored = Numbers(DroneManager.Instance.LootableDronesList.FindAll(d => d != null && d.ignoreOnExit)),
@@ -119,6 +194,23 @@ namespace CoopPlay
                             AccessTools.Method(typeof(Committed), nameof(SkipWear)));
                 }
             }
+        }
+
+        // The exit manifest is immutable. Keep both halves of the video
+        // clock there while players read the report at different speeds.
+        // Native Update increments the elapsed times before it calls the
+        // failure manager, which is already suspended on replicas.
+        [HarmonyPatch]
+        static class ExitVideo
+        {
+            static IEnumerable<System.Reflection.MethodBase> TargetMethods()
+            {
+                yield return AccessTools.PropertySetter(typeof(Drone), nameof(Drone.TimeInMission));
+                yield return AccessTools.PropertySetter(typeof(DungeonInfo), nameof(DungeonInfo.TimeInMission));
+                yield return AccessTools.Method(typeof(VideoFailManager), nameof(VideoFailManager.Update));
+            }
+
+            static bool Prefix() => Locked == null || !World.IsLoaded || !DungeonManager.Instance.IsExiting;
         }
 
         [HarmonyPatch(typeof(DungeonManager), "ProcessExit")]
@@ -171,6 +263,15 @@ namespace CoopPlay
             }
             else if (session.Hosting || session.Stage != Stage.Map) return;
             result.Returning = true;
+            ReturnToShip();
+        }
+
+        static void ReturnToShip()
+        {
+            // Native time keeps advancing while each player reads the report.
+            // The API records the final duration inside ReturnToHomeShip, so
+            // use the shared extraction time before it commits the summary.
+            if (result != null) GlobalSettings.MissionTime = result.Frame.seconds;
             GameplayManager.Instance.ReturnToHomeShip();
         }
 

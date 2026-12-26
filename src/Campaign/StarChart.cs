@@ -23,22 +23,28 @@ namespace CoopPlay
             public int Id, Number;
             public string Name;
             public Vector3 Position;
-            public bool Visited, Gate;
+            public bool Viewed, Visited, Gate, Nursery, Scanned;
+            public int ScanType;
             public StarSystemBackgroundScanEnum Scan;
             public MapManifest Locations;
         }
 
         public int Galaxy { get; private set; }
-        int nextId, seed;
+        int nextId, nextShip, lastShip, jumps, seed;
         int[] path;
         Node[] galaxies;
+        Constellations constellations;
         SystemInfo[] systems;
+        StoredMount[] mounts;
 
         public static void Write(BinaryWriter w)
         {
             w.Write(GalaxySaveFile.CurrentGalaxyID);
             w.Write(Campaign.GalaxySeed);
             w.Write(GlobalSettings.GameState.NextSystemId);
+            w.Write(GlobalSettings.GameState.NextDungeonId);
+            w.Write(UniverseSaveFile.Get("LAST_SHIP_ID", 0));
+            w.Write(UniverseSaveFile.Get("SYSJMP", 1));
             var visits = Maps.VisitHistory;
             w.Size(visits.Length, 16384);
             foreach (int n in visits) w.Write(n);
@@ -56,6 +62,7 @@ namespace CoopPlay
                 w.Write(node.pos.x);
                 w.Write(node.pos.y);
             }
+            Constellations.Write(w, nodes);
             var local = Maps.Systems;
             w.Size(local.Length, 2048);
             foreach (var system in local)
@@ -66,16 +73,22 @@ namespace CoopPlay
                 w.Write(system.Coordinates.x);
                 w.Write(system.Coordinates.y);
                 w.Write(GalaxySaveFile.Get(system.GroupKey, "VIEWED", false));
+                w.Write(GalaxySaveFile.Get(system.GroupKey, "VISITED", false));
                 w.Write(system.IsStargateVisited);
+                w.Write(system.IsNursery);
+                w.Write(system.galaxyNode?.IsScanned ?? false);
+                w.Write(GalaxySaveFile.Get(system.GroupKey, "SCNTYPE", -1));
                 w.Write((int)system.ScannedBackground);
-                MapManifest.Write(w, system);
+                MapManifest.Write(w, system, archive: true);
             }
+            StoredMount.Write(w, ObjectiveTargets.Active);
         }
 
         public static StarChart Read(BinaryReader r)
         {
             var chart = new StarChart {
-                Galaxy = r.ReadInt32(), seed = r.ReadInt32(), nextId = r.Range(0), path = new int[r.Size(16384)]
+                Galaxy = r.ReadInt32(), seed = r.ReadInt32(), nextId = r.Range(0), nextShip = r.Range(0),
+                lastShip = r.Range(0), jumps = r.Range(0), path = new int[r.Size(16384)]
             };
             for (int i = 0; i < chart.path.Length; i++) chart.path[i] = r.Range(0);
             chart.galaxies = new Node[r.Size(4096)];
@@ -85,14 +98,24 @@ namespace CoopPlay
                     Visited = r.ReadBoolean(), Enabled = r.ReadBoolean(), Linked = r.ReadBoolean(),
                     Position = new Vector3(r.Real(), r.Real(), 0)
                 };
+            chart.constellations = Constellations.Read(r, chart.galaxies.Length);
             chart.systems = new SystemInfo[r.Size(2048)];
             for (int i = 0; i < chart.systems.Length; i++)
                 chart.systems[i] = new SystemInfo {
                     Id = r.ReadInt32(), Number = r.Range(0), Name = r.GameName(),
-                    Position = new Vector3(r.Real(), r.Real(), 0), Visited = r.ReadBoolean(), Gate = r.ReadBoolean(),
-                    Scan = r.Kind<StarSystemBackgroundScanEnum>(), Locations = MapManifest.Read(r)
+                    Position = new Vector3(r.Real(), r.Real(), 0), Viewed = r.ReadBoolean(),
+                    Visited = r.ReadBoolean(), Gate = r.ReadBoolean(),
+                    Nursery = r.ReadBoolean(), Scanned = r.ReadBoolean(), ScanType = r.Range(-1, 1),
+                    Scan = r.Kind<StarSystemBackgroundScanEnum>(), Locations = MapManifest.Read(r, archive: true)
                 };
+            chart.mounts = StoredMount.Read(r);
             return chart;
+        }
+
+        internal static void SetPath(int[] visits)
+        {
+            GalaxySaveFile.ClearStarSystemPath();
+            foreach (int visit in visits) GalaxySaveFile.AppendStarSystemToPath(visit);
         }
 
         public void Apply()
@@ -118,6 +141,7 @@ namespace CoopPlay
                     g.pos = new Vector3(node.Position.x, node.Position.y, g.pos.z);
                     if (g.gameObject != null) g.gameObject.transform.position = g.pos;
                 }
+                constellations.Apply(nodes);
                 // Changing IsVisited also changes adjacent link availability.
                 foreach (var node in galaxies)
                 {
@@ -126,32 +150,62 @@ namespace CoopPlay
                     if (g.edgeToParent != null && g.edgeToParent.IsEnabled != node.Linked)
                         g.edgeToParent.IsEnabled = node.Linked;
                 }
+                bool redraw = false;
                 foreach (var record in systems)
                 {
                     if (!local.TryGetValue(record.Id, out var system)) throw new IOException("Different star system IDs.");
-                    if (system.Id != record.Number) system.Id = record.Number;
+                    if (system.Id != record.Number)
+                    {
+                        system.Id = record.Number;
+                        if (record.Number == 0) GalaxySaveFile.Clear(system.GroupKey, "ID");
+                    }
                     if (system.Name != record.Name) system.Name = record.Name;
-                    if (system.IsStargateVisited != record.Gate) system.IsStargateVisited = record.Gate;
-                    if (GalaxySaveFile.Get(system.GroupKey, "VIEWED", false) != record.Visited)
-                        GalaxySaveFile.Save(system.GroupKey, "VIEWED", record.Visited);
+                    if (system.IsStargateVisited != record.Gate)
+                    {
+                        system.IsStargateVisited = record.Gate;
+                        system.galaxyNode?.Refresh();
+                    }
+                    // A fresh guest marks the first system as a nursery even
+                    // when a resumed host no longer has starter protections.
+                    system.IsNursery = record.Nursery;
+                    // Viewing a system reveals its map. Finishing a mission
+                    // records a separate visit and prevents another STAT_VSYS
+                    // credit when a returning player becomes the host.
+                    if (GalaxySaveFile.Get(system.GroupKey, "VIEWED", false) != record.Viewed)
+                        GalaxySaveFile.Save(system.GroupKey, "VIEWED", record.Viewed);
+                    if (GalaxySaveFile.Get(system.GroupKey, "VISITED", false) != record.Visited)
+                        GalaxySaveFile.Save(system.GroupKey, "VISITED", record.Visited);
                     system.Coordinates = new Vector3(record.Position.x, record.Position.y, system.Coordinates.z);
-                    system.ScannedBackground = record.Scan;
-                    // Native systems that have not been opened yet are populated lazily.
-                    if (system.Dungeons != null && system.Dungeons.Count > 0) record.Locations.Apply();
+                    if (GalaxySaveFile.Get(system.GroupKey, "SCNTYPE", -1) != record.ScanType)
+                    {
+                        if (record.ScanType < 0) GalaxySaveFile.Clear(system.GroupKey, "SCNTYPE");
+                        else GalaxySaveFile.Save(system.GroupKey, "SCNTYPE", record.ScanType);
+                    }
+                    MapDisplay.Scan(system.galaxyNode, record.Scanned);
+                    if (system.ScannedBackground != record.Scan)
+                    {
+                        redraw |= system.ScannedBackground != StarSystemBackgroundScanEnum.NotScanned;
+                        system.ScannedBackground = record.Scan;
+                        if (!redraw) MapDisplay.Reveal(system);
+                    }
+                    record.Locations.ApplyArchive(system);
                 }
+                StoredMount.Apply(ObjectiveTargets.Active, mounts);
+                if (redraw) MapDisplay.Redraw(local.Values);
                 var visits = Maps.VisitHistory;
                 bool same = visits.Length == path.Length;
                 for (int i = 0; same && i < path.Length; i++) same = visits[i] == path[i];
-                if (!same)
-                {
-                    GalaxySaveFile.ClearStarSystemPath();
-                    foreach (int visit in path) GalaxySaveFile.AppendStarSystemToPath(visit);
-                }
+                if (!same) SetPath(path);
                 if (GlobalSettings.GameState.NextSystemId != nextId)
                 {
                     GlobalSettings.GameState.NextSystemId = nextId;
                     UniverseSaveFile.Save("LAST_SYS_ID", nextId);
                 }
+                GlobalSettings.GameState.NextDungeonId = nextShip;
+                if (UniverseSaveFile.Get("LAST_SHIP_ID", 0) != lastShip)
+                    UniverseSaveFile.Save("LAST_SHIP_ID", lastShip);
+                if (UniverseSaveFile.Get("SYSJMP", 1) != jumps)
+                    UniverseSaveFile.Save("SYSJMP", jumps);
             }
             finally
             {

@@ -25,6 +25,8 @@ if (!string.IsNullOrEmpty(previous))
 }
 else previous = null;
 var launch = GameLaunch.Detect(game, false);
+if (args.Contains("--test-relay") && args.Contains("--impaired"))
+    throw new ArgumentException("The impaired connection scenario uses a LAN proxy.");
 int count = args.Contains("--four") || args.Contains("--queue") ? 4 : 2;
 using var listener = new TcpListener(IPAddress.Loopback, 0);
 listener.Start();
@@ -148,6 +150,7 @@ void Play(string scenario, int seconds)
         {
             string copy = Path.Combine(root, "game");
             var start = launch.Start(copy, root, args.Contains("--graphics"));
+            if (args.Contains("--test-relay")) start.ArgumentList.Add("-coopTestRelay");
             start.Environment["COOP_EOS_CHECK"] = args.Contains("--eos-check") ? "1" : "0";
             start.Environment["COOP_SCENARIO"] = scenario;
             start.Environment["COOP_ENDURANCE"] = args.Contains("--endurance") ? "1" : "0";
@@ -253,6 +256,39 @@ void Play(string scenario, int seconds)
 }
 
 if (args.Contains("--endurance")) Play("soak", 7500);
+else if (args.Contains("--collector") || args.Contains("--collector-breach") || args.Contains("--takeover") ||
+    args.Contains("--takeover-opening") || args.Contains("--takeover-full") || args.Contains("--takeover-cancel") ||
+    args.Contains("--takeover-late"))
+{
+    var scenario = args.Contains("--collector") ? "collector" : args.Contains("--collector-breach") ? "collector-breach" :
+        args.Contains("--takeover-opening") ? "takeover-opening" : args.Contains("--takeover-full") ? "takeover-full" :
+        args.Contains("--takeover-cancel") ? "takeover-cancel" : args.Contains("--takeover-late") ? "takeover-late" : "takeover";
+    Play(scenario, 240);
+    // In two-player relay tests with a second handoff during extraction,
+    // the original PC owns the save again when the map reopens.
+    bool returned = count == 2 && scenario is "takeover" or "takeover-full" or "collector" or "collector-breach";
+    if (Environment.ExitCode == 0 && (!args.Contains("--test-relay") || returned)) Play(scenario + "-resume", 150);
+}
+else if (args.Contains("--difficulty"))
+{
+    Play("difficulty", 240);
+    if (Environment.ExitCode == 0) Play("difficulty-resume", 240);
+}
+else if (args.Contains("--trade"))
+{
+    Play("trade", 240);
+    if (Environment.ExitCode == 0) Play("trade-resume", 240);
+}
+else if (args.Contains("--map-reset"))
+{
+    Play("map-reset", 240);
+    if (Environment.ExitCode == 0) Play("reset-resume", 150);
+}
+else if (args.Contains("--route-resume"))
+{
+    Play("route", 240);
+    if (Environment.ExitCode == 0) Play("route-resume", 240);
+}
 else if (args.Contains("--gate-resume") || args.Contains("--expedition") || args.Contains("--ten"))
 {
     Play("galaxy", 240);
@@ -273,9 +309,9 @@ else if (args.Contains("--resume"))
 }
 else
 {
-    string[] scenarios = { "lobby", "mission", "travel", "fleet", "campaign", "motion", "queue", "world", "hazards", "systems", "chat", "legacy", "abilities", "security", "solder", "decontaminate", "overload", "transport", "late", "migration", "gather-approach", "gather-pump", "transfers", "restart", "loss", "save-loss", "travel-loss", "combat",
+    string[] scenarios = { "lobby", "mission", "travel", "fleet", "campaign", "motion", "queue", "world", "hazards", "systems", "chat", "legacy", "abilities", "security", "solder", "decontaminate", "overload", "transport", "late", "migration", "gather-approach", "gather-pump", "redock", "transfers", "restart", "loss", "save-loss", "travel-loss", "combat",
         "equipment", "galaxy", "ending", "offline", "impaired", "recovery", "catchup", "soak", "terminal",
-        "cameras", "solo-cameras", "profile", "aliases" };
+        "cameras", "solo-cameras", "profile", "aliases", "video-repair" };
     var chosen = scenarios.SingleOrDefault(name => args.Contains("--" + name)) ?? "lobby";
     Play(chosen, chosen == "soak" ? 3900 : chosen == "ending" ? 480 : chosen.EndsWith("cameras") ? 320 : 240);
 }

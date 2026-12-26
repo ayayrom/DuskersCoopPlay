@@ -69,6 +69,49 @@ using (var effects = new MemoryStream())
     Check(impact.Kind == EventKind.Effect && impact.Variant == 56 && impact.X == -1 &&
         impact.Y == 5 && impact.Z == 2, "Effect position changed");
 }
+foreach (var cue in Enum.GetValues<MissionEffect>())
+{
+    using var buffer = new MemoryStream();
+    var original = new WorldEvent(EventKind.Effect) { Effect = cue };
+    if (original.OnDrone) original.Source = -2;
+    else if (cue == MissionEffect.Defense) original.Source = -1540;
+    else if (cue == MissionEffect.Door) original.Source = 512;
+    else if (cue == MissionEffect.Charge || cue == MissionEffect.Ram || original.OnCompanion) original.Source = 33;
+    else if (!original.Global) original.X = 42;
+    if (cue == MissionEffect.Charge || cue == MissionEffect.Mine || cue == MissionEffect.Drop) original.Variant = 1;
+    if (cue == MissionEffect.Collision) original.Variant = 2;
+    if (original.OnCompanion || original.Rescued) original.Variant = 3;
+    if (cue == MissionEffect.Flat || cue == MissionEffect.Positional) original.Variant = 110;
+    original.Write(new BinaryWriter(buffer));
+    buffer.Position = 0;
+    var copy = WorldEvent.Read(new BinaryReader(buffer));
+    Check(copy.Kind == EventKind.Effect && copy.Effect == cue && copy.Source == original.Source &&
+        copy.Variant == original.Variant && copy.X == original.X && buffer.Position == buffer.Length, "Effect changed " + cue);
+}
+foreach (var invalid in new[] {
+    new WorldEvent(EventKind.Effect) { Effect = (MissionEffect)999 },
+    new WorldEvent(EventKind.Effect) { Effect = MissionEffect.Pry, Source = -PilotTable.Drones - 1 },
+    new WorldEvent(EventKind.Effect) { Effect = MissionEffect.Teleport },
+    new WorldEvent(EventKind.Effect) { Effect = MissionEffect.Ram, Source = -3 },
+    new WorldEvent(EventKind.Effect) { Effect = MissionEffect.Bark, Source = -3 },
+    new WorldEvent(EventKind.Effect) { Effect = MissionEffect.Pant, Source = 1, Variant = 256 },
+    new WorldEvent(EventKind.Effect) { Effect = MissionEffect.ShipBark, Variant = -1 },
+    new WorldEvent(EventKind.Effect) { Effect = MissionEffect.MapIdle, Variant = 256 },
+    new WorldEvent(EventKind.Effect) { Effect = MissionEffect.Detection, Y = float.PositiveInfinity },
+    new WorldEvent(EventKind.Effect) { Effect = MissionEffect.Door, Source = 513 },
+    new WorldEvent(EventKind.Effect) { Effect = MissionEffect.Door, Source = 0 },
+    new WorldEvent(EventKind.Effect) { Effect = MissionEffect.Charge, Source = 2, Variant = 4 },
+    new WorldEvent(EventKind.Effect) { Effect = MissionEffect.Defense, Source = -1 },
+    new WorldEvent(EventKind.Effect) { Effect = MissionEffect.Mine, Variant = -1 },
+    new WorldEvent(EventKind.Effect) { Effect = MissionEffect.Drop, Source = -1, Variant = 2 },
+    new WorldEvent(EventKind.Effect) { Effect = MissionEffect.Collision, Source = -1, Variant = 3 },
+    new WorldEvent(EventKind.Effect) { Effect = MissionEffect.Positional, X = float.NaN } })
+{
+    using var buffer = new MemoryStream();
+    invalid.Write(new BinaryWriter(buffer));
+    buffer.Position = 0;
+    Reject<InvalidDataException>(() => WorldEvent.Read(new BinaryReader(buffer)));
+}
 foreach (var order in Enum.GetValues<Order>())
 {
     using var buffer = new MemoryStream();
@@ -288,6 +331,13 @@ void Refused(string password, string expected)
 
 Reject<ArgumentException>(() => new Session(true, "0.0.0.0", port, "Host", "", now));
 Reject<InvalidDataException>(() => Protocol.Name("  "));
+foreach (int value in new[] { -1, 0, 0xfffea, -2, 3, 3 << 2, 3 << 4, 1 << 20 })
+{
+    using var reader = new BinaryReader(new MemoryStream(BitConverter.GetBytes(value)));
+    if (value is -1 or 0 or 0xfffea)
+        Check(reader.ReadDifficulty() == value, "Lost valid campaign settings");
+    else Reject<InvalidDataException>(() => reader.ReadDifficulty());
+}
 using (var stream = new MemoryStream())
 {
     new PilotInput { Sequence = 3, Drone = 9 }.Write(new BinaryWriter(stream));
@@ -432,6 +482,23 @@ Check(batchOrders.Select(i => i.Command).SequenceEqual(new[] { Order.Open, Order
 controls[1] = new PilotInput { Ship = 42 };
 Pump(() => host.Pilots.Owner(1) == -1);
 Check(host.CanApplyOrder(1, batchOrders[2]), "Leaving drone view canceled follow-up");
+controls[1] = new PilotInput { Ship = 42, Drone = 3, Command = Order.Pry, OrderDrone = 3, Target = 2 };
+var switched = new List<Order>();
+Pump(() => {
+    host.ApplyOrders((slot, order) => { if (slot == 1) switched.Add(order.Command); });
+    return switched.Count != 0;
+});
+Check(host.Pilots.Owner(3) == 1 && switched.SequenceEqual(new[] { Order.Pry }),
+    "View switch rejected its own direct order");
+controls[1] = new PilotInput { Ship = 42, Drone = 4, Command = Order.Transport,
+    PassengerRevisions = new[] { host.Pilots.Revision(1), -1, -1, host.Pilots.Revision(4) } };
+Pump(() => {
+    host.ApplyOrders((slot, order) => { if (slot == 1) switched.Add(order.Command); });
+    return switched.Count == 2;
+});
+Check(host.Pilots.Owner(4) == 1 && switched[1] == Order.Transport, "View switch rejected its own transport");
+controls[1] = new PilotInput { Ship = 42 };
+Pump(() => guests.All(g => g.Pilots.Owner(4) == -1));
 controls[0] = new PilotInput { Ship = 42, Drone = 2 };
 Pump(() => guests.All(g => g.Pilots.Owner(2) == 0));
 for (int slot = 1; slot <= 3; slot++)
@@ -567,6 +634,48 @@ first.RequestResync();
 Pump(() => first.FullUpdates > refreshes);
 first.ReuseMap = null;
 
+// The game can roll scanner wear, charge for a jump and change the
+// destination before the network gets a chance to send a single frame.
+host.Broadcast(new WorldEvent(EventKind.FleetChange, message: "Scanner deteriorating"));
+host.Broadcast(new WorldEvent(EventKind.Console, message: "Old ship result"));
+host.Begin(Stage.Map, 44);
+Pump(() => guests.All(g => g.Epoch == host.Epoch));
+Check(guests.All(g => events[g.Slot].Count(e => e.Message == "Scanner deteriorating") == 1 &&
+    !events[g.Slot].Any(e => e.Message == "Old ship result")), "Lost a scanner warning or repeated an old ship result");
+host.Begin(Stage.Map, 43);
+Pump(() => guests.All(g => g.Epoch == host.Epoch));
+
+// Regenerating a map can land at the same ship. All clients must
+// invalidate their old map even if every displayed ID stayed the same.
+var priorEpoch = host.Epoch;
+Reject<InvalidOperationException>(() => host.Begin(Stage.Map, 43, reset: RunReset.Player, seed: 32711));
+Check(host.Seed == 12345 && host.Epoch == priorEpoch, "Player reset changed the universe");
+host.Broadcast(new WorldEvent(EventKind.FleetChange, message: "Previous fleet"));
+host.Begin(Stage.Map, 43, reset: RunReset.Galaxy, seed: host.Seed);
+Pump(() => guests.All(g => g.ResetEpoch == priorEpoch + 1 && g.LastReset == RunReset.Galaxy));
+Check(guests.All(g => !events[g.Slot].Any(e => e.Message == "Previous fleet")), "Fleet warning crossed a reset");
+host.Begin(Stage.Map, 43, reset: RunReset.Universe, seed: 32711);
+Pump(() => guests.All(g => g.Seed == 32711 && g.LastReset == RunReset.Universe &&
+    g.ResetEpoch == priorEpoch + 2 && g.Epoch == g.ResetEpoch));
+Reject<InvalidOperationException>(() => host.Begin(Stage.Mission, 43, reset: RunReset.NewRun, seed: 12345));
+Reject<InvalidOperationException>(() => host.Begin(Stage.Map, 43, reset: (RunReset)255, seed: host.Seed));
+host.Begin(Stage.Map, 43, reset: RunReset.NewRun, seed: 12345);
+Pump(() => guests.All(g => g.Seed == 12345 && g.LastReset == RunReset.NewRun &&
+    g.ResetEpoch == priorEpoch + 3 && g.Epoch == g.ResetEpoch));
+refreshes = first.FullUpdates;
+first.RequestResync();
+Pump(() => first.FullUpdates > refreshes);
+Check(first.ResetEpoch == host.Epoch, "Resync repeated a campaign reset");
+
+// Neither reset is published until the player has a new starting location.
+host.Begin(Stage.Loading, 0);
+host.Begin(Stage.Map, 43, reset: RunReset.Universe, seed: 610260618);
+int universeEpoch = host.Epoch;
+host.Begin(Stage.Loading, 0);
+host.Begin(Stage.Map, 44, reset: RunReset.Player, seed: host.Seed);
+Pump(() => guests.All(g => g.LastReset == RunReset.Player && g.Seed == host.Seed &&
+    g.UniverseEpoch == universeEpoch && g.ResetEpoch == host.Epoch && g.Ship == 44));
+
 // Wait for the loading barrier, then stall before applying the very first
 // world. A manual pause interrupting recovery must still start the cooldown.
 stall = 3;
@@ -609,7 +718,7 @@ for (int i = 0; i < 300 && !join.Joined; i++)
 Check(join.Joined && !join.Locked && join.Count == 2, "Open lobby failed");
 Console.WriteLine("Open lobby passed.");
 
-foreach (int version in new[] { 9, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27 })
+foreach (int version in new[] { 9, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28 })
 {
     using var legacy = new TcpListener(IPAddress.Loopback, 0);
     legacy.Start();

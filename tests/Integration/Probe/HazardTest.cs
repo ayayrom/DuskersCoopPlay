@@ -9,9 +9,26 @@ using UnityEngine;
 public sealed partial class Probe
 {
     static readonly List<string> output = new List<string>();
+    bool droneCreak;
+    string shipCreak;
     const string marker = "Probe warning";
     const string detail = "Probe first\nProbe second";
     AsteroidEvent asteroid;
+    static AsteroidEvent nurseryAsteroid;
+
+    // Starter systems skip the native event list. Advance only the test event
+    // in the same GameplayManager update as the mission clock. Using the
+    // probe's own Update can put them a whole frame apart on a slow machine.
+    [HarmonyPatch(typeof(GameEventManager), nameof(GameEventManager.Update))]
+    static class NurseryClock
+    {
+        static void Postfix()
+        {
+            if (nurseryAsteroid != null && !GlobalSettings.IsGamePaused && GlobalSettings.MissionStarted &&
+                GlobalSettings.GameState.ThePlayer.CurrentStarSystem.IsNursery)
+                nurseryAsteroid.Update();
+        }
+    }
     AirlockSealFailEvent seal;
     object airlock;
     object group;
@@ -32,11 +49,19 @@ public sealed partial class Probe
     void HazardTest()
     {
         Check(Session != null, "Disconnected during warnings");
+        if (step >= 8)
+        {
+            var remote = (AudioSource)AccessTools.Field(typeof(DroneManager), "asRShipCreak").GetValue(DroneManager.Instance);
+            var ambient = (AudioSource)AccessTools.Field(typeof(DungeonManager), "asMotherShipShipCreak").GetValue(DungeonManager.Instance);
+            if (remote != null && remote.isPlaying) droneCreak = true;
+            if (ambient != null && ambient.isPlaying) shipCreak = ambient.clip.name;
+        }
         var active = Array.Find(HazardFrame.Active, h => h.Kind == Danger.Asteroid);
         switch (step)
         {
             case 7:
                 if (!Terminal.Available || !Session.AllReady) return;
+                if (index == 1) Focus(1);
                 Session.Notification += item =>
                 {
                     if (!item.Native) return;
@@ -98,6 +123,13 @@ public sealed partial class Probe
                 break;
             case 9:
                 if (active.Location == null || !MissionControl.IsPaused) return;
+                foreach (var room in World.Rooms)
+                {
+                    if (!room.Native.IsInPreNaturalRadiationState && !room.Native.IsFillingWithRadiation) continue;
+                    var blink = (ColorBlinkManager)AccessTools.Field(typeof(Room), "_blinkManagerRadiationLayer")
+                        .GetValue(room.Native);
+                    Check(blink.IsActive == room.Native.IsFillingWithRadiation, "Incorrect radiation flash in " + room.Label);
+                }
                 Check(Array.Exists(Hazards.NativeEvents, h => h is DoorFailEvent && h.CheckFrequency == 222 &&
                     h.Probability == 0.25f && h.Cooldown == 333), "Missing event tuning");
                 Check(Array.Exists(HazardFrame.Active, h => h.Kind == Danger.Radiation && h.Until > 0) &&
@@ -141,27 +173,34 @@ public sealed partial class Probe
                 if (!Together("resumed", string.Join("|", output.ToArray()))) return;
                 if (Host)
                 {
+                    Ok(inner.Rooms[0].Discover());
                     GlobalSettings.GameState.ThePlayer.MyShip.VideoSignalLost = false;
                     AccessTools.Property(airlock.GetType(), "timerToBreak").SetValue(airlock, 0f, null);
                     seal.Update();
+                    nurseryAsteroid = asteroid;
                     Ok(MissionControl.Resume());
                     Ok(MissionControl.SetSpeed(0.75f));
                 }
                 Next();
                 break;
             case 12:
-                if (MissionControl.IsPaused) return;
-                if (Host && GlobalSettings.GameState.ThePlayer.CurrentStarSystem.IsNursery)
-                    asteroid.Update();
-                if (active.Remaining(MissionControl.Seconds) > 11) return;
-                float error = Mathf.Abs(active.Until - expiry);
-                Check(error <= 0.25f, "Countdown drift " + error);
-                if (!Seen("running", index)) Log("Mission deadline drift " + error + "s");
+                if (!Seen("deadline", index))
+                {
+                    if (MissionControl.IsPaused || active.Location == null || active.Remaining(MissionControl.Seconds) > 11) return;
+                    float error = Mathf.Abs(active.Until - expiry);
+                    Check(error <= 0.25f, "Countdown drift " + error);
+                    Log("Mission deadline drift " + error + "s");
+                    Mark("deadline", active.Until.ToString("R", System.Globalization.CultureInfo.InvariantCulture));
+                }
                 // Some starting systems suppress the native random event loop.
                 // Trigger a deterministic resolution through its real Update.
                 if (!Together("running")) return;
+                float hostDeadline = float.Parse(ReadMarker("deadline"), System.Globalization.CultureInfo.InvariantCulture);
+                float localDeadline = float.Parse(ReadMarker("deadline", index), System.Globalization.CultureInfo.InvariantCulture);
+                Check(Math.Abs(localDeadline - hostDeadline) < 0.01f, "Host and guest disagree on asteroid deadline");
                 if (Host)
                 {
+                    nurseryAsteroid = null;
                     AccessTools.Property(group.GetType(), "timerIncomming").SetValue(group, 0f, null);
                     asteroid.Update();
                     ConsoleWindow3.SendConsoleResponse("Probe resolved", ConsoleMessageType.Healthy);
@@ -183,6 +222,31 @@ public sealed partial class Probe
             case 14:
                 Check(results.Count == 0 && denied <= (index == 1 ? 1 : 0), "Corrupted close accepted or leaked");
                 if (index == 1 && denied == 0 || !Together("corrupt-close")) return;
+                if (shipCreak == null && Time.realtimeSinceStartup - started < 8) return;
+                Check(droneCreak == (index == 1) && shipCreak != null,
+                    "Missing or duplicated radiation warning cues " + droneCreak + "/" + shipCreak);
+                if (!Together("creak", shipCreak)) return;
+                Log("Radiation warning used drone audio, then the shared creak " + shipCreak);
+                Next();
+                break;
+            case 15:
+                // A late camera switch skips the five-second discovery
+                // effect that would otherwise repaint the failed door.
+                if (!inner.Corridor.onSchematic || Time.realtimeSinceStartup - started < 5.2f) return;
+                if (Views.Mode != CameraMode.Schematic) Focus(0);
+                Next();
+                break;
+            case 16:
+                if (Views.Mode != CameraMode.Schematic || !Together("failed-visible")) return;
+                var door = inner.Native;
+                foreach (var panel in new[] { door.fillSVA, door.fillSVB })
+                {
+                    var renderer = panel.GetComponent<Renderer>();
+                    Check(renderer.enabled && renderer.material.color == door.DisconnectedColor,
+                        "Bad disconnected panel on " + door.Label + " visible=" + renderer.enabled +
+                        " color=" + renderer.material.color + " expected " + door.DisconnectedColor);
+                }
+                Check(inner.Corridor.labelTextObject.color == door.DisconnectedColor, "Bad failed door label");
                 Log("Warnings, pause, reconnect, asteroid, seal, door failure and corrupted close matched");
                 Finish("PASS");
                 break;

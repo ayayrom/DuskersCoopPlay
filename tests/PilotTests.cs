@@ -45,6 +45,20 @@ static class PilotTests
         recovered.Restore(mirror, names, 1 << 2);
         Check(recovered.Owner(2) == 0 && recovered.Assignment(3) == 2 && recovered.Position(2, 1) == 3 &&
             !recovered.PermitsOrder(0, 2, lease), "Pilot lease or queue after promotion");
+        var accepted = new PilotInput { Command = Order.Gather, OrderDrone = 2, OrderRevision = lease, Chained = true };
+        var restored = accepted;
+        Check(recovered.Reauthorize(0, ref restored, 1 << 2) && restored.OrderLease != null &&
+            recovered.PermitsOrder(0, 2, restored.OrderRevision, restored.OrderLease), "Lost accepted order on transfer");
+        Check(!recovered.Reauthorize(1, ref accepted, 1 << 2) && !recovered.Reauthorize(0, ref restored, 1 << 2) &&
+            !recovered.Reauthorize(0, ref accepted, 0), "Reauthorized spectator, stale or unavailable order");
+        var transfer = accepted;
+        transfer.Command = Order.Swap;
+        transfer.Target = 3;
+        transfer.TargetRevision = mirror.Revision(3) + 1;
+        Check(!recovered.Reauthorize(0, ref transfer, 1 << 2), "Recovered swap with a stale target");
+        transfer.TargetRevision = mirror.Revision(3);
+        Check(recovered.Reauthorize(0, ref transfer, 1 << 2) && transfer.TargetLease != null,
+            "Dropped a swap with a disabled drone");
         recovered.Restore(mirror, [null, "Cy", "Alex", null], 1 << 2);
         Check(recovered.Owner(2) == 2 && recovered.Position(2, 1) == 1, "Offline pilots retained");
         recovered.Leave(2);
@@ -89,10 +103,22 @@ static class PilotTests
         seats.ExpireViews(1.5f);
         Check(seats.PermitsOrder(1, 2, revision, queued) && !seats.PermitsOrder(1, 2, revision, stale),
             "Schematic view lost orders or accepted stale input");
+        int released = seats.Revision(2) - 1;
+        var inFlight = seats.CaptureLease(1, 2, released);
+        Check(!seats.PermitsOrder(1, 2, released) && seats.PermitsOrder(1, 2, released, inFlight) &&
+            !seats.PermitsOrder(3, 2, released, seats.CaptureLease(3, 2, released)) &&
+            !seats.PermitsOrder(1, 2, revision, seats.CaptureLease(1, 2, revision)),
+            "Wrong authority for order in flight during uncontested release");
         View(2, 2);
         View(2, 0);
         seats.ExpireViews(1.5f);
-        Check(!seats.PermitsOrder(1, 2, revision, queued), "Takeover did not cancel queued order");
+        Check(!seats.PermitsOrder(1, 2, revision, queued) &&
+            !seats.PermitsOrder(1, 2, released, seats.CaptureLease(1, 2, released)),
+            "Takeover did not cancel queued order");
+        released = seats.Revision(2) - 1;
+        seats.Disconnect(2);
+        Check(!seats.PermitsOrder(2, 2, released, seats.CaptureLease(2, 2, released)),
+            "Disconnected player kept previous seat authority");
         queued = seats.CaptureLease(1, 2, seats.Revision(2));
         seats.Disconnect(1);
         Check(!seats.PermitsOrder(1, 2, seats.Revision(2), queued), "Disconnected player kept queued order");

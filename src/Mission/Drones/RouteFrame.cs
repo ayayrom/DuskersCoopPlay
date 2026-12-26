@@ -17,7 +17,6 @@ namespace CoopPlay
         static readonly System.Reflection.FieldInfo waiting = AccessTools.Field(typeof(StateWaitingForDoorToOpen), "_targetWaypoint");
         static readonly System.Reflection.FieldInfo approach = AccessTools.Field(typeof(StateMoveToAndExecuteCommand), "_targetObject");
         static readonly FieldInfo busy = AccessTools.Field(typeof(Drone), "currentlyProcessingACommand");
-        static readonly FieldInfo manual = AccessTools.Field(typeof(Drone), "_underPlayerControl");
         internal string State;
         bool timing;
         float remainingTime, closest;

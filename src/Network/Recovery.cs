@@ -13,6 +13,7 @@ namespace CoopPlay
             !Finalizing && !Launching && Views[HostSlot] != CrewView.Travel;
         internal bool LocalReady => ready;
         internal bool Restoring { get; private set; }
+        internal bool AwaitingOwner => !Hosting && Generation > 1 && TickNumber == 0;
         internal bool RestartMission { get; set; }
         internal int InterruptedMission { get; private set; }
         internal byte[] RestoreFrame { get; private set; }
@@ -25,7 +26,7 @@ namespace CoopPlay
         int expected;
         float waitUntil;
         Stage restoreStage;
-        int restoreShip;
+        int restoreShip, restoreSeed;
 
         // Only the local helper can identify the current owner or a connecting
         // peer. The replicated roster maps those IDs to existing reservations.
@@ -94,7 +95,11 @@ namespace CoopPlay
                 throw new InvalidDataException("Missing boarding checkpoint. Resume the last hosted save.");
             Stage = restoreStage;
             Ship = restoreShip;
+            Seed = restoreSeed;
             TickNumber = Epoch = FleetRevision = 0;
+            ResetEpoch = 0;
+            UniverseEpoch = 0;
+            LastReset = RunReset.None;
             nextWrite = 0;
             Restoring = Hosting;
             if (Hosting)
@@ -171,6 +176,7 @@ namespace CoopPlay
             digest = Fingerprint(snapshot, frame);
             restoreStage = Stage;
             restoreShip = Ship;
+            restoreSeed = Seed;
         }
 
         static byte[] Fingerprint(byte[] campaign, byte[] frame)
@@ -213,6 +219,7 @@ namespace CoopPlay
             digest = r.ReadBytes(32);
             VerifyCheckpoint(campaign, RestoreFrame, digest);
             RestoreCampaign = campaign;
+            restoreSeed = Seed;
             recoveryVersion = Checkpoint;
         }
     }

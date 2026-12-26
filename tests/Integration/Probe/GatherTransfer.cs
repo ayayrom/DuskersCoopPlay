@@ -7,7 +7,7 @@ public sealed partial class Probe
     bool GatherTransfer => scenario == "gather-approach" || scenario == "gather-pump";
 
     // Transfer a paused gather-all on either side of the pump approach.
-    // The successor must finish the original order without a second activation.
+    // On approach, restore a second drone's named tow order at the same time.
     void TransferGather()
     {
         bool approaching = scenario == "gather-approach";
@@ -17,6 +17,11 @@ public sealed partial class Probe
             if (Host)
             {
                 ClearGeneratedEnemies();
+                if (approaching)
+                {
+                    Fit(3, DroneUpgradeType.Tow);
+                    Mark("tow-target", PlaceHardware(World.FindDrone(3).Native, 1.8f).TowId);
+                }
                 var room = Array.Find(World.Rooms, r => r.ItemsOfType<FuelAccess>().Length > 0);
                 Check(room != null, "Missing fuel access");
                 pump = room.ItemsOfType<FuelAccess>()[0];
@@ -43,6 +48,7 @@ public sealed partial class Probe
                 firstPile.Native.Scanned();
                 Check(firstPile.CanGather, "Expected visible scrap");
                 Issue("gather 1 all");
+                if (approaching) Issue("tow 3 " + ReadMarker("tow-target"));
             }
             Next();
             return;
@@ -51,6 +57,7 @@ public sealed partial class Probe
         {
             var drone = World.FindDrone(1);
             if (approaching ? drone.MovementState != "MoveAndExecuteCommand" : !drone.Native.isPumpingFuel) return;
+            if (approaching && World.FindDrone(3).MovementState != "MoveAndExecuteCommand") return;
             if (!drone.Native.isGatheringLoot || Session.Synchronizing) return;
             if (Host && !MissionControl.IsPaused) Ok(MissionControl.Pause());
             if (!MissionControl.IsPaused || !Together("paused-pump", drone.Scrap.ToString())) return;
@@ -69,6 +76,8 @@ public sealed partial class Probe
                 Check(MissionControl.IsPaused && worker.Native.isGatheringLoot, "Lost gather-all during transfer");
                 Check(approaching ? worker.MovementState == "MoveAndExecuteCommand" : worker.Native.isPumpingFuel,
                     "Lost active gather stage");
+                if (approaching)
+                    Check(World.FindDrone(3).MovementState == "MoveAndExecuteCommand", "Lost the tow approach");
                 Ok(MissionControl.Resume());
                 Ok(MissionControl.SetSpeed(1));
                 Mark("continued");
@@ -79,6 +88,7 @@ public sealed partial class Probe
         if (!Seen("continued", 1) || worker.Native.isPumpingFuel || worker.Native.isGatheringLoot ||
             worker.PropulsionFuel != 3) return;
         Check(worker.Scrap > int.Parse(ReadMarker("paused-pump")), "Skipped scrap after pumping");
+        if (approaching && World.FindDrone(3).TowTarget?.TowId != ReadMarker("tow-target")) return;
         if (Together("gathered", worker.Scrap.ToString())) Finish("PASS");
     }
 }

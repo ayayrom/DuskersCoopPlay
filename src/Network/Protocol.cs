@@ -9,7 +9,7 @@ namespace CoopPlay
 
     internal static class Protocol
     {
-        public const int Version = 28;
+        public const int Version = 29;
         public const int MaxMissionData = 128 * 1024;
         public const int MaxExitData = 256 * 1024;
         public const int MaxWorld = 1024 * 1024;
@@ -26,6 +26,16 @@ namespace CoopPlay
         {
             int value = reader.ReadInt32();
             if (value < min || value > max) throw new InvalidDataException("Invalid integer value.");
+            return value;
+        }
+
+        // Three two-bit selections (scrap, wear and slime), then fourteen
+        // switches. -1 means the host hasn't loaded the campaign profile yet.
+        public static int ReadDifficulty(this BinaryReader reader)
+        {
+            int value = reader.Range(-1, (1 << 20) - 1);
+            if (value != -1 && ((value & 3) == 3 || (value >> 2 & 3) == 3 || (value >> 4 & 3) == 3))
+                throw new InvalidDataException("Invalid difficulty selection.");
             return value;
         }
 
@@ -404,6 +414,7 @@ namespace CoopPlay
         public bool RevisionCaptured, Chained;
         // Host-only, never accepted from the network.
         internal PilotTable.OrderLease OrderLease, TargetLease;
+        internal PilotTable.OrderLease[] PassengerLeases;
         internal bool HasDroneTarget => (Command == Order.Swap || Command == Order.Loot) &&
             Target >= 1 && Target <= PilotTable.Drones;
 
@@ -426,7 +437,7 @@ namespace CoopPlay
                 foreach (var next in FollowUps) next.WriteOrder(w);
         }
 
-        void WriteOrder(BinaryWriter w)
+        internal void WriteOrder(BinaryWriter w)
         {
             w.Write((byte)Command);
             w.Write((byte)OrderDrone);
@@ -475,7 +486,7 @@ namespace CoopPlay
             return input;
         }
 
-        static PilotInput ReadOrder(BinaryReader r, PilotInput input)
+        internal static PilotInput ReadOrder(BinaryReader r, PilotInput input)
         {
             input.Command = (Order)r.ReadByte();
             input.OrderDrone = r.ReadByte();
@@ -518,4 +529,5 @@ namespace CoopPlay
     }
     internal enum Option : byte { Default, On, Off, All, List, Pickup, Detonate, Safety, Confirm }
     internal enum Stage : byte { Loading, Map, Boarding, Mission, Exiting, Ended }
+    internal enum RunReset : byte { None, Player, Galaxy, Universe, Full, NewRun }
 }

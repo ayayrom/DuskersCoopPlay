@@ -92,6 +92,7 @@ public sealed partial class Probe
             if (__instance.Tag == 3 && GlobalSettings.GameIsOver && MissionLog.Report != null)
             {
                 finalReport = MissionLog.Report;
+                finalStatistics = StatisticsKey();
                 finalDays = Campaign.DaysAlive;
                 nativeDefeat = Campaign.Outcome == CampaignOutcome.Defeat && MissionControl.Last?.Outcome == MissionOutcome.Defeated;
             }
@@ -176,15 +177,23 @@ public sealed partial class Probe
             case 4:
                 // The random opening derelict can require an unavailable bypass.
                 // Keep the isolated alias and pilot fixtures boardable.
-                if ((scenario == "mission" || scenario == "aliases") && Maps.SelectedShip.IsQuarantined)
+                if (Host && (scenario == "mission" || scenario == "aliases") && Maps.SelectedShip.IsQuarantined)
                     Ok(Derelicts.Configure(Maps.SelectedShip, quarantined: false));
                 if (scenario == "equipment" && !PrepareSharedItem()) return;
+                if (scenario == "video-repair" && Host) Ok(Cargo.Set(Supply.Scrap, 34));
+                if (TakingOver && !PrepareBridge()) return;
                 if (UpgradeScenario && !InstallShipSystems()) return;
-                if (scenario == "systems")
+                if (TakingOver && !MissTakeover)
                 {
-                    if (Host && !ShipSystems.Working(ShipUpgradeType.PermCannon))
-                        Ok(ShipSystems.Grant(ShipUpgradeType.PermCannon, true));
-                    if (!ShipSystems.Working(ShipUpgradeType.PermCannon)) return;
+                    var module = CheckCapacity ? ShipUpgradeType.RemotePower : ShipUpgradeType.Quarantine;
+                    if (Host && !ShipSystems.Working(module)) Ok(ShipSystems.Grant(module, true));
+                    if (!ShipSystems.Working(module)) return;
+                }
+                if (Collecting || scenario == "systems")
+                {
+                    var upgrade = Collecting ? ShipUpgradeType.PermCollector : ShipUpgradeType.PermCannon;
+                    if (Host && !ShipSystems.Working(upgrade)) Ok(ShipSystems.Grant(upgrade, true));
+                    if (!ShipSystems.Working(upgrade)) return;
                 }
                 if (scenario == "world" || scenario == "hazards" || scenario == "systems" || UpgradeScenario)
                 {
@@ -352,15 +361,21 @@ public sealed partial class Probe
                 Next();
                 break;
             case 17:
-                if (Time.realtimeSinceStartup - started < 0.6f) return;
+                // A retransmitted key release can leave either drone coasting
+                // at 600 ms. Compare a stopped host pose on every peer.
+                if (Time.realtimeSinceStartup - started < 0.6f ||
+                    World.FindDrone(1).Velocity.magnitude >= Drone.MinimumUsefulMoveSpeed ||
+                    World.FindDrone(2).Velocity.magnitude >= Drone.MinimumUsefulMoveSpeed) return;
                 float moved1 = Vector3.Distance(first, World.FindDrone(1).Position);
                 float moved2 = Vector3.Distance(second, World.FindDrone(2).Position);
                 float turned = Mathf.Abs(Mathf.DeltaAngle(angle, World.FindDrone(2).Native.transform.eulerAngles.z));
                 Log("Simultaneous travel " + moved1 + " / " + moved2 + " turn " + turned);
                 Check(moved1 > 0.02f && moved2 > 0.02f && turned > 1f, "Pilot motion missing");
+                if (Host) Mark("parked", Session.TickNumber.ToString());
                 Next();
                 break;
             case 18:
+                if (!Seen("parked") || Session.TickNumber < int.Parse(ReadMarker("parked")) + 4) return;
                 if (!Seen("finish", index) && (!CheckPose("pilot-1", World.FindDrone(1).Native) ||
                     !CheckPose("pilot-2", World.FindDrone(2).Native))) return;
                 if (Together("finish")) Finish("PASS");

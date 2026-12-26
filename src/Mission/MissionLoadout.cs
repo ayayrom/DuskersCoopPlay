@@ -3,11 +3,12 @@ using System.IO;
 
 namespace CoopPlay
 {
-    // A commandeer moves mounts and cargo before the final fleet-capacity
-    // question. The native game can leave them moved even on cancellation.
+    // Capture both hulls after the approved exchange. The API needs the
+    // original manifest too if a new host finishes the handover.
     internal sealed class MissionLoadout
     {
         internal bool HasTarget;
+        TransferReport.Manifest approved;
         FleetFrame ship, target;
         EquipmentState[] cargo;
         int scrap, propulsion, jump;
@@ -20,6 +21,7 @@ namespace CoopPlay
             w.Write(includeTarget);
             if (includeTarget)
             {
+                TransferReport.Manifest.WriteApproval(w);
                 FleetFrame.WriteLoadout(w, player.CurrentDockedDungeon);
                 w.Write(dungeon.RationsAddedWhenCommandeering);
                 w.Write(dungeon.PropulsionFuelAddedWhenCommandeering);
@@ -39,6 +41,7 @@ namespace CoopPlay
             state.HasTarget = r.ReadBoolean();
             if (state.HasTarget)
             {
+                if (r.ReadBoolean()) state.approved = TransferReport.Manifest.Read(r);
                 state.target = new FleetFrame();
                 state.target.ReadLoadout(r);
                 state.scrap = r.Range(0, 1000000);
@@ -54,14 +57,23 @@ namespace CoopPlay
         {
             var dungeon = DungeonManager.Instance;
             var player = GlobalSettings.GameState.ThePlayer;
+            if (NativePiloting.Game.Hosting) approved?.ResumeApproval();
             var gear = new List<BaseShipUpgrade>();
             UniverseSaveFile.BeginBatch();
             try
             {
                 ship.Detach(player.MyShip, gear);
                 target?.Detach(player.CurrentDockedDungeon, gear);
+                // CommandeerCurrentDerelict clears the old ship's SLOT_ records
+                // before attaching the upgrades to the replacement. The slot
+                // objects survive, but their save-backed numbers all return 0.
+                if (HasTarget && player.MyShip.slotList != null)
+                    foreach (var slot in player.MyShip.slotList) UniverseSaveFile.ClearGroup(slot.GroupKey);
                 ship.Install(player.MyShip, gear);
-                target?.Install(player.CurrentDockedDungeon, gear);
+                // During a handoff the replacement is still the docked
+                // derelict. Native commandeering has already saved its
+                // installed equipment under SHIP for the next resume.
+                target?.Install(player.CurrentDockedDungeon, gear, commandeered: true);
                 // Keep unrelated cargo in place, including drone upgrades.
                 foreach (var item in cargo)
                 {

@@ -9,7 +9,7 @@ namespace CoopPlay
     // A slot carries its item identity, so moving an item never rerolls charges or wear.
     internal sealed partial class EquipmentState
     {
-        public int Id, Slot, Quantity, Missions, Uses, TravelDays, BreakDays;
+        public int Id, Slot, Quantity, Missions, Uses, BreakMissions, TravelDays, BreakDays;
         public DroneUpgradeType DroneType;
         public ShipUpgradeType ShipType;
         public bool Ship, Active, Powered, Used, Armed, Safety;
@@ -34,6 +34,7 @@ namespace CoopPlay
                 w.Write(ship.UsedThisMission);
                 w.Write((ship as IStorageUpgrade)?.Quantity ?? 0);
                 w.Write(ship.UsedMissionCount);
+                w.Write(ship.MissionCountBeforeCanBreak);
                 w.Write(ship.DaysTraveled);
                 w.Write(ship.DaysTraveledUntilBreaks);
                 return;
@@ -57,6 +58,7 @@ namespace CoopPlay
             w.Write((d as IPoweredObject)?.CurrentPower ?? 0);
             w.Write((d as IDamagableObject)?.CurrentHitPoints ?? 0);
             w.Write((d as IDamagableObject)?.TotalHitpoints ?? 0);
+            if (d is ShieldUpgrade shield) w.Write(shield.IsDead);
         }
 
         public static EquipmentState Read(BinaryReader r, int lastSlot, bool? ship = null)
@@ -75,6 +77,7 @@ namespace CoopPlay
             {
                 item.Quantity = r.Range(-1, 1000000);
                 item.Uses = r.Range(-1);
+                item.BreakMissions = r.Range(-1);
                 item.TravelDays = r.Range(-1);
                 item.BreakDays = r.Range(-1);
             }
@@ -93,6 +96,7 @@ namespace CoopPlay
                 item.Power = r.Real();
                 item.Health = r.Real();
                 item.Maximum = r.Real();
+                if (item.DroneType == DroneUpgradeType.Shield) item.depleted = r.ReadBoolean();
             }
             return item;
         }
@@ -135,7 +139,8 @@ namespace CoopPlay
 
         public void Apply(BaseUpgrade item)
         {
-            if (item.BrokenState != Condition) item.OverrideBrokenState(Condition);
+            bool conditionChanged = item.BrokenState != Condition;
+            if (conditionChanged) item.OverrideBrokenState(Condition);
             item.AppliedModifications = Mods;
             if (item is BaseShipUpgrade s)
             {
@@ -143,6 +148,7 @@ namespace CoopPlay
                 s.BreakProbability = Wear;
                 s.UsedThisMission = Used;
                 s.UsedMissionCount = Uses;
+                s.MissionCountBeforeCanBreak = BreakMissions;
                 if (s.DaysTraveled != TravelDays) Authority.Set(s, "DaysTraveled", TravelDays);
                 s.DaysTraveledUntilBreaks = BreakDays;
                 if (s is IStorageUpgrade charges && charges.Quantity != Quantity) charges.OverrideQuantity(Quantity);
@@ -157,7 +163,7 @@ namespace CoopPlay
             d.ErrorMissions = ErrorMissions;
             d.TimeInMissionPostErrorMision = PostError;
             d.CooldownTimer = Cooldown;
-            bool refresh = d.IsActivated != Active || d.PoweredUp != Powered;
+            bool refresh = conditionChanged || d.IsActivated != Active || d.PoweredUp != Powered;
             if (d.IsActivated != Active) active.SetValue(d, Active);
             if (d.PoweredUp != Powered) powered.SetValue(d, Powered);
             if (d is IWeapon weapon && (weapon.isArmed() != Armed || weapon.isSaftey() != Safety))
@@ -166,34 +172,58 @@ namespace CoopPlay
                     Armed ? UpgradeState.Armed : UpgradeState.Disarmed);
                 refresh = true;
             }
-            if (refresh && d.drone != null && DroneManager.Instance != null)
+            if (refresh && d.drone != null && DroneManager.Instance != null && d is IUpdateCameraView view)
+                view.UpdateCameraView();
+            if (d is IStorageUpgrade storage && storage.Quantity != Quantity)
             {
-                if (d is IUpdateCameraView view) view.UpdateCameraView();
-                RefreshPanels(d.drone);
+                storage.OverrideQuantity(Quantity);
+                refresh = true;
             }
-            if (d is IStorageUpgrade storage && storage.Quantity != Quantity) storage.OverrideQuantity(Quantity);
-            if (d is IPoweredObject battery && battery.CurrentPower != Power) battery.OverridePower(Power);
+            if (d is IPoweredObject battery && battery.CurrentPower != Power)
+            {
+                refresh |= Math.Round(battery.CurrentPower) != Math.Round(Power);
+                battery.OverridePower(Power);
+            }
             if (d is IDamagableObject hp && d is IOverrideHitpoints change)
             {
+                refresh |= hp.TotalHitpoints != Maximum || Math.Round(hp.CurrentHitPoints) != Math.Round(Health);
                 if (hp.TotalHitpoints != Maximum) change.OverrideTotalHitpoints(Maximum);
                 if (hp.CurrentHitPoints != Health) change.OverrideCurrentHitpoints(Health);
+                // OverrideCurrentHitpoints alone leaves a depleted shield live.
+                if (d is ShieldUpgrade shield && shield.IsDead != depleted) shield.OverrideIsDead(depleted);
             }
+            if (refresh && d.drone != null && DroneManager.Instance != null) RefreshPanels(d.drone);
         }
 
         static readonly FieldInfo remaining = AccessTools.Field(typeof(BaseDroneUpgrade), "_abilityActivationTimeLeft");
         static readonly FieldInfo teleportReady = AccessTools.Field(typeof(TeleporterUpgrade), "canJump");
         static readonly FieldInfo teleportDelay = AccessTools.Field(typeof(TeleporterUpgrade), "timeTilNextJump");
         static readonly FieldInfo shieldDelay = AccessTools.Field(typeof(ShieldUpgrade), "rechargeDelayTimer");
+        ShieldFrame shieldView;
+        bool depleted;
         static readonly FieldInfo stealthDelay = AccessTools.Field(typeof(StealthUpgrade), "rechargeDelayTimer");
         static readonly FieldInfo stealthWaiting = AccessTools.Field(typeof(StealthUpgrade), "delayRechargeState");
+        static readonly FieldInfo stealthRate = AccessTools.Field(typeof(StealthUpgrade), "rechargeRate");
+        static readonly FieldInfo stealthLow = AccessTools.Field(typeof(StealthUpgrade), "firedLowState");
         static readonly FieldInfo sonicWaiting = AccessTools.Field(typeof(SonicUpgrade), "_delayRechargeState");
+        static readonly FieldInfo sonicPulse = AccessTools.Field(typeof(SonicUpgrade), "_visualToggleTimer");
+        static readonly FieldInfo towPulse = AccessTools.Field(typeof(TowUpgrade), "_visualToggleTimer");
         static readonly FieldInfo fuelDelay = AccessTools.Field(typeof(GathererUpgrade), "timerTilNextFuel");
         static readonly FieldInfo fuelCount = AccessTools.Field(typeof(GathererUpgrade), "currentFuelObtained");
         static readonly FieldInfo fuelKind = AccessTools.Field(typeof(GathererUpgrade), "currentFuelType");
         static readonly FieldInfo bruteShot = AccessTools.Field(typeof(BruteTurretUpgrade), "lastAttackTime");
         static readonly FieldInfo swarmShot = AccessTools.Field(typeof(SwarmTurretUpgrade), "lastAttackTime");
-        float activation, delay;
-        bool ready, charging;
+        static readonly AccessTools.FieldRef<BruteTurretUpgrade, bool> firing =
+            AccessTools.FieldRefAccess<BruteTurretUpgrade, bool>("isFiring");
+        internal bool Firing { get; private set; }
+        UpgradeState beforeSafety;
+        float activation, delay, rate;
+        bool ready, charging, warned;
+        internal bool Blinking { get; private set; }
+        static readonly AccessTools.FieldRef<BaseDroneUpgrade, ColorBlinkManager> highlight =
+            AccessTools.FieldRefAccess<BaseDroneUpgrade, ColorBlinkManager>("blinkManager");
+        BlinkFrame slot;
+        UnityEngine.Color blinkColor, blinkEnd;
         int acquired, fuel;
 
         // These clocks are meaningful only on a deployed drone. Keep them out
@@ -201,13 +231,28 @@ namespace CoopPlay
         static void WriteTimers(BinaryWriter w, BaseDroneUpgrade item)
         {
             w.Write((float)remaining.GetValue(item));
+            w.Write(item.IsBlinking);
+            if (item.IsBlinking)
+            {
+                var light = highlight(item);
+                // The native flash remembers the status at installation. The
+                // upgrade may already be armed when the guest receives it.
+                DeviceFrame.WriteColor(w, item.BlinkingColor);
+                DeviceFrame.WriteColor(w, light.endColor);
+                BlinkFrame.Write(w, light, 0.1f);
+            }
             WriteConnection(w, item);
             switch (item.Definition.Type)
             {
                 case DroneUpgradeType.BruteTurret:
+                    var turret = (BruteTurretUpgrade)item;
+                    w.Write(firing(turret));
+                    w.Write((int)turret.previousState);
+                    w.Write(UnityEngine.Time.time - (float)bruteShot.GetValue(item));
+                    break;
                 case DroneUpgradeType.SwarmTurret:
-                    var shot = item.Definition.Type == DroneUpgradeType.BruteTurret ? bruteShot : swarmShot;
-                    w.Write(UnityEngine.Time.time - (float)shot.GetValue(item));
+                    w.Write((int)((SwarmTurretUpgrade)item).previousState);
+                    w.Write(UnityEngine.Time.time - (float)swarmShot.GetValue(item));
                     break;
                 case DroneUpgradeType.Teleporter:
                     w.Write((bool)teleportReady.GetValue(item));
@@ -218,11 +263,21 @@ namespace CoopPlay
                     w.Write((int)fuelCount.GetValue(item));
                     w.Write((int)fuelKind.GetValue(item));
                     break;
-                case DroneUpgradeType.Shield: w.Write((float)shieldDelay.GetValue(item)); break;
+                case DroneUpgradeType.Shield:
+                    w.Write((float)shieldDelay.GetValue(item));
+                    ShieldFrame.Write(w, (ShieldUpgrade)item);
+                    break;
+                case DroneUpgradeType.Tow: w.Write((float)towPulse.GetValue(item)); break;
                 case DroneUpgradeType.StealthField:
                 case DroneUpgradeType.Sonic:
                     bool stealth = item.Definition.Type == DroneUpgradeType.StealthField;
-                    if (stealth) w.Write((float)stealthDelay.GetValue(item));
+                    if (stealth)
+                    {
+                        w.Write((float)stealthDelay.GetValue(item));
+                        w.Write((float)stealthRate.GetValue(item));
+                        w.Write((bool)stealthLow.GetValue(item));
+                    }
+                    else w.Write((float)sonicPulse.GetValue(item));
                     w.Write((bool)(stealth ? stealthWaiting : sonicWaiting).GetValue(item));
                     w.Write(((IPoweredObject)item).IsCharging);
                     break;
@@ -232,21 +287,41 @@ namespace CoopPlay
         void ReadTimers(BinaryReader r)
         {
             activation = r.Real();
+            Blinking = r.ReadBoolean();
+            if (Blinking)
+            {
+                blinkColor = DeviceFrame.ReadColor(r);
+                blinkEnd = DeviceFrame.ReadColor(r);
+                slot.Read(r, 12, true);
+            }
             ReadConnection(r);
             switch (DroneType)
             {
                 case DroneUpgradeType.BruteTurret:
-                case DroneUpgradeType.SwarmTurret: delay = r.Real(-10000000, 10000000); break;
+                case DroneUpgradeType.SwarmTurret:
+                    Firing = DroneType == DroneUpgradeType.BruteTurret && r.ReadBoolean();
+                    beforeSafety = r.Kind<UpgradeState>();
+                    delay = r.Real(-10000000, 10000000);
+                    break;
                 case DroneUpgradeType.Teleporter: ready = r.ReadBoolean(); delay = r.Real(); break;
                 case DroneUpgradeType.Gatherer:
                     delay = r.Real();
                     acquired = r.Range(0);
                     fuel = r.Range(-1, 1);
                     break;
-                case DroneUpgradeType.Shield: delay = r.Real(); break;
+                case DroneUpgradeType.Shield:
+                    delay = r.Real();
+                    shieldView.Read(r);
+                    break;
+                case DroneUpgradeType.Tow: delay = r.Real(); break;
                 case DroneUpgradeType.StealthField:
                 case DroneUpgradeType.Sonic:
-                    if (DroneType == DroneUpgradeType.StealthField) delay = r.Real();
+                    delay = r.Real();
+                    if (DroneType == DroneUpgradeType.StealthField)
+                    {
+                        rate = r.Real(0);
+                        warned = r.ReadBoolean();
+                    }
                     ready = r.ReadBoolean();
                     charging = r.ReadBoolean();
                     break;
@@ -259,11 +334,18 @@ namespace CoopPlay
                 Math.Abs(item.CooldownTimer - Cooldown) > 0.1f) return false;
             switch (DroneType)
             {
+                case DroneUpgradeType.BruteTurret:
+                    var turret = (BruteTurretUpgrade)item;
+                    return turret.previousState == beforeSafety && firing(turret) == Firing;
+                case DroneUpgradeType.SwarmTurret: return ((SwarmTurretUpgrade)item).previousState == beforeSafety;
                 case DroneUpgradeType.Teleporter:
                     return (bool)teleportReady.GetValue(item) == ready &&
                         Math.Abs((float)teleportDelay.GetValue(item) - delay) <= 0.1f;
-                case DroneUpgradeType.Shield: return Math.Abs((float)shieldDelay.GetValue(item) - delay) <= 0.1f;
-                case DroneUpgradeType.StealthField: return Math.Abs((float)stealthDelay.GetValue(item) - delay) <= 0.1f;
+                case DroneUpgradeType.Shield: return ((ShieldUpgrade)item).IsDead == depleted &&
+                    Math.Abs((float)shieldDelay.GetValue(item) - delay) <= 0.1f;
+                case DroneUpgradeType.StealthField:
+                    return Math.Abs((float)stealthDelay.GetValue(item) - delay) <= 0.1f &&
+                        (float)stealthRate.GetValue(item) == rate;
                 case DroneUpgradeType.Gatherer: return Math.Abs((float)fuelDelay.GetValue(item) - delay) <= 0.1f;
                 default: return true;
             }
@@ -272,13 +354,33 @@ namespace CoopPlay
         public void ApplyTimers(BaseDroneUpgrade item)
         {
             remaining.SetValue(item, activation);
+            // Replica upgrades don't run BaseDroneUpgrade.Update. Mirror the
+            // slot highlight without starting or consuming the ability.
+            if (item.drone != null && (Blinking != item.IsBlinking ||
+                Blinking && item.BlinkingColor != blinkColor))
+            {
+                if (Blinking)
+                {
+                    if (!item.IsBlinking) item.StartBlinkForUI();
+                    Authority.Set(item, "BlinkingColor", blinkColor);
+                }
+                else item.StopBlinkForUI();
+                RefreshPanels(item.drone);
+            }
+            if (Blinking && highlight(item) is ColorBlinkManager active)
+                slot.Apply(active, active.startColor, blinkEnd, 0.1f, 12);
             ApplyConnection(item);
             switch (DroneType)
             {
                 case DroneUpgradeType.BruteTurret:
+                    var turret = (BruteTurretUpgrade)item;
+                    firing(turret) = Firing;
+                    turret.previousState = beforeSafety;
+                    bruteShot.SetValue(item, UnityEngine.Time.time - delay);
+                    break;
                 case DroneUpgradeType.SwarmTurret:
-                    var shot = DroneType == DroneUpgradeType.BruteTurret ? bruteShot : swarmShot;
-                    shot.SetValue(item, UnityEngine.Time.time - delay);
+                    ((SwarmTurretUpgrade)item).previousState = beforeSafety;
+                    swarmShot.SetValue(item, UnityEngine.Time.time - delay);
                     break;
                 case DroneUpgradeType.Teleporter:
                     teleportReady.SetValue(item, ready);
@@ -289,13 +391,29 @@ namespace CoopPlay
                     fuelCount.SetValue(item, acquired);
                     fuelKind.SetValue(item, fuel);
                     break;
-                case DroneUpgradeType.Shield: shieldDelay.SetValue(item, delay); break;
+                case DroneUpgradeType.Shield:
+                    shieldDelay.SetValue(item, delay);
+                    shieldView.Apply((ShieldUpgrade)item);
+                    break;
+                case DroneUpgradeType.Tow:
+                    towPulse.SetValue(item, delay);
+                    break;
                 case DroneUpgradeType.StealthField:
                 case DroneUpgradeType.Sonic:
                     bool stealth = DroneType == DroneUpgradeType.StealthField;
-                    if (stealth) stealthDelay.SetValue(item, delay);
+                    if (stealth)
+                    {
+                        stealthDelay.SetValue(item, delay);
+                        stealthRate.SetValue(item, rate);
+                        stealthLow.SetValue(item, warned);
+                    }
+                    else sonicPulse.SetValue(item, delay);
                     (stealth ? stealthWaiting : sonicWaiting).SetValue(item, ready);
-                    if (((IPoweredObject)item).IsCharging != charging) Authority.Set(item, "IsCharging", charging);
+                    if (((IPoweredObject)item).IsCharging != charging)
+                    {
+                        Authority.Set(item, "IsCharging", charging);
+                        if (item.drone != null) RefreshPanels(item.drone);
+                    }
                     break;
             }
         }

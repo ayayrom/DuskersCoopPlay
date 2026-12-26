@@ -12,7 +12,7 @@ namespace CoopPlay
         string name, view;
         float speed, veer, drift, pitch, health, maximum, time;
         float nextFailure, warning, duration, restore, min, max;
-        bool repaired, dead, signal;
+        bool repaired, dead, signal, failed;
         EquipmentState[] upgrades;
 
         public static void Write(BinaryWriter w, IDrone d)
@@ -36,6 +36,7 @@ namespace CoopPlay
             w.Write(d.DaysTraveledWhileDead);
             w.Write(d.TimeInMission);
             w.Write(d.VideoSignalLost);
+            w.Write(CameraFailed(d));
             w.Write(d.TimeOfNextVideoLoss);
             w.Write(d.TimeOfNextWarningVideoLoss);
             w.Write(d.VideoLossDuration);
@@ -53,11 +54,29 @@ namespace CoopPlay
             seed = r.ReadInt32(), view = r.GameName(), color = r.Range(-1, 64), visual = r.Range(-1, 64),
             engine = r.Kind<EngineTypeEnum>(), speed = r.Real(0), veer = r.Real(), drift = r.Real(), pitch = r.Real(),
             maximum = r.Real(0), health = r.Real(), repaired = r.ReadBoolean(), dead = r.ReadBoolean(),
-            days = r.Range(0), time = r.Real(0, 100000000), signal = r.ReadBoolean(),
+            days = r.Range(0), time = r.Real(0, 100000000), signal = r.ReadBoolean(), failed = r.ReadBoolean(),
             nextFailure = r.Real(-1, 100000000), warning = r.Real(-1, 100000000), duration = r.Real(),
             restore = r.Real(-1, 100000000), min = r.Real(), max = r.Real(),
             mods = (ModificationStorageIdEnum)r.ReadInt32(), slots = r.Range(0, 4), upgrades = EquipmentState.ReadSlots(r)
         };
+
+        // A recovered camera remains eligible for RepairDroneVideoMod until
+        // the crew pays for it. The live signal can be healthy by then.
+        internal static bool CameraFailed(IDrone drone) => drone.InternalID > 0 &&
+            UniverseSaveFile.Get("DRONE_" + drone.InternalID, "HASFAILED", false);
+
+        internal static void CameraFailed(IDrone drone, bool value)
+        {
+            if (drone.InternalID > 0 && CameraFailed(drone) != value)
+                UniverseSaveFile.Save("DRONE_" + drone.InternalID, "HASFAILED", value);
+        }
+
+        internal static void SaveAppearance(IDrone drone)
+        {
+            string key = "DRONE_" + drone.InternalID;
+            UniverseSaveFile.Save(key, "DRONE_VIS_IDX", drone.DroneVisualIndex);
+            UniverseSaveFile.Save(key, "ENG", drone.engineType.ToString());
+        }
 
         public IDrone Restore()
         {
@@ -78,9 +97,9 @@ namespace CoopPlay
             UniverseSaveFile.Save(key, "SPD", speed);
             UniverseSaveFile.Save(key, "HP", health);
             UniverseSaveFile.Save(key, "THP", maximum);
-            UniverseSaveFile.Save(key, "DRONE_VIS_IDX", visual);
+            SaveAppearance(drone);
+            CameraFailed(drone, failed);
             UniverseSaveFile.Save(key, "DRONE_APPLIED_MODS", (int)mods);
-            UniverseSaveFile.Save(key, "ENG", engine.ToString());
             drone.Initalize(true);
             drone.DaysTraveledWhileDead = days;
             foreach (var item in upgrades) drone.AddDroneUpgrade(item.Slot, (BaseDroneUpgrade)item.Create());
