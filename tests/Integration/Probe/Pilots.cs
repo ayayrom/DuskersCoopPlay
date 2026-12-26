@@ -23,6 +23,19 @@ public sealed partial class Probe
         if (tag == null || !tag.Visible) return false;
         Check(tag.Icon.color == CrewHud.Player(seat) && tag.Label.text == Session.Players[seat],
             "Wrong pilot color or name");
+        // Separate the detached schematic icon from the live transform. The
+        // name must project from the former, even between native refreshes.
+        var drone = World.FindDrone(2).Native;
+        var icon = Traverse.Create(drone).Field("_imagePlaneSV").GetValue<GameObject>().transform;
+        var original = icon.position;
+        try
+        {
+            icon.position += Vector3.right * 2;
+            Traverse.Create(typeof(ScreenMarker)).Method("Update").GetValue();
+            Check(Views.Project(icon.position, out var point) && (tag.Position - point - tag.Offset).sqrMagnitude < 0.01f,
+                "Pilot name drifted away from the stepped schematic icon");
+        }
+        finally { icon.position = original; }
         for (int i = 0; i < tags.Length; i++)
             if (i != seat) Check(tags[i] == null, "Spectator marked as a pilot");
         return true;
@@ -122,6 +135,37 @@ public sealed partial class Probe
         else Ok(Views.Switch(CameraMode.Drone, World.FindDrone(drone)));
     }
 
+    bool SharedEdges(bool schematic)
+    {
+        var room = Array.Find(World.Rooms, r => !r.IsBoardingVessel).Native;
+        var ui = Traverse.Create(room);
+        var shown = ui.Field("outlineLineListVisible").GetValue<System.Collections.Generic.List<GameObject>>();
+        var unseen = ui.Field("outlineLineListNotVisible").GetValue<System.Collections.Generic.List<GameObject>>();
+        if (Host && !Seen("edge-contact"))
+        {
+            var drone = World.FindDrone(2).Native;
+            var start = drone.transform.position;
+            try
+            {
+                drone.transform.position = unseen[unseen.Count / 3].transform.position;
+                room.TestEdge(drone);
+            }
+            finally { drone.transform.position = start; }
+            Check(shown.Count > 0 && unseen.Count > 0, "Missing partial wall exploration");
+            Mark("edge-contact");
+        }
+        if (shown.Count == 0) return false;
+        var locations = new System.Collections.Generic.List<string>();
+        foreach (var edge in shown)
+        {
+            if (edge.transform.FindChild("SVEdgeLine").GetComponent<Renderer>().enabled != schematic ||
+                edge.transform.FindChild("DVEdgeLine").GetComponent<Renderer>().enabled == schematic) return false;
+            locations.Add(edge.transform.position.ToString());
+        }
+        locations.Sort();
+        return Together(schematic ? "edges-map" : "edges-camera", string.Join("/", locations.ToArray()));
+    }
+
     void PilotMission()
     {
         Check(Session != null, "Multiplayer session ended");
@@ -204,6 +248,7 @@ public sealed partial class Probe
             case 7:
                 if (seats.Owner(2) != -1 && !Seen("focused")) return;
                 if (!Together("schematic", World.Rooms.Length + "/" + World.Doors.Length)) return;
+                if (scenario == "mission" && !SharedEdges(true)) return;
                 acquired = queued = requested = 0;
                 if (Host) { Focus(2); Mark("focused"); }
                 Next();
@@ -218,6 +263,7 @@ public sealed partial class Probe
             case 9:
                 if (Session.TickNumber - initialTick < 20) return;
                 Check(seats.Owner(2) == 0 && seats.Position(2, slot) == 0, "Observer claimed control");
+                if (scenario == "mission" && !SharedEdges(false)) return;
                 if (!Together("viewing")) return;
                 Next();
                 break;
@@ -255,6 +301,14 @@ public sealed partial class Probe
                 if (!Together("transferred")) return;
                 if (count == 4 && slot == 1)
                 {
+                    // Discard local exploration so reconnect has to restore the
+                    // segments from the host, even though no drone is there.
+                    var room = Array.Find(World.Rooms, r => !r.IsBoardingVessel).Native;
+                    var edges = Traverse.Create(room);
+                    var visible = edges.Field("outlineLineListVisible").GetValue<System.Collections.Generic.List<GameObject>>();
+                    int total = visible.Count + edges.Field("outlineLineListNotVisible").GetValue<System.Collections.Generic.List<GameObject>>().Count;
+                    RoomEdges.Apply(room, total, new byte[(total + 7) / 8]);
+                    Check(visible.Count == 0, "Local wall reset failed");
                     Disconnect(Session);
                 }
                 Next();
@@ -264,6 +318,7 @@ public sealed partial class Probe
                 {
                     if (!Seen("reconnected", index) && (seats.Owner(2) != 2 || Session.Count != 4 || !Session.AllReady ||
                         slot == 1 && Session.Reconnects == 0)) return;
+                    if (slot == 1 && !SharedEdges(Views.Mode == CameraMode.Schematic)) return;
                     if (!Together("reconnected")) return;
                     if (slot == 2) Focus(3);
                 }

@@ -153,6 +153,7 @@ namespace CoopPlay
             pausedHere = announcedPause = false;
             MissionMessages.Clear();
             HazardFrame.Clear();
+            RoomEdges.Clear();
             controls.Clear();
             Departure.Clear();
             Motion.Clear();

@@ -1,13 +1,15 @@
 # Duskers 1.205 command and upgrade coverage
 
-The development build uses protocol 27 and requires DuskersAPI 1.1.1. The
+The development build uses protocol 28 and requires DuskersAPI 1.1.1. The
 command coverage below identifies the builds on which it was recorded.
 
 The crew panel appears on the left of the system, galaxy and universe maps and below the ship specs during boarding. It shows each operator's screen. The arrow marks you and [H] marks the host.
 
 Each seat has a color that stays with it through host changes. Map pins show the seat number. In boarding and drone configuration, move the mouse over a drone or use the keyboard to mark it. Colored segments along the frame show everyone pointing at the same slot. Ship equipment, inventory, modifications and swap selections appear when you can see the corresponding panel. Your selection stays independent.
 
-On the mission schematic, the colored name beside a drone identifies its pilot. Spectators and queued operators get the marker when they take control.
+On the mission schematic, the colored name beside a drone identifies its pilot and moves with the icon at each native refresh. Spectators and queued operators get the marker when they take control. The seat colors are pink, lemon yellow, violet and mint.
+
+When a drone touches a wall, everyone sees the same explored segments in the schematic and drone views.
 
 On the map, press F to follow the host or stop following. Closing a configuration window opened by Follow Host returns you to independent browsing.
 

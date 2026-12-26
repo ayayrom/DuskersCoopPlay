@@ -1,5 +1,6 @@
 using System;
 using DuskersAPI;
+using HarmonyLib;
 using UnityEngine;
 using UnityEngine.UI;
 
@@ -81,6 +82,21 @@ namespace CoopPlay
             return null;
         }
 
+        // The native schematic detaches this plane between 0.2 s updates.
+        // Follow its actual pose so a pan or zoom still projects immediately.
+        static readonly System.Reflection.FieldInfo plane = AccessTools.Field(typeof(Drone), "_imagePlaneSV");
+        static readonly System.Reflection.ConstructorInfo screenMarker = AccessTools.Constructor(typeof(ScreenMarker),
+            new[] { typeof(ModContext), typeof(Func<Vector2?>), typeof(string), typeof(Texture) });
+
+        ScreenMarker PilotTag(DroneHandle drone, string name)
+        {
+            var icon = (GameObject)plane.GetValue(drone.Native);
+            if (icon == null) return null;
+            Func<Vector2?> project = () => icon != null && drone.IsCurrent && Schematic.Visible &&
+                Views.Project(icon.transform.position, out var point) ? (Vector2?)point : null;
+            return (ScreenMarker)screenMarker.Invoke(new object[] { mod, project, name, Texture2D.whiteTexture });
+        }
+
         void Mark(int slot, CrewView view, int id, string name)
         {
             var marker = markers[slot];
@@ -94,7 +110,8 @@ namespace CoopPlay
             {
                 var drone = World.FindDrone(id);
                 if (drone == null || !drone.IsCurrent || drone.Native.IsDead) return;
-                marker = Schematic.Mark(mod, drone, name, Texture2D.whiteTexture);
+                marker = PilotTag(drone, name);
+                if (marker == null) return;
             }
             else
             {

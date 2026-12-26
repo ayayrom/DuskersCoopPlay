@@ -41,6 +41,8 @@ namespace CoopPlay
         static readonly System.Reflection.FieldInfo radiation = AccessTools.Field(typeof(Room), "_blinkManagerRadiationLayer");
         static readonly AccessTools.FieldRef<Room, float> source = AccessTools.FieldRefAccess<Room, float>("radiationSourceFactor");
         bool flagged;
+        int edgeCount;
+        byte[] edges;
         bool Has(State flag) => (state & flag) != 0;
 
         public static void Write(BinaryWriter w, RoomHandle room)
@@ -72,14 +74,20 @@ namespace CoopPlay
             w.Write(d.isFlagged);
             w.Write(falseAlarm(d));
             foreach (var field in clocks) w.Write(field(d));
+            RoomEdges.Write(w, d);
         }
 
-        public static RoomFrame Read(BinaryReader r) => new RoomFrame {
-            Center = new Vector3(r.Real(), r.Real(), 0), label = r.GameName(24),
-            state = (State)r.Range(0, (1 << 25) - 1), motion = SensorFrame.Read(r),
-            airlock = r.Range(-1, 511), factor = r.Real(), flagged = r.ReadBoolean(),
-            warningFails = r.ReadBoolean(), timers = Array.ConvertAll(clocks, field => r.Real(-10000000, 10000000))
-        };
+        public static RoomFrame Read(BinaryReader r)
+        {
+            var frame = new RoomFrame {
+                Center = new Vector3(r.Real(), r.Real(), 0), label = r.GameName(24),
+                state = (State)r.Range(0, (1 << 25) - 1), motion = SensorFrame.Read(r),
+                airlock = r.Range(-1, 511), factor = r.Real(), flagged = r.ReadBoolean(),
+                warningFails = r.ReadBoolean(), timers = Array.ConvertAll(clocks, field => r.Real(-10000000, 10000000))
+            };
+            frame.edges = RoomEdges.Read(r, out frame.edgeCount);
+            return frame;
+        }
 
         public bool Matches(RoomHandle room)
         {
@@ -95,6 +103,7 @@ namespace CoopPlay
             if (Has(State.Known) && !d.hasBeenDiscovered) room.Discover();
             if (d.isExplored != Has(State.Explored)) room.SetExplored(Has(State.Explored));
             if (d.isPowered != Has(State.Powered)) room.SetPower(Has(State.Powered));
+            RoomEdges.Apply(d, edgeCount, edges);
             if (d.onSchematic != Has(State.OnMap))
             {
                 if (Has(State.OnMap)) d.ExternallyMarkAsOnSchematic();

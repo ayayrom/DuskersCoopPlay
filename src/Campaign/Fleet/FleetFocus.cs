@@ -105,10 +105,13 @@ namespace CoopPlay
             else if (item != null && state.ToString() == "ModificationPanel" && mods.modList.ItemCount > 0)
             {
                 focus = mods.modList;
-                focus.MoveToTop();
-                for (int i = 0; operation != null && i < focus.ItemCount; i++)
+                focus.MoveToTopOrSelected();
+                // ItemCount counts categories. Walk the actual choices until
+                // the list wraps, including later actions in the same category.
+                int rows = operation == null ? 0 : mods.GetComponentsInChildren<UIModItem>().Length;
+                for (int i = 0; i < rows && focus.GetHighlightedItem() is UIModItem choice; i++)
                 {
-                    if ((focus.GetHighlightedItem() as UIModItem)?.ModificationList[0].GetType() == operation) break;
+                    if (choice.ModificationList.Count > 0 && choice.ModificationList[0].GetType() == operation) break;
                     focus.MoveDown();
                 }
             }
@@ -122,7 +125,13 @@ namespace CoopPlay
             if (!ReferenceEquals(focus, window.CategoryList)) window.CategoryList.LoseFocus();
             ui.Field("selectedList").SetValue(focus);
             ui.Method("SetView", state).GetValue();
-            focus.GotFocus();
+            // Both the queue and action list throw from GotFocus in 1.205.
+            // Native right-arrow navigation highlights a row instead.
+            if (focus is UIModListSimple)
+            {
+                if (focus.GetHighlightedItem() == null) focus.MoveToTopOrSelected();
+            }
+            else focus.GotFocus();
         }
     }
 }

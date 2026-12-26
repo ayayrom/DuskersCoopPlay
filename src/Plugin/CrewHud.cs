@@ -10,8 +10,8 @@ namespace CoopPlay
         internal static readonly Color Value = new Color(0.769f, 0.925f, 1);
         // Seat order survives host migration. Keep the same identity on all screens.
         static readonly Color[] colors = {
-            new Color32(68, 213, 255, 255), new Color32(255, 183, 54, 255),
-            new Color32(240, 115, 218, 255), new Color32(135, 244, 91, 255)
+            new Color32(255, 70, 188, 255), new Color32(255, 246, 63, 255),
+            new Color32(186, 132, 255, 255), new Color32(52, 255, 159, 255)
         };
         internal static Color Player(int slot) => slot >= 0 && slot < colors.Length ? colors[slot] : Signal;
         static readonly Color warning = new Color(1, 0.434f, 0);

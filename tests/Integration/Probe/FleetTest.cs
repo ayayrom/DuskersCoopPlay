@@ -9,6 +9,15 @@ using UnityEngine.UI;
 
 public sealed partial class Probe
 {
+    static void FocusMods(ModificationUI window, string state, IUIList list)
+    {
+        var ui = Traverse.Create(window);
+        var type = ui.Field("currentViewState").GetValue().GetType();
+        ui.Method("SetView", Enum.Parse(type, state)).GetValue();
+        ui.Field("selectedList").SetValue(list);
+        list.MoveToTopOrSelected();
+    }
+
     [HarmonyPatch]
     static class BoardingKeys
     {
@@ -217,6 +226,9 @@ public sealed partial class Probe
                     Check(generator != null, "Native generator recipe missing");
                     var queue = ui.QueueContainer.modList;
                     Check(queue.AddBackendItem("craft", new CraftGeneratorMod(), false, generator), "Native recipe queue");
+                    FocusMods(ui, "QueuePanel", queue);
+                    FleetFocus.RefreshMods(ui, false);
+                    Check(queue.GetHighlightedItem() != null, "Another edit cleared the guest queue highlight");
                     Check(queue.Execute() && Session.Editing, "Guest execution bypassed host");
                 }
                 else Check(Session.RequestFleet(new FleetEdit(FleetAction.Craft, 0, 0, nameof(CraftGeneratorMod))),
@@ -324,6 +336,7 @@ public sealed partial class Probe
                     var repair = (UIModItem)choices.GetHighlightedItem();
                     Check(repair.ModificationList[0] is RepairHpMod, "Missing repair option");
                     mods.QueueContainer.SetItem(repair, false);
+                    FocusMods(mods, "ModificationPanel", choices);
                     FleetMenus.ExecuteKey.Execute(mods);
                     Check(Session.Editing, "Repair not submitted");
                 }
@@ -332,7 +345,13 @@ public sealed partial class Probe
             case 12:
                 if (Session.Editing || !fleetChanges.Exists(s => s.Contains("Repair Hp"))) return;
                 Check(Member(2).CurrentHitPoints == 40 && Cargo.Get(Supply.Scrap) == 11, "Wrong repair or cost");
-                if (index == 1) Check(ModificationUI.Instance.DroneList.CurrentHighlightedIndex == 1, "Repair lost selection");
+                if (index == 1)
+                {
+                    var ui = ModificationUI.Instance;
+                    Check(ui.DroneList.CurrentHighlightedIndex == 1, "Repair lost selection");
+                    Check(ReferenceEquals(Traverse.Create(ui).Field("selectedList").GetValue<IUIList>(), ui.ModificationContainer.modList) &&
+                        ui.ModificationContainer.modList.GetHighlightedItem() != null, "Guest lost modification panel focus");
+                }
                 if (!Together("repaired", FleetKey())) return;
                 if (count == 4)
                 {
