@@ -95,7 +95,7 @@ jobs:
     env:
       VERSION: ${{ needs.plan.outputs.version }}
       DUSKERS_GAME_DIR: ${{ github.workspace }}/BuildInputs/references
-      API_COMMIT: 6c42f3552aab17f133cb90bf31d8cf181a9bf101
+      API_COMMIT: bc2946df70845f24b9e1b38bfc920fff74777dc4
     steps:
       - name: Require the release environment inputs
         shell: bash

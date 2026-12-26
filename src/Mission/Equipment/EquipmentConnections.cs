@@ -131,6 +131,19 @@ namespace CoopPlay
             inlet.PowerDown(null);
         }
 
+        // Restoring routes calls StopPriorNavigation, clearing the gatherer's
+        // approach and next pile. Reattach the saved action without activating it.
+        internal static void ResumeGathering(Drone drone, DroneFrame state)
+        {
+            foreach (var entry in state.Gear)
+            {
+                if (entry.DroneType != DroneUpgradeType.Gatherer || entry.Slot >= drone.Upgrades.Count ||
+                    !(drone.Upgrades[entry.Slot] is GathererUpgrade gear) || gear.Id != entry.Id) continue;
+                drone.isGatheringLoot = state.Gathering;
+                entry.ApplyConnection(gear);
+            }
+        }
+
         void ApplyConnection(BaseDroneUpgrade item)
         {
             switch (DroneType)

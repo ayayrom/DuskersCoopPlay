@@ -6,11 +6,14 @@
     </XmlPeek>
     <Error Condition="!$([System.Text.RegularExpressions.Regex]::IsMatch('$(_CoopPlayVersion)', '^\d+\.\d+\.\d+$'))"
            Text="Expected a major.minor.patch version in CoopPlay.csproj." />
+    <XmlPeek XmlInputPath="$(MSBuildThisFileDirectory)../CoopPlay.csproj" Query="/Project/PropertyGroup/MinimumDuskersApiVersion/text()">
+      <Output TaskParameter="Result" PropertyName="_MinimumApiVersion" />
+    </XmlPeek>
     <PropertyGroup>
       <_VersionFile>$(IntermediateOutputPath)CoopPlayVersion.g.cs</_VersionFile>
     </PropertyGroup>
     <WriteLinesToFile File="$(_VersionFile)" Overwrite="true" WriteOnlyWhenDifferent="true"
-                      Lines="namespace CoopPlay { internal static class BuildVersion { internal const string Number = &quot;$(_CoopPlayVersion)&quot;%3B } }" />
+                      Lines="namespace CoopPlay { internal static class BuildVersion { internal const string Number = &quot;$(_CoopPlayVersion)&quot;%3B internal const string MinimumApi = &quot;$(_MinimumApiVersion)&quot;%3B } }" />
     <ItemGroup>
       <Compile Include="$(_VersionFile)" />
       <FileWrites Include="$(_VersionFile)" />

@@ -128,9 +128,14 @@ namespace CoopPlay
                 // approaches after route restoration has discarded stale orders.
                 foreach (var state in frame.Drones)
                 {
-                    if (state.Salvage || state.Route?.State != "MoveAndExecuteCommand") continue;
+                    bool approach = state.Route?.State == "MoveAndExecuteCommand";
+                    if (state.Salvage || !approach && !state.Pumping) continue;
                     var drone = OrderSyntax.Find(state.Number);
-                    if (drone != null) state.Route.ResumeCommand(drone);
+                    if (drone == null || drone.IsDead || drone.IsInSpace || drone.isBeingPulledOut) continue;
+                    if (approach) state.Route.ResumeCommand(drone);
+                    if (state.Pumping && drone.isPumpingFuel ||
+                        approach && state.Route.IsGatherApproach && drone.brain?.CurrentState == state.Route.State)
+                        EquipmentState.ResumeGathering(drone, state);
                 }
                 RefreshAvailable();
                 game.ResumePilots();

@@ -114,6 +114,12 @@ public sealed partial class Probe
                     Mathf.Abs(Mathf.DeltaAngle(0, drone.Native.OverlayLabelObject.transform.eulerAngles.z)) < 0.1f,
                     "Paused position correction rotated a drone name");
                 if (!Together("paused", drone.Health + "/" + MissionControl.Seconds)) return;
+                // Wait for each guest to finish its checks before unpausing.
+                if (Host)
+                {
+                    for (int i = 1; i < count; i++) if (!Seen("saw-pause", i)) return;
+                }
+                else Mark("saw-pause");
                 Log("Paused at " + MissionControl.Seconds + ", connected terminal, armed defense and powered doors");
                 if (Host)
                 {
@@ -258,6 +264,7 @@ public sealed partial class Probe
                 scrapBefore = collector.Scrap;
                 if (Host)
                 {
+                    ClearGeneratedEnemies();
                     var room = Array.Find(World.Rooms, r => r.Native == pump.roomLocation);
                     Ok(room.Discover());
                     Ok(room.SetExplored(true));

@@ -2,7 +2,7 @@
 
 ### Development build (protocol 28)
 
-Use CoopPlay 0.17.2 with DuskersAPI 1.1.1 and its matching profile patcher on every PC. Protocol 27 and earlier clients cannot join.
+Use CoopPlay 0.17.3 with DuskersAPI 1.2.2 and its matching profile patcher on every PC. Protocol 27 and earlier clients cannot join.
 
 - New campaigns use the host's previous co-op upgrade discoveries and first uses, including completed runs. Duskers chooses the starting equipment. The crew shares this progress through host transfers.
 - New campaigns start with procedural ships. Saved games retain their seed and opening type. Session profiles use the installed game version for ship generation and the crew shares ship scrap limits.

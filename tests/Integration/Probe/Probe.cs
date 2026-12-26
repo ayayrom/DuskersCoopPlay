@@ -22,7 +22,7 @@ public sealed partial class Probe : BaseUnityPlugin
     CoopPlay.Plugin plugin;
     bool Host => index == 0;
     bool PrivateLobby => scenario == "migration" || scenario == "restart" || scenario == "loss" ||
-        scenario == "transfers" || MapLoss;
+        scenario == "transfers" || GatherTransfer || MapLoss;
     bool Resume => scenario == "resume" || scenario == "return-gate" || scenario == "expedition";
     Session Session => NativePiloting.Game;
 
@@ -75,7 +75,7 @@ public sealed partial class Probe : BaseUnityPlugin
             });
         var hooks = new Harmony("test.coopplay.probe");
         if (scenario == "profile") hooks.PatchAll(typeof(Timings));
-        string seedText = Environment.GetEnvironmentVariable("COOP_TEST_SEED") ?? (scenario == "profile" ? "610260618" : null);
+        string seedText = Environment.GetEnvironmentVariable("COOP_TEST_SEED") ?? (scenario == "profile" || GatherTransfer ? "610260618" : null);
         if (Host && !Resume && int.TryParse(seedText, out int seed) && seed > 0)
         {
             Reproduce.Seed = seed;
@@ -97,7 +97,7 @@ public sealed partial class Probe : BaseUnityPlugin
             hooks.PatchAll(typeof(StallApplication));
             hooks.PatchAll(typeof(DelayReconnect));
         }
-        if (scenario == "world" || scenario == "hazards" || scenario == "systems" || UpgradeScenario) ConfigureDevices();
+        if (scenario == "world" || scenario == "hazards" || scenario == "systems" || UpgradeScenario || GatherTransfer) ConfigureDevices();
         if (scenario == "hazards") hooks.PatchAll(typeof(Printed));
         if (scenario == "abilities") hooks.PatchAll(typeof(Detonation));
         if (scenario == "combat") hooks.PatchAll(typeof(InitialEncounter));
@@ -284,6 +284,7 @@ public sealed partial class Probe : BaseUnityPlugin
             else if (scenario == "ending") EndCampaign();
             else if (scenario == "mission" || step <= 6 && scenario != "lobby") PilotMission();
             else if (scenario == "migration" || scenario == "restart" || scenario == "loss") Migration();
+            else if (GatherTransfer) TransferGather();
             else if (scenario == "motion") MotionTest();
             else if (scenario == "world") WorldTest();
             else if (scenario == "hazards") HazardTest();

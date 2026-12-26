@@ -7,7 +7,7 @@ using UnityEngine;
 namespace CoopPlay
 {
     [BepInPlugin("ayayrom.duskers.coopplay", "CoopPlay", BuildVersion.Number)]
-    [BepInDependency(DuskersAPI.Plugin.PluginId, "1.1.1")]
+    [BepInDependency(DuskersAPI.Plugin.PluginId, BuildVersion.MinimumApi)]
     public sealed partial class Plugin : BaseUnityPlugin
     {
         ModContext mod;

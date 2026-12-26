@@ -34,10 +34,20 @@ var work = Directory.CreateDirectory(Setting("Work"));
 string run = Path.Combine(work.FullName, Guid.NewGuid().ToString("N"));
 Console.WriteLine($"Running {count} isolated players in {run}");
 
-void InstallProbe(string plugins, string build)
+void InstallProbe(string copy, string build)
 {
+    string plugins = Directory.CreateDirectory(Path.Combine(copy, "BepInEx", "plugins")).FullName;
     foreach (string file in assemblies)
         File.Copy(Path.Combine(build, file), Path.Combine(plugins, file), true);
+
+    // Older save fixtures predate the profile patcher. Only use their own copy.
+    const string patcher = "DuskersAPI.Profiles.dll";
+    string source = Path.Combine(build, patcher);
+    if (build != current && !File.Exists(source)) return;
+    if (AssemblyName.GetAssemblyName(source).Version != AssemblyName.GetAssemblyName(Path.Combine(build, "DuskersAPI.dll")).Version)
+        throw new InvalidDataException("The profile patcher must match the test API.");
+    string target = Directory.CreateDirectory(Path.Combine(copy, "BepInEx", "patchers", "DuskersAPI")).FullName;
+    File.Copy(source, Path.Combine(target, patcher), true);
 }
 
 string VanillaAliases(string root) => $"vanilla{Path.GetFileName(root)}=info\nsharedcheck=info\ncheckstatus=status\n" +
@@ -78,8 +88,7 @@ void Prepare(string scratch)
     string config = Directory.CreateDirectory(Path.Combine(copy, "BepInEx", "config")).FullName;
     File.WriteAllText(Path.Combine(config, "BepInEx.cfg"),
         "[Preloader.Entrypoint]\nAssembly = UnityEngine.dll\nType = MonoBehaviour\nMethod = .cctor\n");
-    string plugins = Directory.CreateDirectory(Path.Combine(copy, "BepInEx", "plugins")).FullName;
-    InstallProbe(plugins, previous ?? current);
+    InstallProbe(copy, previous ?? current);
 
     if (args.Contains("--eos-check"))
     {
@@ -258,13 +267,13 @@ else if (args.Contains("--resume"))
     {
         if (previous != null)
             foreach (string root in roots)
-                InstallProbe(Path.Combine(root, "game", "BepInEx", "plugins"), current);
+                InstallProbe(Path.Combine(root, "game"), current);
         Play("resume", 150);
     }
 }
 else
 {
-    string[] scenarios = { "lobby", "mission", "travel", "fleet", "campaign", "motion", "queue", "world", "hazards", "systems", "chat", "legacy", "abilities", "security", "solder", "decontaminate", "overload", "transport", "late", "migration", "transfers", "restart", "loss", "save-loss", "travel-loss", "combat",
+    string[] scenarios = { "lobby", "mission", "travel", "fleet", "campaign", "motion", "queue", "world", "hazards", "systems", "chat", "legacy", "abilities", "security", "solder", "decontaminate", "overload", "transport", "late", "migration", "gather-approach", "gather-pump", "transfers", "restart", "loss", "save-loss", "travel-loss", "combat",
         "equipment", "galaxy", "ending", "offline", "impaired", "recovery", "catchup", "soak", "terminal",
         "cameras", "solo-cameras", "profile", "aliases" };
     var chosen = scenarios.SingleOrDefault(name => args.Contains("--" + name)) ?? "lobby";

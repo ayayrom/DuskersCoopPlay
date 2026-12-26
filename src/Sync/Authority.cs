@@ -26,6 +26,7 @@ namespace CoopPlay
             mod.Patch(typeof(AliasInput));
             mod.Patch(typeof(QueuedOrder));
             mod.Patch(typeof(QueuedOrder.GatherFinished));
+            mod.Patch(typeof(UpgradeApproach));
             mod.Patch(typeof(SwapOrders.Submit));
             mod.Patch(typeof(SwapOrders.Refresh));
             mod.Patch(typeof(EquipmentState.SlotChanges));

@@ -19,6 +19,8 @@ namespace CoopPlay
         int target;
         bool pickup, all, enable;
 
+        internal bool IsGatherApproach => task == Task.Gather || task == Task.Pump;
+
         void CaptureApproach(DroneBrain brain, GameObject obj)
         {
             var pending = (ExecutedCommand)command.GetValue(brain.StateMoveToAndExecuteCommand);

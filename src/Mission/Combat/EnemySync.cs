@@ -166,6 +166,8 @@ namespace CoopPlay
             }
             foreach (var candidate in local)
             {
+                // Removing one swarm manager invalidates its other handles in this snapshot.
+                if (!candidate.IsCurrent) continue;
                 var enemy = candidate.Native;
                 if (!enemy.gameObject.activeSelf || used.Contains(enemy)) continue;
                 if (enemy is SwarmEnemy swarm)

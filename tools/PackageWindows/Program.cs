@@ -31,7 +31,9 @@ catch (Exception error) when (error is IOException or ArgumentException or NotSu
     return Fail("Cannot read the EOS game client file. Check the path and whether another program has locked the file.");
 }
 
-string version = XDocument.Load("CoopPlay.csproj").Root!.Elements("PropertyGroup").Elements("Version").Single().Value;
+var properties = XDocument.Load("CoopPlay.csproj").Root!.Elements("PropertyGroup");
+string version = properties.Elements("Version").Single().Value;
+var minimumApi = Version.Parse(properties.Elements("MinimumDuskersApiVersion").Single().Value);
 if (!Version.TryParse(version, out var parsed) || parsed.Revision != -1 || parsed.Build < 0 || parsed.ToString() != version)
     throw new InvalidDataException("Expected a major.minor.patch version in CoopPlay.csproj.");
 string output = Path.GetFullPath(Path.Combine("bin", "Release", privateBuild ? "Private" : "Platforms", version));
@@ -42,7 +44,8 @@ try
 {
     string stage = temp.CreateSubdirectory("stage").FullName;
     string helper = Path.Combine(stage, EosConfig.DirectoryName);
-    await Dotnet("build", "CoopPlay.csproj", "-c", "Release", "-p:InstallMod=false");
+    // Always build the sibling API checkout, even when a local DLL is configured.
+    await Dotnet("build", "CoopPlay.csproj", "-c", "Release", "-p:InstallMod=false", "-p:DuskersApiPath=");
     await Dotnet("publish", "eos/CoopPlay.EosHost.csproj", "-c", "Release", "-r", "win-x64",
         "--self-contained", "true", "-p:DebugType=None", "-p:Version=" + version, "-o", helper);
 
@@ -90,6 +93,8 @@ try
     if (VersionOf(plugin) != version || VersionOf("CoopPlayEOS/CoopPlay.EosHost.dll") != version ||
         VersionOf(library) != VersionOf(patcher))
         throw new InvalidDataException("Plugin, helper or API version mismatch.");
+    if (Version.Parse(VersionOf(library)) < minimumApi)
+        throw new InvalidDataException($"CoopPlay requires DuskersAPI {minimumApi} or newer.");
     await Dotnet("run", "--project", "tests/NetworkTests.csproj", "-c", "Release", "--", "--eos-check", check);
     Directory.CreateDirectory(output);
     File.Copy(zip, Path.Combine(output, archive), true);
@@ -118,8 +123,6 @@ static async Task Dotnet(params string[] arguments)
         UseShellExecute = false, CreateNoWindow = true, WindowStyle = ProcessWindowStyle.Hidden,
         RedirectStandardOutput = true, RedirectStandardError = true
     };
-    // Package the API checkout used to build this plugin even if a local install is configured.
-    info.Environment.Remove("DUSKERS_API_PATH");
     foreach (string arg in arguments) info.ArgumentList.Add(arg);
     using var process = Process.Start(info)!;
     process.OutputDataReceived += (_, e) => { if (e.Data != null) Console.WriteLine(e.Data); };

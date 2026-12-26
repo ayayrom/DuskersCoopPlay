@@ -15,6 +15,14 @@ public sealed partial class Probe
     Vector3 startPoint;
     DoorHandle passage;
 
+    // A generated enemy of the same kind can hide the fixture's target.
+    // Removing a swarm leader also invalidates its followers in this snapshot.
+    static void ClearGeneratedEnemies()
+    {
+        foreach (var enemy in Enemies.All)
+            if (enemy.IsCurrent) Ok(enemy.Remove());
+    }
+
     [HarmonyPatch(typeof(Session), "Ready")]
     static class InitialEncounter
     {
@@ -24,6 +32,7 @@ public sealed partial class Probe
             var room = Array.Find(World.Rooms, r => !r.IsBoardingVessel && Array.Exists(r.Doors, d => !d.IsAirlock));
             if (__instance.Hosting)
             {
+                ClearGeneratedEnemies();
                 Ok(Enemies.Spawn(EnemyKind.Brute, room, out guard));
                 Ok(room.SetSensorOutage(true, true));
                 room.Native.RadiationPossible = room.Native.RadiationLikely = true;
