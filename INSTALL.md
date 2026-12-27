@@ -20,7 +20,7 @@ If Duskers crashes with `Script error: OnLevelWasLoaded` while loading DuskersAP
 
 1. When upgrading, move the old `CoopPlayEOS/` folder aside to avoid mixing runtimes. Keep your existing `BepInEx/config/` settings.
 2. Extract `BepInEx/` and `CoopPlayEOS/` beside `Duskers.exe`. Keep one copy each of CoopPlay, DuskersAPI and the matching profile patcher. The helper includes its own x64 runtime.
-3. Use the same CoopPlay build and gameplay mods on each machine. Open **Online Play** with **F9** at the main menu. Use **F10** if another mod has taken F9.
+3. Use the same CoopPlay build on each machine. Matching gameplay mods are recommended. Missing mods trigger a chat warning when you join. Open **Online Play** with **F9** at the main menu. Use **F10** if another mod has taken F9.
 
 ## Play online
 

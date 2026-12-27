@@ -59,7 +59,9 @@ foreach (var difference in new[] { "Game", "Api", "Version", "Content", "Setting
         actual.Add("example", difference == "Version" ? "2" : "1", difference == "Content" ? "other" : "hash",
             difference == "Settings" ? "other" : "setting", false);
     actual.Add("hud", "1", "hash", "", true);
-    Check((required.Difference(actual) == null) == (difference == "None"), "Manifest " + difference);
+    Check((required.Rejection(actual) == null) == (difference is "Missing" or "None"), "Manifest " + difference);
+    Check(required.MissingFrom(actual) == (difference == "Missing" ? "example" : null) &&
+        actual.MissingFrom(required) == null, "Unexpected mod warning for " + difference);
 }
 using (var effects = new MemoryStream())
 {
@@ -354,14 +356,17 @@ Check(host.Count == 1, "Rejected guest in roster");
 host.SetOpen(false);
 Refused("private", "Lobby closed to new players.");
 host.SetOpen(true);
+host.Manifest.Add("example.missing", "1", "content", "config", false);
+host.Manifest.Add("example.game", "2", "content", "config", false);
 using (var incompatible = Join("Incompatible"))
 {
     incompatible.Manifest.Add("example.game", "1", "content", "config", false);
     try { Pump(() => false); }
     catch (IOException e) when (e.Message.Contains("example.game")) { }
-    Check(!incompatible.Joined, "Incompatible mod accepted");
+    Check(!incompatible.Joined && host.Chat.Length == 0, "Missing mod masked a conflict or warned before admission");
     guests.Remove(incompatible);
 }
+host.Manifest = new Compatibility();
 var first = Join("Ada");
 first.Manifest.Add("example.hud", "1", "other", "", true);
 var second = Join("Bruno");
@@ -709,6 +714,10 @@ Console.WriteLine("Password, capacity, roster, host start, barriers, 40 Hz world
 port = FreePort();
 using var open = new Session(true, ip, port, "Host", "", 0);
 using var join = new Session(false, ip, port, "Guest", "", 0);
+open.Manifest.Add("host.mod", "1", "content", "", false);
+open.Manifest.Add("another.mod", "1", "content", "", false);
+for (int i = 0; i < 128; i++)
+    join.Manifest.Add("guest.mod." + i.ToString("D3") + new string('x', 115), "1", "content", "", false);
 for (int i = 0; i < 300 && !join.Joined; i++)
 {
     open.Tick(i / 100f, () => default, null, null);
@@ -716,7 +725,11 @@ for (int i = 0; i < 300 && !join.Joined; i++)
     Thread.Sleep(1);
 }
 Check(join.Joined && !join.Locked && join.Count == 2, "Open lobby failed");
-Console.WriteLine("Open lobby passed.");
+Check(open.Chat.SequenceEqual(join.Chat) && join.Chat.Length == 2 &&
+    join.Chat[0] == "[Warning] Guest is missing host.mod, another.mod" &&
+    join.Chat[1].StartsWith("[Warning] Host is missing guest.mod.") && join.Chat[1].EndsWith("and 127 more used by Guest"),
+    "Missing mod warnings did not reach both players");
+Console.WriteLine("Open lobby and missing mod warnings passed.");
 
 foreach (int version in new[] { 9, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28 })
 {

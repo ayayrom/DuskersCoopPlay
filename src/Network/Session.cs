@@ -308,7 +308,7 @@ namespace CoopPlay
             else if (Started && !Admitting)
                 rejection = Stage == Stage.Loading ? "Campaign already started." : "Wait for the crew to return to the campaign map.";
             else if (slot < 0) rejection = "Lobby full.";
-            if (rejection == null) rejection = Manifest.Difference(manifest);
+            if (rejection == null) rejection = Manifest.Rejection(manifest);
             if (rejection != null)
             {
                 p.Rejected = true;
@@ -330,6 +330,13 @@ namespace CoopPlay
             p.Slot = slot;
             Players[slot] = p.Name = name;
             p.Write(Packet.Welcome, w => { w.Write((byte)slot); w.Write(states[slot].Key); w.Write((byte)HostSlot); w.Write(Generation); });
+            if (!returning)
+            {
+                string guestMissing = Manifest.MissingFrom(manifest);
+                string hostMissing = manifest.MissingFrom(Manifest);
+                if (guestMissing != null) RecordChat(++chatId, "[Warning] " + name + " is missing " + guestMissing);
+                if (hostMissing != null) RecordChat(++chatId, "[Warning] Host is missing " + hostMissing + " used by " + name);
+            }
             nextWrite = 0;
         }
 
