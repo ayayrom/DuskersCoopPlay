@@ -6,6 +6,15 @@ namespace CoopPlay
 {
     internal sealed partial class GalaxyHistory
     {
+        internal static void RemoveUnchartedShip(SettingsFile map, string key)
+        {
+            // Leave any private notes or other mods' fields intact.
+            foreach (string field in shipFields) map.RemoveSetting(key, field);
+            foreach (string field in ObjectiveTargets.Fields) map.RemoveSetting(key, field);
+            map.RemoveSetting(key, "P");
+            if (map.GetGroupData(key)?.Count == 0) map.RemoveGroupSettings(key);
+        }
+
         // Universe creation saves the fleet of each system before it has any
         // display numbers. Older campaigns can have a different roster even
         // with the same seed. Restore those rolls without revealing the map.
@@ -24,6 +33,7 @@ namespace CoopPlay
                 var list = new List<string>();
                 foreach (string key in map.GetGroupsByName("OBJ_"))
                 {
+                    if (SystemPreview.IsPrivateGate(map, key)) continue;
                     string parent = map.GetSetting(key, "P", "");
                     if (parent.StartsWith("SYS_", StringComparison.Ordinal) &&
                         map.GetSetting(parent, "FIRST_SHIP_ID", 0) == 0) list.Add(key);
@@ -73,14 +83,7 @@ namespace CoopPlay
                     SaveFields(map, pair.Key, shipFields, entry.Fields);
                 }
                 foreach (string extra in local)
-                {
-                    if (entries.ContainsKey(extra)) continue;
-                    // Leave any private notes or other mods' fields intact.
-                    foreach (string field in shipFields) map.RemoveSetting(extra, field);
-                    foreach (string field in ObjectiveTargets.Fields) map.RemoveSetting(extra, field);
-                    map.RemoveSetting(extra, "P");
-                    if (map.GetGroupData(extra)?.Count == 0) map.RemoveGroupSettings(extra);
-                }
+                    if (!entries.ContainsKey(extra)) RemoveUnchartedShip(map, extra);
             }
         }
     }

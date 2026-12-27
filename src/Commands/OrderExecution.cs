@@ -381,15 +381,9 @@ namespace CoopPlay
                 case Order.TowEquipment:
                     return Tow(input, drone, item);
                 case Order.Generator:
-                    if (!Toggle(action)) return invalid;
-                    if (item.IsActivated == enable) return ActionResult.Success;
-                    if (!enable) return drone.Generator(false);
-                    if (drone.Room?.Inlet == null || drone.Room.Inlet.IsPowered ||
-                        drone.Room.Inlet.Native.IsDead || drone.Room.Inlet.Native.IsStunned)
-                        return ActionResult.Reject("No available inlet in this room.");
-                    // The native toggle binds the inlet when the drone arrives.
-                    // The explicit 'on' branch omits that binding in 1.205.
-                    return Native(item, null);
+                    // Vanilla marks even a missing inlet as handled. The API
+                    // checks for activation or an approach to the actual inlet.
+                    return Toggle(action) ? drone.Generator(enable) : invalid;
                 case Order.Scan: return action == Option.Default ? drone.ScanSalvage() : invalid;
                 case Order.Motion: return Toggle(action) ? drone.Motion(enable) : invalid;
                 case Order.Shield: return Toggle(action) ? drone.Shield(enable) : invalid;

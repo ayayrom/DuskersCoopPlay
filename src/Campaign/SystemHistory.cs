@@ -41,7 +41,7 @@ namespace CoopPlay
             }
             // The host can open the system while a guest is still looking
             // at it. Reuse the displayed nodes and apply the real numbers.
-            if (SystemPreview.Temporary == parent) SystemPreview.Clear();
+            if (SystemPreview.Temporary == parent) SystemPreview.Clear(shared: true);
             if (first != firstShip) GalaxySaveFile.Save(key, "FIRST_SHIP_ID", firstShip);
             LoadHistory(parent);
             if (parent.Dungeons == null) throw new IOException("Missing saved system.");

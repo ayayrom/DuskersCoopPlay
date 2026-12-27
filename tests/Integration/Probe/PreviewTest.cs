@@ -13,7 +13,8 @@ public sealed partial class Probe
     void ChoosePreview(LocalPlayer player)
     {
         preview = Maps.Systems.Where(s => s != Maps.CurrentSystem && s.Dungeons == null)
-            .OrderByDescending(s => s.galaxyNode.IsScanned).ThenBy(s => s.InternalId).First();
+            .OrderByDescending(s => s.galaxyNode.IsScanned).ThenByDescending(s => s.HasStargate)
+            .ThenBy(s => s.InternalId).First();
         homeDock = player.CurrentDockedDungeon;
         firstNumber = UniverseSaveFile.Get("LAST_SHIP_ID", 0);
     }
@@ -71,6 +72,10 @@ public sealed partial class Probe
                 {
                     Check(Sync.Checks.Divergences == previewRepairs, "Preview triggered a chart repair");
                     Check(Maps.SelectedShip?.Parent == preview, "Resync closed preview");
+                    if (preview.HasStargate)
+                        Check(preview.Dungeons.Any(d => d.DungeonType == DungeonTypeEnum.Stargate &&
+                            GalaxySaveFile.Get(d.GroupKey, "P", "") == preview.GroupKey),
+                            "Resync erased the preview stargate");
                 }
                 Check(player.CurrentDockedDungeon == homeDock && UniverseSaveFile.Get("LAST_SHIP_ID", 0) == firstNumber &&
                     GalaxySaveFile.Get(preview.GroupKey, "FIRST_SHIP_ID", 0) == 0, "Private preview changed campaign");
@@ -80,9 +85,17 @@ public sealed partial class Probe
             case 2:
                 Check(preview.Dungeons == null, "Private system still loaded");
                 if (!Together("preview-return", DestinationKey())) return false;
-                if (!Host) OpenSystem(false);
+                if (!Host)
+                {
+                    // Exercise the other exit from a private preview. A fresh
+                    // snapshot must arrive before the host opens this system.
+                    previewUpdates = Session.FullUpdates;
+                    OpenSystem(false);
+                    Session.RequestResync();
+                }
                 break;
             case 3:
+                if (!Host && Session.FullUpdates == previewUpdates) return false;
                 if (!Together("second-preview")) return false;
                 if (Host) OpenSystem(true);
                 break;

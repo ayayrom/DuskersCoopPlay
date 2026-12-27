@@ -11,6 +11,8 @@ namespace CoopPlay
     {
         internal static StarSystemInfo Temporary { get; private set; }
         static int first;
+        static SettingsFile gateMap;
+        static string privateGate;
 
         internal static void Install(ModContext mod)
         {
@@ -19,7 +21,27 @@ namespace CoopPlay
             mod.Patch(typeof(Close));
         }
 
-        internal static void Clear() => Temporary = null;
+        // Vanilla can add a stargate after the universe's initial ship rolls.
+        // The preview needs its native generation fields until the host opens
+        // this system or the guest leaves the view.
+        internal static bool IsPrivateGate(SettingsFile map, string group) =>
+            privateGate == group && ReferenceEquals(map, gateMap);
+
+        internal static void Clear(bool shared = false)
+        {
+            var map = gateMap;
+            var gate = privateGate;
+            var system = Temporary;
+            Temporary = null;
+            gateMap = null;
+            privateGate = null;
+            if (shared || gate == null || !ReferenceEquals(map, ObjectiveTargets.Active) ||
+                map.GetSetting(system.GroupKey, "FIRST_SHIP_ID", 0) != 0 ||
+                map.GetSetting(gate, "P", "") != system.GroupKey) return;
+            GalaxySaveFile.BeginBatch();
+            try { GalaxyHistory.RemoveUnchartedShip(map, gate); }
+            finally { GalaxySaveFile.EndBatch(); }
+        }
 
         [HarmonyPatch(typeof(GalaxyMapManager), "ShowStarSystemView")]
         static class Open
@@ -44,9 +66,20 @@ namespace CoopPlay
                 {
                     // Use the same seeded objects as universe creation, without
                     // assigning permanent IDs or unlocking infestation types.
+                    var map = ObjectiveTargets.Active;
+                    var existing = __0.HasStargate ? map.GetGroupsWithSettings("OBJ_", "P", __0.GroupKey) : null;
                     GalaxyProcessor.GenerateDungeonInfo(__0, false, null);
                     first = Mathf.Max(1, UniverseSaveFile.Get("LAST_SHIP_ID", 0));
                     Temporary = __0;
+                    if (existing != null)
+                    {
+                        var gate = __0.Dungeons.Find(d => d.DungeonType == DungeonTypeEnum.Stargate);
+                        if (gate != null && !existing.Contains(gate.GroupKey))
+                        {
+                            gateMap = map;
+                            privateGate = gate.GroupKey;
+                        }
+                    }
                 }
                 finally
                 {

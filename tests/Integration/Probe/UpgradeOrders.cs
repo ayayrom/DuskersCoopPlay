@@ -102,7 +102,7 @@ public sealed partial class Probe
                     // These orders move drones into arbitrary rooms. Keep a
                     // generated enemy from killing a test operator mid-order.
                     if (scenario == "security" || scenario == "abilities")
-                        foreach (var enemy in Enemies.All) Ok(enemy.Remove());
+                        ClearGeneratedEnemies();
                     foreach (var room in World.Rooms)
                     {
                         if (room.IsBoardingVessel) continue;

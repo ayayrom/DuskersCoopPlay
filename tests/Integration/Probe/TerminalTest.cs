@@ -370,6 +370,32 @@ public sealed partial class Probe
             i < items.Length && items[i] != null && items[i].roomLocation == entry.Native && !items[i].collected);
     }
 
+    void CheckUnseenInlet(Drone drone)
+    {
+        // Model entering the room before the inlet is seen. Keep the drone
+        // outside the inlet collider so vanilla must look for an approach.
+        Check(entry.Inlet != null, "No generator inlet");
+        var marker = Traverse.Create(entry.Inlet.Native).Field("droneUIObject").GetValue<DroneUIObject>();
+        Check(marker != null, "No inlet marker");
+        var originalRoom = drone.CurrentRoom;
+        bool hidden = marker.Deactivated;
+        try
+        {
+            drone.CurrentRoom = entry.Native;
+            marker.Deactivated = true;
+            OrderExecution.Apply(Session, Session.HostSlot, new PilotInput {
+                Command = Order.Generator, Option = Option.On, OrderDrone = drone.DroneNumber, Ship = Session.Ship
+            });
+            Check(denied == 1 && results.Count == 0 && !entry.Inlet.IsPowered,
+                "Unseen generator inlet reported success");
+        }
+        finally
+        {
+            marker.Deactivated = hidden;
+            drone.CurrentRoom = originalRoom;
+        }
+    }
+
     void TerminalTest()
     {
         Check(Session != null, "Terminal disconnected");
@@ -402,6 +428,7 @@ public sealed partial class Probe
                     Install(two.Native, 2, DroneUpgradeType.Tow);
                     Install(three.Native, 2, DroneUpgradeType.Scanner);
                     Install(one.Native, 2, DroneUpgradeType.Generator);
+                    CheckUnseenInlet(one.Native);
                     Focus(1);
                 }
                 Next();
@@ -462,7 +489,8 @@ public sealed partial class Probe
                 if (one.Room?.Native != entry.Native || one.Native.isMoving || route != null || schematicMotor?.isPlaying == true ||
                     !AutomaticName(one.Native, panel) || !Together("arrived")) return;
                 Check(sawRoute && sawThrust && heardMovement, "Missing route, thrust or schematic movement sound");
-                Check(entry.Inlet != null, "No generator inlet");
+                if (Host && !entry.Inlet.Native.HasBeenSeen()) entry.Inlet.Native.Scanned();
+                if (!Together("inlet-known")) return;
                 if (pilot) Issue("generator 1 on");
                 Next();
                 break;
@@ -621,10 +649,10 @@ public sealed partial class Probe
                 foreach (string upgrade in new[] { "Generator", "Gatherer", "Tow", "BruteTurret" })
                     Check(GameSaveFile.Get("ST_CUR_DUPG_USED_" + upgrade, 0) == 1, "Wrong usage count for " + upgrade);
                 if (!Together("statistics", StatisticsKey())) return;
-                Check(one.Room?.Native == entry.Native && results.Count == 16 && denied == (pilot ? 1 : 0),
+                Check(one.Room?.Native == entry.Native && results.Count == 16 && denied == (pilot || Host ? 1 : 0),
                     "Unexpected stop or result count " + results.Count + "/" + denied);
                 if (Host) Check(PendingOrders(one) == 0, "Stop left a queued follow-up");
-                Log("16 shared console results, interrupted route and exactly one private rejection");
+                Log("16 shared console results, interrupted route and private rejections for host and pilot");
                 if (Host) Ok(one.Generator(true));
                 Focus(1);
                 Next();

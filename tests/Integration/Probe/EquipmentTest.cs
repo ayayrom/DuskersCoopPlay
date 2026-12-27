@@ -250,7 +250,7 @@ public sealed partial class Probe
                 if (Host)
                 {
                     // Keep the listener and its equipment outside the trap blast.
-                    foreach (var enemy in Enemies.All) Ok(enemy.Remove());
+                    ClearGeneratedEnemies();
                     var target = Array.Find(World.Rooms, r => !r.IsBoardingVessel);
                     one.Native.MoveToPosition(target.Center);
                     one.Native.CurrentRoom = target.Native;
