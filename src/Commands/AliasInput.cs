@@ -1,4 +1,6 @@
+using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Reflection;
 using HarmonyLib;
 using UnityEngine;
@@ -10,6 +12,21 @@ namespace CoopPlay
     [HarmonyPatch]
     internal static class AliasInput
     {
+        // The editor hides the console before reading the file and truncates
+        // it on save. Check both permissions before giving it input focus.
+        public static bool CanEdit()
+        {
+            try
+            {
+                using (File.Open(GameFileHelper.AliasFullPath(), FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+                    return true;
+            }
+            catch (Exception error) when (error is IOException || error is UnauthorizedAccessException)
+            {
+                return false;
+            }
+        }
+
         static IEnumerable<MethodBase> TargetMethods()
         {
             yield return AccessTools.Method(typeof(GameplayManager), "Update");

@@ -2,7 +2,7 @@
 
 ### Development build (protocol 29)
 
-Use CoopPlay 0.17.4 with DuskersAPI 1.2.2 and its matching profile patcher on every PC. Protocol 28 and earlier clients cannot join.
+Use CoopPlay 0.17.6 with DuskersAPI 1.2.3 and its matching profile patcher on every PC. Protocol 28 and earlier clients cannot join.
 
 - A guest who misses extraction and travel can rejoin at the new dock, apply the host's fleet and board the next ship.
 - A full update during a mission keeps the boarding checkpoint for host recovery and clears the guest's pending fleet update.

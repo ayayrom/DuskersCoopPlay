@@ -79,7 +79,7 @@ namespace CoopPlay
                 var matches = Terminal.Predict(verb);
                 if (matches.Length == 1 && names.ContainsKey(matches[0])) verb = matches[0];
             }
-            if (verb == "alias" && words.Length == 1 && !CampaignAliases.CanEdit())
+            if (verb == "alias" && words.Length == 1 && !AliasInput.CanEdit())
                 return "Cannot edit the co-op alias.txt. Check that the file exists, is writable and is not locked.";
             if (verb == "help" || verb == "clear" || verb == "alias" || verb == "list" ||
                 verb == "info" || verb == "status" || verb == "time" || verb == "degauss") return null;

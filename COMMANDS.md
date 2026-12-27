@@ -1,6 +1,6 @@
 # Duskers 1.205 command and upgrade coverage
 
-The development build uses protocol 29 and requires DuskersAPI 1.2.2 or newer. The
+The development build uses protocol 29 and requires DuskersAPI 1.2.3 or newer. The
 command coverage below identifies the builds on which it was recorded.
 
 The crew panel appears on the left of the system, galaxy and universe maps and below the ship specs during boarding. It shows each operator's screen. The arrow marks you and [H] marks the host.
@@ -37,7 +37,7 @@ Use `gather` over visible scrap in an open doorway. In a corridor, `gather all` 
 
 Steering on the way to a pump cancels the approach and its queued follow-ups. Once pumping starts, use `stop 1` to interrupt drone 1. Fuel already collected stays aboard the drone. The pump remains available if fuel is left.
 
-Type `alias` in a mission to edit your local shortcuts. At the main menu, CoopPlay imports vanilla aliases into your modded solo profile, even if you never open Online Play. New and resumed co-op campaigns inherit those shortcuts and your solo edits. New aliases and updates to unchanged imports carry over automatically. Custom definitions in the current profile take priority over imports, which take priority over stock defaults. Co-op edits stay in the local campaign. CoopPlay leaves the vanilla file untouched.
+Type `alias` in a mission to edit your local shortcuts. DuskersAPI imports vanilla aliases into your modded solo profile at startup, even without CoopPlay. New and resumed co-op campaigns inherit those shortcuts and your solo edits. New aliases and updates to unchanged imports carry over automatically. Custom definitions in the current profile take priority over imports, which take priority over stock defaults. Co-op edits stay in the local campaign. The vanilla file stays untouched.
 
 The game expands aliases and semicolon sequences locally. Co-op sends the shared orders together and uses each drone’s own queue. In `begin=open a1;navigate 1 2 a1; generator 2; status`, the host opens the airlock and routes both drones. Drone 2 waits until it arrives to run its generator. The player who typed the alias sees `status` locally.
 

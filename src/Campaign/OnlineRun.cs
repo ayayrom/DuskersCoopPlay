@@ -109,7 +109,6 @@ namespace CoopPlay
                 // that also changes galaxy topology and breaks guest joins.
                 // Preserve their generator and repair legacy cargo limits separately.
                 if (NativePiloting.Game?.ScriptedOpening == true) GameSaveFile.Clear("GAME_VER");
-                CampaignAliases.Load(owner);
                 generation = Determinism.Begin(owner, seed);
                 if (resume != null)
                 {
@@ -170,7 +169,6 @@ namespace CoopPlay
                 GlobalSettings.NumUniversePlays = soloPlays;
                 GlobalSettings.OwnsDronesBestFriend = soloCompanion;
                 Presentation.LastBark = soloBark;
-                CommandHelper.ReloadAliasFile(false);
             }
         }
     }
