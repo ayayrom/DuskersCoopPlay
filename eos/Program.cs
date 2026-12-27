@@ -28,8 +28,14 @@ namespace CoopPlay
                     {
                         var message = EosPipe.Read(reader);
                         // On a full SDK queue leave the unsent suffix with the caller.
-                        if (check) incoming.Add(message);
-                        if (accepted == i && (check || session.Send(message))) accepted++;
+                        if (check)
+                        {
+                            // Exercise retries during offline preflight, too.
+                            if (accepted >= EosPipe.Batch / 2) continue;
+                            incoming.Add(message);
+                            accepted++;
+                        }
+                        else if (accepted == i && session.Send(message)) accepted++;
                     }
                     // Offline preflight echoes frames without logging in or becoming ready.
                     int owner = check ? 0 : session.Poll(incoming);

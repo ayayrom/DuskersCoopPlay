@@ -279,7 +279,7 @@ namespace CoopPlay
         {
             if (message.Peer > peers.Count) throw new IOException("Invalid EOS peer.");
             var peer = peers[message.Peer - 1];
-            if (message.Data.Length == 0)
+            if (message.Data.Count == 0)
             {
                 var close = new CloseConnectionOptions { LocalUserId = me, RemoteUserId = peer, SocketId = socket };
                 p2p.CloseConnection(ref close);

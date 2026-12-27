@@ -176,8 +176,9 @@ public sealed partial class Probe
         {
             case 4:
                 // The random opening derelict can require an unavailable bypass.
-                // Keep the isolated command fixtures boardable.
-                if (Host && (scenario == "mission" || scenario == "aliases" || scenario == "world") &&
+                // Keep the isolated command and network fixtures boardable.
+                if (Host && (scenario == "mission" || scenario == "aliases" || scenario == "world" ||
+                    scenario == "impaired" || scenario == "recovery" || scenario == "soak") &&
                     Maps.SelectedShip.IsQuarantined)
                     Ok(Derelicts.Configure(Maps.SelectedShip, quarantined: false));
                 if (scenario == "equipment" && !PrepareSharedItem()) return;

@@ -2,8 +2,10 @@
 
 ### Development build (protocol 29)
 
-Use CoopPlay 0.17.6 with DuskersAPI 1.2.3 and its matching profile patcher on every PC. Protocol 28 and earlier clients cannot join.
+Use CoopPlay 0.17.11 with DuskersAPI 2.1.1 and its matching profile patcher on every PC. Protocol 28 and earlier clients cannot join.
 
+- The host still checks idle map checkpoints every three seconds. Once every guest confirms the same campaign and map, the host can skip up to three identical repeats. Edits, recovery requests, boarding and travel keep their normal updates.
+- A host without native Deflate support can send larger campaign histories in the existing uncompressed format when the complete snapshot fits the 512 KiB limit.
 - A guest who misses extraction and travel can rejoin at the new dock, apply the host's fleet and board the next ship.
 - A full update during a mission keeps the boarding checkpoint for host recovery and clears the guest's pending fleet update.
 - The host can reset the campaign from the map or a mission. Guests rebuild the affected map even when the dock ID stays the same. A player who misses a universe change and a subsequent player reset uses the new seed when reconnecting or following a new host.

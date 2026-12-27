@@ -13,6 +13,8 @@ namespace CoopPlay
         const int Limit = 2048;
         readonly object gate = new object();
         readonly Queue<EosPipe> outbound = new Queue<EosPipe>(), inbound = new Queue<EosPipe>();
+        readonly Stack<byte[]> spare = new Stack<byte[]>();
+        static readonly byte[] close = new byte[0];
         readonly Process child;
         readonly Thread worker;
         volatile bool stopping;
@@ -24,6 +26,14 @@ namespace CoopPlay
         public bool Present(string identity) => currentMembers.ContainsValue(identity);
         public string Member(IntPtr id) => currentMembers.TryGetValue(id, out var name) ? name : null;
         public IntPtr Owner { get; private set; }
+
+        // Both queues and the pool use gate. Never hold it during pipe I/O.
+        byte[] Rent() => spare.Count == 0 ? new byte[EosPipe.PacketSize] : spare.Pop();
+        void Recycle(EosPipe frame)
+        {
+            if (frame.Data.Array.Length == EosPipe.PacketSize && spare.Count < 64)
+                spare.Push(frame.Data.Array);
+        }
 
         public EosProcess(string root, bool host, string code, Func<string, string> setting)
             : this(root, host, code, setting, false) { }
@@ -92,9 +102,12 @@ namespace CoopPlay
                     int count = reader.ReadInt32();
                     if (accepted < 0 || accepted > batch.Count || current < 0 || count < 0 || count > EosPipe.Batch)
                         throw new IOException("Invalid EOS helper response.");
-                    batch.RemoveRange(0, accepted);
                     lock (gate)
                     {
+                        // The helper can accept only a prefix. The remaining
+                        // frames still own their bytes until the next reply.
+                        for (int i = 0; i < accepted; i++) Recycle(batch[i]);
+                        batch.RemoveRange(0, accepted);
                         if (update != null)
                         {
                             local = self;
@@ -105,7 +118,9 @@ namespace CoopPlay
                     }
                     for (int i = 0; i < count; i++)
                     {
-                        var frame = EosPipe.Read(reader);
+                        byte[] buffer;
+                        lock (gate) buffer = Rent();
+                        var frame = EosPipe.Read(reader, buffer);
                         lock (gate)
                         {
                             if (inbound.Count >= RelayTransport.MaxQueuedFragments) throw new IOException("EOS receive queue overflow.");
@@ -145,9 +160,10 @@ namespace CoopPlay
             lock (gate)
             {
                 if (outbound.Count >= Limit) return false;
-                var copy = new byte[length];
+                if (length < 1 || length > EosPipe.PacketSize) throw new IOException("Invalid EOS send size.");
+                var copy = Rent();
                 Buffer.BlockCopy(packet, 0, copy, 0, length);
-                outbound.Enqueue(new EosPipe(peer.ToInt32(), copy));
+                outbound.Enqueue(new EosPipe(peer.ToInt32(), copy, length));
                 Monitor.Pulse(gate);
                 return true;
             }
@@ -161,9 +177,10 @@ namespace CoopPlay
                 if (inbound.Count == 0 || Owner.ToInt32() != owner || currentMembers != members) return 0;
                 var frame = inbound.Dequeue();
                 peer = new IntPtr(frame.Peer);
-                if (frame.Data.Length == 0) return -1;
-                frame.Data.CopyTo(packet, 0);
-                return frame.Data.Length;
+                int length = frame.Data.Count;
+                if (length > 0) Buffer.BlockCopy(frame.Data.Array, frame.Data.Offset, packet, 0, length);
+                Recycle(frame);
+                return length == 0 ? -1 : length;
             }
         }
 
@@ -172,7 +189,7 @@ namespace CoopPlay
             lock (gate)
             {
                 if (outbound.Count >= Limit + 4) failure = "EOS send queue overflow.";
-                else outbound.Enqueue(new EosPipe(peer.ToInt32(), new byte[0]));
+                else outbound.Enqueue(new EosPipe(peer.ToInt32(), close));
                 Monitor.Pulse(gate);
             }
         }

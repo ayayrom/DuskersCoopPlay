@@ -7,6 +7,25 @@ using HarmonyLib;
 
 public sealed partial class Probe
 {
+    [HarmonyPatch(typeof(LanLink), "Receive")]
+    static class LanReads
+    {
+        static int reads, empty;
+
+        static void Postfix(int __result)
+        {
+            if (!Timings.Recording) return;
+            if (__result > 0) reads++;
+            else empty++;
+        }
+
+        internal static void Report()
+        {
+            if (reads + empty > 0) Log("LAN reads with data " + reads + ", empty polls " + empty);
+            reads = empty = 0;
+        }
+    }
+
     // All hooks run on the game thread. Times include nested calls and must not be added together.
     [HarmonyPatch]
     static class Timings
@@ -108,6 +127,7 @@ public sealed partial class Probe
                 Session.Stage, Session.Seed, ticks, ticks / profileClock.Elapsed.TotalSeconds,
                 (SentBytes() - startBytes) / (double)ticks, GC.CollectionCount(0) - collections, Session.Resyncs));
             Timings.Report();
+            LanReads.Report();
             buttons = 0;
         }
         if (!map)

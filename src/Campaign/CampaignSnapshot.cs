@@ -10,6 +10,7 @@ namespace CoopPlay
     internal sealed class CampaignSnapshot
     {
         const int MaxArchive = 8 * Protocol.MaxWorld;
+        static bool missingDeflate;
         public FleetFrame Fleet;
         public StarChart Chart;
         public GalaxyHistory Galaxies;
@@ -26,9 +27,31 @@ namespace CoopPlay
             GalaxyHistory.Write(data, galaxies);
             CampaignJournal.Write(data);
             FlightHistory.Write(data);
+            return EncodeHistory(raw, previous);
+        }
+
+        internal static byte[] EncodeHistory(MemoryStream raw, byte[] previous)
+        {
             int length = (int)raw.Length - sizeof(int);
             if (length > MaxArchive) throw new InvalidOperationException("Campaign history is too large.");
-            if (length < 128 * 1024) return Session.Freeze(raw, previous);
+            if (length >= 128 * 1024 && !missingDeflate)
+            {
+                try { return CompressHistory(raw, length, previous); }
+                catch (Exception e) when (e is DllNotFoundException || e is EntryPointNotFoundException)
+                {
+                    // Some Unity builds ship without MonoPosixHelper. Keep
+                    // the existing zero marker and avoid retrying every second.
+                    missingDeflate = true;
+                }
+            }
+            // SetSnapshot also checks the total with fleet and mod data.
+            if (raw.Length > Protocol.MaxWorld / 2)
+                throw new InvalidOperationException("Campaign history requires compression on this host.");
+            return Session.Freeze(raw, previous);
+        }
+
+        static byte[] CompressHistory(MemoryStream raw, int length, byte[] previous)
+        {
             using (var packed = new MemoryStream())
             using (var writer = new BinaryWriter(packed))
             {

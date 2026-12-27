@@ -86,7 +86,11 @@ public sealed partial class Probe : BaseUnityPlugin
         if (Host && ScriptedTakeover && !Resume) hooks.PatchAll(typeof(ScriptedStart));
         if ((scenario == "reset-resume" || scenario == "difficulty") && Host) hooks.PatchAll(typeof(ReplayReset));
         if (scenario == "map-reset" && index == 1) hooks.PatchAll(typeof(DelayFirstMap));
-        if (scenario == "profile") hooks.PatchAll(typeof(Timings));
+        if (scenario == "profile")
+        {
+            hooks.PatchAll(typeof(Timings));
+            hooks.PatchAll(typeof(LanReads));
+        }
         string seedText = Environment.GetEnvironmentVariable("COOP_TEST_SEED") ??
             (scenario == "redock" ? "32711" : scenario == "profile" || GatherTransfer || Collecting ||
                 TakingOver ? "610260618" : null);

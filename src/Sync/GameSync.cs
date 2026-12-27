@@ -369,8 +369,7 @@ namespace CoopPlay
                 publishedMods = mods;
             }
             else if (!force && now < nextCheckpoint && game.Epoch == fleetEpoch) return;
-            game.SetSnapshot(published);
-            nextCheckpoint = now + 3;
+            byte[] checkpoint = null;
             if (!Travel.IsMoving && !Maps.Universe.IsInTravelMode &&
                 (game.Stage == Stage.Boarding || game.Stage == Stage.Map))
             {
@@ -378,8 +377,10 @@ namespace CoopPlay
                 buffer.SetLength(0);
                 WorldFrame.Write(campaignBuffer, Drops, true);
                 if (buffer.Length > 1 && buffer.GetBuffer()[0] == (byte)game.Stage)
-                    game.SetCheckpoint(buffer.ToArray());
+                    checkpoint = Session.Freeze(buffer, game.RestoreFrame);
             }
+            game.PublishCampaign(published, checkpoint, !force && game.Epoch == fleetEpoch);
+            nextCheckpoint = now + 3;
             fleetEpoch = game.Epoch;
         }
 

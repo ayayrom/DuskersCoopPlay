@@ -20,7 +20,7 @@ namespace CoopPlay
         internal byte[] RestoreCampaign { get; private set; }
         byte[] digest;
         internal int Checkpoint { get; private set; }
-        int recoveryVersion;
+        int recoveryVersion, skippedRefreshes;
         internal event Action OwnershipChanged;
         string authority;
         int expected;
@@ -165,6 +165,33 @@ namespace CoopPlay
             removed.Clear();
             int count = r.Size(1024);
             for (int i = 0; i < count; i++) removed.Add(r.Text());
+        }
+
+        // Both arrays are immutable. A repeated reference means the host
+        // compared every byte with the previous capture, including mod state.
+        bool ConfirmedMap(byte[] campaign, byte[] frame)
+        {
+            if (!Hosting || !Admitting || frame == null || frame != RestoreFrame ||
+                campaign != snapshot || campaign != RestoreCampaign || restoreStage != Stage ||
+                restoreShip != Ship || restoreSeed != Seed) return false;
+            foreach (var peer in peers)
+                if (peer.Name != null && (peer.Full || peer.Snapshot != snapshotVersion ||
+                    states[peer.Slot].RecoveryVersion != snapshotVersion)) return false;
+            return true;
+        }
+
+        internal void PublishCampaign(byte[] campaign, byte[] frame, bool periodic)
+        {
+            // Keep checking every three seconds. Even on a completely idle map
+            // send every fourth refresh to repair state outside the guest audit.
+            if (periodic && skippedRefreshes < 3 && ConfirmedMap(campaign, frame))
+            {
+                skippedRefreshes++;
+                return;
+            }
+            skippedRefreshes = 0;
+            SetSnapshot(campaign);
+            if (frame != null) SetCheckpoint(frame);
         }
 
         internal void SetCheckpoint(byte[] frame)

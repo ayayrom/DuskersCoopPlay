@@ -190,6 +190,19 @@ public sealed partial class Probe
         return true;
     }
 
+    // These writers include schematic-only animation data. Use the same
+    // perspective for this synchronous sample without switching cameras.
+    static string SampleGeometry(Action<BinaryWriter> write)
+    {
+        var mode = GlobalSettings.cameraMode;
+        try
+        {
+            GlobalSettings.cameraMode = CameraMode.Drone;
+            return Sample(write);
+        }
+        finally { GlobalSettings.cameraMode = mode; }
+    }
+
     // Inspect live objects after steering has settled. Never compare a
     // received network buffer with itself or include local camera state.
     bool CheckWorld(int minute)
@@ -213,10 +226,10 @@ public sealed partial class Probe
             }))) return false;
             if (!CheckPose(key, drone, 0.05f, 1)) return false;
         }
-        return Together("rooms" + minute, Sample(w =>
+        return Together("rooms" + minute, SampleGeometry(w =>
         {
             foreach (var room in World.Rooms) RoomFrame.Write(w, room);
-        })) && Together("doors" + minute, Sample(w =>
+        })) && Together("doors" + minute, SampleGeometry(w =>
         {
             foreach (var door in World.Doors) DoorFrame.Write(w, door);
         }));

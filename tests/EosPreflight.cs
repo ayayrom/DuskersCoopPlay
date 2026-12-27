@@ -46,29 +46,34 @@ internal static class EosPreflight
             byte[] bytes = new byte[EosPipe.PacketSize];
             var peer = new IntPtr(3);
             int count = EosPipe.Batch * 2 + 1;
-            for (int i = 0; i < count; i++)
+            // Follow a full-size burst with short packets in recycled buffers.
+            int Size(int i) => i < count || i % 2 == 0 ? bytes.Length : 8 + i % 97;
+            void Send(int i)
             {
+                int size = Size(i);
                 BitConverter.GetBytes(i).CopyTo(bytes, 0);
-                bytes[bytes.Length - 1] = (byte)i;
-                Check(relay.Send(peer, bytes, bytes.Length), "EOS queue full");
+                bytes[size - 1] = (byte)i;
+                Check(relay.Send(peer, bytes, size), "EOS queue full");
             }
+            for (int i = 0; i < count; i++) Send(i);
             var timer = System.Diagnostics.Stopwatch.StartNew();
-            for (int i = 0; i <= count;)
+            for (int i = 0; i <= 2 * count;)
             {
                 Check(!relay.Tick(), "Offline EOS preflight entered a lobby");
                 Check(timer.ElapsedMilliseconds < 35000, "EOS preflight timed out at packet " + i);
                 int size = relay.Receive(out var sender, bytes);
                 if (size == 0) { System.Threading.Thread.Sleep(5); continue; }
-                if (i == 0)
+                Check(sender == peer, "EOS peer mismatch");
+                if (i == 2 * count) Check(size == -1, "EOS close missing");
+                else Check(size == Size(i) && BitConverter.ToInt32(bytes, 0) == i &&
+                    bytes[size - 1] == (byte)i, "EOS packet mismatch");
+                if (i < count)
                 {
                     // Require a fresh reply from the host after the duplicate join.
-                    if (host) CheckDuplicate(root, packaged, code);
-                    relay.Close(peer);
+                    if (host && i == 0) CheckDuplicate(root, packaged, code);
+                    Send(count + i);
+                    if (i == count - 1) relay.Close(peer);
                 }
-                Check(sender == peer, "EOS peer mismatch");
-                if (i == count) Check(size == -1, "EOS close missing");
-                else Check(size == bytes.Length && BitConverter.ToInt32(bytes, 0) == i &&
-                    bytes[bytes.Length - 1] == (byte)i, "EOS packet mismatch");
                 i++;
             }
         }

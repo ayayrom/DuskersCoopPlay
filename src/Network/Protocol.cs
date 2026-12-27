@@ -308,7 +308,7 @@ namespace CoopPlay
         internal readonly ILink Link;
         readonly int limit;
         byte[] input = new byte[512];
-        int received, sent, length;
+        int consumed, received, sent, length;
         readonly MemoryStream output = new MemoryStream();
         readonly BinaryWriter writer;
         public bool Busy => length != 0;
@@ -383,14 +383,16 @@ namespace CoopPlay
             Flush();
             for (int i = 0; i < 16 && !Rejected; i++)
             {
-                if (received < 4 && !ReadTo(4)) break;
-                int size = input[0] | input[1] << 8 | input[2] << 16 | input[3] << 24;
+                if (!ReadTo(4)) break;
+                int size = input[consumed] | input[consumed + 1] << 8 |
+                    input[consumed + 2] << 16 | input[consumed + 3] << 24;
                 int maximum = Name == null ? Math.Max(limit, 65536) : limit;
                 if (size < 1 || size > maximum) throw new InvalidDataException("Invalid packet size.");
                 if (size + 4 > input.Length) Array.Resize(ref input, Math.Min(maximum + 4, (size + 4) * 2));
                 if (!ReadTo(size + 4)) break;
-                received = 0;
-                using (var reader = new BinaryReader(new MemoryStream(input, 4, size, false)))
+                int start = consumed + 4;
+                consumed = start + size;
+                using (var reader = new BinaryReader(new MemoryStream(input, start, size, false)))
                 {
                     handle(this, (Packet)reader.ReadByte(), reader, receive);
                     if (reader.BaseStream.Position != reader.BaseStream.Length)
@@ -401,12 +403,24 @@ namespace CoopPlay
             }
         }
 
-        bool ReadTo(int end)
+        bool ReadTo(int needed)
         {
+            // Read the header and any available payload together. Keep complete
+            // packets in place and move only the tail that needs another read.
+            if (received - consumed >= needed) return true;
+            if (consumed != 0)
+            {
+                received -= consumed;
+                if (received != 0) Buffer.BlockCopy(input, consumed, input, 0, received);
+                consumed = 0;
+            }
+            // A large checkpoint can grow the buffer. Bound read-ahead on
+            // later small packets without limiting the current payload.
+            int end = Math.Min(input.Length, Math.Max(needed, 4096));
             int count = Link.Receive(input, received, end - received);
             received += count;
             BytesReceived += count;
-            return received == end;
+            return received >= needed;
         }
 
         public void Dispose()

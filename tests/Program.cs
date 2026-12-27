@@ -27,6 +27,12 @@ if (args is ["--benchmark"])
     return;
 }
 
+if (args is ["--eos-benchmark", var root])
+{
+    EosPipeBenchmark.Run(Path.GetFullPath(root));
+    return;
+}
+
 if (args is ["--eos-check", var package])
 {
     EosPreflight.Run(Path.GetFullPath(package), packaged: true);
@@ -78,6 +84,7 @@ using (var peer = new Peer(link, 0))
         link.Data.Position == link.Data.Length && peer.BytesSent == link.Data.Length && !peer.Busy,
         "Short packet retained previous bytes");
 }
+PacketReadTests.Run();
 PilotTests.Run();
 var required = new Compatibility { Game = "1.205", Api = "1" };
 required.Add("example", "1", "hash", "setting", false);

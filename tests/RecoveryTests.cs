@@ -104,6 +104,57 @@ internal static class RecoveryTests
         Until(() => games.All(g => g.AllReady));
         if (games.Any(g => g.Difficulty != host.Difficulty))
             throw new Exception("Missing initial difficulty settings");
+        if (!missedReset && !delayedSuccessor)
+        {
+            void Drain()
+            {
+                float end = time + .25f;
+                Until(() => time >= end);
+            }
+            var campaign = host.RestoreCampaign;
+            var frame = host.RestoreFrame;
+            int version = a.Checkpoint;
+            void ExpectRefresh(byte[] bytes, byte[] world, string reason, bool periodic = true)
+            {
+                host.PublishCampaign(bytes, world, periodic);
+                Drain();
+                version++;
+                if (a.Checkpoint != version || games.Contains(b) && b.Checkpoint != version)
+                    throw new Exception("Missing checkpoint for " + reason);
+            }
+            for (int i = 0; i < 3; i++)
+            {
+                host.PublishCampaign(campaign, frame, true);
+                Drain();
+                if (a.Checkpoint != version || b.Checkpoint != version)
+                    throw new Exception("Repeated an acknowledged idle checkpoint");
+            }
+            ExpectRefresh(campaign, frame, "periodic map refresh");
+            host.Views[host.HostSlot] = CrewView.Travel;
+            ExpectRefresh(campaign, frame, "travel transition");
+            host.Views[host.HostSlot] = CrewView.System;
+            host.RequestResync();
+            ExpectRefresh(campaign, frame, "pending host refresh");
+            if (a.FullUpdates != 1 || b.FullUpdates != 1) throw new Exception("Missing full host refresh");
+
+            games.Remove(b);
+            ExpectRefresh(campaign, [43], "map-only change");
+            if (a.RestoreFrame.Single() != 43 || b.Checkpoint == version)
+                throw new Exception("Lost a map-only change");
+            ExpectRefresh(campaign, host.RestoreFrame, "unconfirmed checkpoint");
+            games.Add(b);
+            Drain();
+            ExpectRefresh([56], host.RestoreFrame, "campaign-only change");
+            if (b.RestoreCampaign.Single() != 56) throw new Exception("Lost a campaign-only change");
+            ExpectRefresh(host.RestoreCampaign, host.RestoreFrame, "forced refresh", false);
+            a.RequestResync();
+            Drain();
+            if (a.FullUpdates != 2 || a.RestoreFrame.Single() != 43 || a.Checkpoint != version)
+                throw new Exception("Missing manual refresh on an unchanged map");
+            host.PublishCampaign(campaign, frame, false);
+            Drain();
+            Console.WriteLine("Verified idle refreshes, lagging peers, map changes and manual recovery.");
+        }
         if (missedReset)
         {
             // A received the new campaign, but B's link stalled before the
@@ -174,6 +225,9 @@ internal static class RecoveryTests
         host.SetSnapshot([55]);
         host.SetCheckpoint([42]);
         Until(() => games.All(g => g.AllReady));
+        int boarding = a.Checkpoint;
+        host.PublishCampaign(host.RestoreCampaign, host.RestoreFrame, true);
+        Until(() => games.Skip(1).All(g => g.Checkpoint == boarding + 1));
         host.Begin(Stage.Mission, 4);
         Until(() => games.All(g => g.AllReady));
         Exit(c);

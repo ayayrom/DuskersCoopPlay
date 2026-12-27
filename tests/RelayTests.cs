@@ -68,8 +68,45 @@ internal static class RelayTests
         finally { root.Delete(true); }
     }
 
+    // Force multiple reads of the same pipe frame, including its header.
+    sealed class ShortReads(byte[] bytes) : MemoryStream(bytes)
+    {
+        public override int Read(byte[] buffer, int offset, int count) =>
+            base.Read(buffer, offset, Math.Min(2, count));
+    }
+
+    static void PipeFrames()
+    {
+        var buffer = Enumerable.Repeat((byte)77, EosPipe.PacketSize).ToArray();
+        using var stream = new MemoryStream();
+        using var writer = new BinaryWriter(stream);
+        new EosPipe(2, buffer, 7).Write(writer);
+        new EosPipe(3, buffer, 0).Write(writer);
+        Check(stream.Length == 2 * 8 + 7);
+        Array.Clear(buffer);
+        using var reader = new BinaryReader(new ShortReads(stream.ToArray()));
+        var frame = EosPipe.Read(reader, buffer);
+        Check(frame.Peer == 2 && frame.Data.Array == buffer && frame.Data.Count == 7 &&
+            frame.Data.All(value => value == 77) && buffer[7] == 0);
+        var close = EosPipe.Read(reader, buffer);
+        Check(close.Peer == 3 && close.Data.Count == 0 && reader.BaseStream.Position == stream.Length);
+
+        foreach (int length in new[] { -1, EosPipe.PacketSize + 1, 8 })
+        {
+            stream.SetLength(0);
+            writer.Write(1);
+            writer.Write(length);
+            writer.Write(buffer, 0, 7);
+            stream.Position = 0;
+            using var malformed = new BinaryReader(stream, System.Text.Encoding.UTF8, true);
+            try { EosPipe.Read(malformed, buffer); throw new Exception("Invalid EOS payload accepted"); }
+            catch (IOException) { }
+        }
+    }
+
     public static void Run()
     {
+        PipeFrames();
         GameClient();
         string code = JoinCode.Generate();
         Check(JoinCode.Parse(" " + code.ToLowerInvariant() + " ") == code);

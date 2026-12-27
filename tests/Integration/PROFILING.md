@@ -21,6 +21,72 @@ cover the whole game process. Sent bytes include all of that player's
 connections. These headless results measure local simulation and networking.
 Use a rendered game for frame rate and separate computers for live latency.
 
+## Network changes in 0.17.11
+
+On Windows, we used DuskersAPI 2.1.0 and the same profiling probe in four
+`--no-steam --fast --four --profile` runs. The host totals cover all three
+connections. Each sample lasted 480 ticks with seed `610260618`. We tested
+the networking changes as 0.17.9 before combining them with the 0.17.10
+workshop and command fixes.
+
+| Measurement | 0.17.8 run 1 | 0.17.9 run 1 | 0.17.9 run 2 | 0.17.8 run 2 |
+| --- | ---: | ---: | ---: | ---: |
+| Map host bytes per tick | 1,262.6 | 628.4 | 628.4 | 1,262.7 |
+| Map host `Session.SetSnapshot` calls | 4 | 1 | 1 | 4 |
+| Map LAN reads per guest with data | 960 | 471–476 | 471–472 | 960 |
+| Mission LAN reads per guest with data | 960 | 460–466 | 462 | 960 |
+| Mission host bytes per tick | 1,369.6 | 1,450.4 | 1,436.5 | 1,468.3 |
+| Map host ticks per second | 35.9 | 28.9 | 36.7 | 39.4 |
+| Mission host ticks per second | 36.7 | 32.5 | 32.9 | 39.6 |
+
+Idle map traffic fell 50.2% per host tick. No player resynced. Both
+0.17.9 runs had lower mission tick rates in this group. The runs measure
+bytes and reads per tick, and cannot establish a latency or frame rate gain.
+
+We repeated the test without `--fast` to target 60 FPS in the test copies.
+Each result below is for the host, with 0.17.8 followed by 0.17.9.
+
+| Players | Map bytes per tick | Map Hz | Mission Hz |
+| ---: | ---: | ---: | ---: |
+| 2 | 406.9 → 195.5 | 38.9 → 29.7 | 38.4 → 30.1 |
+| 4 | 1,262.6 → 628.4 | 36.0 → 32.3 | 30.7 → 32.6 |
+
+Map traffic fell in both comparisons. Treat tick rates as observations on
+one machine running all game copies. Mission bandwidth showed no consistent
+improvement.
+
+To check the reader separately, we ran both implementations in the same
+Unity process with a temporary loopback harness. Over eight alternating
+trials, median time per packet including the local send went from 35.4 to
+29.5 microseconds for 82-byte inputs, from 30.0 to 29.6 for 480-byte frames
+and from 27.8 to 28.5 for pairs of 1,100-byte frames.
+
+The host still compares campaign and checkpoint bytes every three seconds
+on a stable map. Once every guest has confirmed that checkpoint, up to three
+identical refreshes can be skipped. Edits, pending full updates, travel and
+boarding bypass this optimization. Guests keep their separate drift checks.
+
+The receiver can read a header and its payload together, and keep any
+following packets for the same connection. The LAN counts above exclude
+empty polls. The dispatch limit stays at 16 packets per peer per update.
+Mission traffic varies with world state and changes in frame length.
+Protocol 29, the 40 Hz host schedule and the guest input rates are unchanged.
+
+### Offline EOS allocation check
+
+From the CoopPlay root, pass the directory containing a published
+`CoopPlayEOS` folder. The helper echoes test packets locally without logging in.
+
+```powershell
+dotnet run -c Release --project tests/NetworkTests.csproj -- --eos-benchmark obj/local-install/0.17.11/stage
+```
+
+After 640 warmup packets the benchmark sends two sets of 8,192 packets in
+batches of 32, checking each reply. With both versions of the helper, the
+.NET 10 calling thread allocated 3,383,296 bytes per set using the 0.17.8
+transport and zero measured bytes with 0.17.9. This excludes the worker
+thread, helper process, Unity and live EOS traffic.
+
 ## Protocol 29 comparison
 
 We compared CoopPlay 0.17.7 with DuskersAPI 2.0.2 against CoopPlay 0.17.8

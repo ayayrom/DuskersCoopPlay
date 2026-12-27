@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.IO.Compression;
 using CoopPlay;
 using HarmonyLib;
 using DuskersAPI;
@@ -74,6 +75,33 @@ public sealed partial class Probe
             w.Write(mods);
             w.Write(history);
             Check(Protocol.Matches(snapshot, buffer.ToArray()), "Campaign snapshot changed wire format");
+
+            // Cross the compression threshold on the game's own Mono runtime.
+            var data = new byte[128 * 1024];
+            for (int i = 0; i < data.Length; i++) data[i] = (byte)(i % 251);
+            buffer.SetLength(0);
+            w.Write(0);
+            w.Write(data);
+            var encoded = CampaignSnapshot.EncodeHistory(buffer, null);
+            Check(encoded == CampaignSnapshot.EncodeHistory(buffer, encoded), "Unchanged history was copied");
+            int marker = BitConverter.ToInt32(encoded, 0);
+            if (marker == 0)
+            {
+                Check(Protocol.Matches(encoded, buffer.ToArray()), "Uncompressed history changed");
+                buffer.SetLength(Protocol.MaxWorld / 2 + 1);
+                try { CampaignSnapshot.EncodeHistory(buffer, null); }
+                catch (InvalidOperationException)
+                {
+                    Log("Large campaign history kept uncompressed within the snapshot limit");
+                    return;
+                }
+                throw new Exception("Oversized uncompressed history accepted");
+            }
+            Check(marker == data.Length, "Wrong history length");
+            using (var source = new MemoryStream(encoded, sizeof(int), encoded.Length - sizeof(int)))
+            using (var zip = new DeflateStream(source, CompressionMode.Decompress))
+            using (var reader = new BinaryReader(zip))
+                Check(Protocol.Matches(data, reader.ReadBytes(marker)), "Compressed history changed");
         }
     }
 
@@ -96,6 +124,15 @@ public sealed partial class Probe
 
     CrewView Panel => Host ? CrewView.System : index == 1 ? CrewView.Modifications :
         index == 2 ? CrewView.Ship : CrewView.Drones;
+
+    // Guests can join in a different order from the test processes.
+    int PlayerSlot(int player) => Array.IndexOf(Session.Players, "Player " + player);
+
+    bool HasPanel(int player, CrewView expected)
+    {
+        int slot = PlayerSlot(player);
+        return slot >= 0 && Session.Views[slot] == expected;
+    }
     readonly List<string> fleetChanges = new List<string>();
 
     // A relay guest can already see the new loadout while the host is
@@ -251,18 +288,19 @@ public sealed partial class Probe
             case 5:
                 if (!AllObserved("panels", Cargo.Get(Supply.Scrap) == 8)) return;
                 Check(CrewNavigation.Current == Panel, "Wrong independent view");
-                if (count == 4 && !AllObserved("panel-roster", Session.Views[0] == CrewView.System &&
-                    Session.Views[1] == CrewView.Modifications && Session.Views[2] == CrewView.Ship &&
-                    Session.Views[3] == CrewView.Drones)) return;
+                if (count == 4 && !AllObserved("panel-roster", HasPanel(0, CrewView.System) &&
+                    HasPanel(1, CrewView.Modifications) && HasPanel(2, CrewView.Ship) &&
+                    HasPanel(3, CrewView.Drones))) return;
                 CheckCrew(Host);
                 if (Host && count == 4)
                 {
                     var screens = new[] { "System Map", "Modifications", "Ship Config", "Drone Config  D1" };
                     for (int i = 0; i < count; i++)
                     {
-                        Check(CrewPanel.FindChild("Operator" + i).GetComponent<Text>().text.EndsWith(Session.Players[i]),
+                        int slot = PlayerSlot(i);
+                        Check(CrewPanel.FindChild("Operator" + slot).GetComponent<Text>().text.EndsWith("Player " + i),
                             "Wrong crew member " + i);
-                        Check(CrewPanel.FindChild("Screen" + i).GetComponent<Text>().text == screens[i],
+                        Check(CrewPanel.FindChild("Screen" + slot).GetComponent<Text>().text == screens[i],
                             "Wrong screen for player " + i);
                     }
                 }
