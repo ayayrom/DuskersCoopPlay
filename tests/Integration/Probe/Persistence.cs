@@ -82,8 +82,12 @@ public sealed partial class Probe
                 !Together("saved-destinations", DestinationKey())) return;
             if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable("COOP_TEST_SAVE_BUILD")))
             {
-                Check(CommandHelper.GetAliasCommands().Exists(a => a.CommandName == "savedcheck") == Host,
-                    "Resumed aliases did not match the local campaign");
+                string aliases = File.ReadAllText(GameFileHelper.AliasFullPath());
+                Check(CommandHelper.GetAliasCommands().Exists(a => a.CommandName == "newsoloalias") &&
+                    aliases.Contains("updated=time") && !aliases.Contains("updated=info") &&
+                    aliases.Contains(Host ? "savedcheck=status" : "savedcheck=info") &&
+                    !aliases.Contains(Host ? "savedcheck=info" : "savedcheck=status"),
+                    "Resume missed new solo aliases or replaced a local campaign edit");
                 Check(GameSaveFile.Get("ST_TTL_UN_VISITED", 0) == 7, "Lost universes visited on resume");
                 CheckSpareProbe();
                 CheckPlayCounts();

@@ -37,7 +37,7 @@ Use `gather` over visible scrap in an open doorway. In a corridor, `gather all` 
 
 Steering on the way to a pump cancels the approach and its queued follow-ups. Once pumping starts, use `stop 1` to interrupt drone 1. Fuel already collected stays aboard the drone. The pump remains available if fuel is left.
 
-Type `alias` in a mission to edit your local shortcuts. When a co-op campaign has no `alias.txt`, CoopPlay imports your vanilla and modded aliases. If names overlap, custom modded aliases take priority, followed by vanilla aliases and then unchanged modded defaults. Edits stay in your local campaign folder. Resuming keeps that file intact.
+Type `alias` in a mission to edit your local shortcuts. At the main menu, CoopPlay imports vanilla aliases into your modded solo profile, even if you never open Online Play. New and resumed co-op campaigns inherit those shortcuts and your solo edits. New aliases and updates to unchanged imports carry over automatically. Custom definitions in the current profile take priority over imports, which take priority over stock defaults. Co-op edits stay in the local campaign. CoopPlay leaves the vanilla file untouched.
 
 The game expands aliases and semicolon sequences locally. Co-op sends the shared orders together and uses each drone’s own queue. In `begin=open a1;navigate 1 2 a1; generator 2; status`, the host opens the airlock and routes both drones. Drone 2 waits until it arrives to run its generator. The player who typed the alias sees `status` locally.
 

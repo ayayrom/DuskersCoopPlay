@@ -52,8 +52,11 @@ void InstallProbe(string copy, string build)
     File.Copy(source, Path.Combine(target, patcher), true);
 }
 
-string VanillaAliases(string root) => $"vanilla{Path.GetFileName(root)}=info\nsharedcheck=info\ncheckstatus=status\n" +
-    "begin=open a1;navigate 1 2 a1; generator 2; status\n" +
+bool testAliases = args.Contains("--aliases") || args.Contains("--security") || args.Contains("--offline") || args.Contains("--resume");
+string VanillaAliases(string root, bool resumed = false) =>
+    $"vanilla{Path.GetFileName(root)}=info\nsharedcheck=info\ncheckstatus=status\n" +
+    (resumed ? "updated=time\n" : "updated=info\n") +
+    (args.Contains("--offline") ? "begin=status\n" : "begin=open a1;navigate 1 2 a1; generator 2; status\n") +
     "end=navigate 1 2 3 4 r1\ndrag=navigate $x $r; tow $x; navigate $x r1; tow $x\n" +
     "st=open $d; close $d; stealth\nga=navigate 1 $r; gather all\n" +
     "int=navigate $x $r; interface\ndef=defense\ngen=navigate 2 $r; generator 2;\n" +
@@ -66,8 +69,15 @@ void Prepare(string scratch)
     string profile = Path.Combine(scratch, "Duskers");
     Directory.CreateDirectory(profile);
     File.WriteAllText(Path.Combine(profile, "gamesave.txt"), "sentinel");
-    if (args.Contains("--aliases") || args.Contains("--security"))
+    if (testAliases)
         File.WriteAllText(Path.Combine(profile, "alias.txt"), VanillaAliases(scratch));
+    if (args.Contains("--aliases") || args.Contains("--offline") && Path.GetFileName(scratch) == "player0")
+    {
+        var modded = Directory.CreateDirectory(profile + "-Modded");
+        File.WriteAllText(Path.Combine(modded.FullName, "alias.txt"),
+            "begin=open a1;navigate 1 2 a1; generator 2; status\nend=navigate 1 2 3 4 r1\n" +
+            (args.Contains("--aliases") ? $"modded{Path.GetFileName(scratch)}=status\nsharedcheck=time\n" : ""));
+    }
 
     void Copy(string relative)
     {
@@ -225,10 +235,9 @@ void Play(string scenario, int seconds)
         foreach (string root in roots)
         {
             string profile = Path.Combine(root, "Duskers");
-            bool aliases = args.Contains("--aliases") || args.Contains("--security");
             if (File.ReadAllText(Path.Combine(profile, "gamesave.txt")) != "sentinel" ||
-                Directory.GetFileSystemEntries(profile).Length != (aliases ? 2 : 1) ||
-                aliases && File.ReadAllText(Path.Combine(profile, "alias.txt")) != VanillaAliases(root))
+                Directory.GetFileSystemEntries(profile).Length != (testAliases ? 2 : 1) ||
+                testAliases && File.ReadAllText(Path.Combine(profile, "alias.txt")) != VanillaAliases(root, scenario == "resume"))
                 throw new IOException("Unexpected vanilla write in " + root);
             string log = File.ReadAllText(Path.Combine(root, "game", "BepInEx", "LogOutput.log"));
             if (log.Contains("[Error") || log.Contains("[Warning:  CoopPlay") || log.Contains("[Fatal"))
@@ -301,9 +310,11 @@ else if (args.Contains("--resume"))
     Play("save", 150);
     if (Environment.ExitCode == 0)
     {
-        if (previous != null)
-            foreach (string root in roots)
-                InstallProbe(Path.Combine(root, "game"), current);
+        foreach (string root in roots)
+        {
+            if (previous != null) InstallProbe(Path.Combine(root, "game"), current);
+            File.WriteAllText(Path.Combine(root, "Duskers", "alias.txt"), VanillaAliases(root, true));
+        }
         Play("resume", 150);
     }
 }

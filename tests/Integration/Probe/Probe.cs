@@ -387,8 +387,8 @@ public sealed partial class Probe : BaseUnityPlugin
                 if (scenario == "save") PrepareUpgradeHistory();
                 new Harmony("test.coopplay.loading").PatchAll(typeof(Loading));
                 if (scenario == "ending") GameSaveFile.Save("COOP_VERIFY_PROFILE", 7351);
-                if (scenario == "aliases")
-                    File.AppendAllText(GameFileHelper.AliasFullPath(), "\nmoddedplayer" + index + "=status\nsharedcheck=time\n");
+                if (scenario == "resume")
+                    File.AppendAllText(GameFileHelper.AliasFullPath(), "\nnewsoloalias=time\nsavedcheck=info\n");
                 plugin = FindObjectOfType<CoopPlay.Plugin>();
                 Check(plugin != null && Simulation.Controller == "ayayrom.duskers.coopplay" && !Simulation.Faulted,
                     "CoopPlay simulation controller missing");

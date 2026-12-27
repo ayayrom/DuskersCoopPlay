@@ -77,6 +77,7 @@ namespace CoopPlay
             {
                 if (menu.Kind != MenuKind.Main) return;
                 if (leftMenu && !reloading) ReturnToMenu();
+                if (SessionProfile.Current == null) CampaignAliases.Load(mod);
                 var key = menu.Uses(KeyCode.F9) ? KeyCode.F10 : KeyCode.F9;
                 menu.Add(mod, "[" + key + "] Online Play", key, OpenLobby, "Host or join a co-op campaign");
             });

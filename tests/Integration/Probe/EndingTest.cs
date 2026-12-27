@@ -133,6 +133,17 @@ public sealed partial class Probe
                 }
                 if (!GlobalSettings.MissionStarted || !Terminal.Available) return;
                 Check(MissionLog.Briefing == null && !Authority.Replica, "Co-op story captured offline");
+                if (scenario == "offline")
+                {
+                    var lines = File.ReadAllLines(GameFileHelper.AliasFullPath());
+                    Check(lines.Contains("ga=navigate 1 $r; gather all") && lines.Contains("begin=status") &&
+                        lines.Count(line => line.StartsWith("begin=")) == 1 &&
+                        Aliases.Player.Count(a => a.CommandName == "vanillaplayer" + index) == 1,
+                        "Offline file or command cache missing imported aliases");
+                    int uses = Terminal.Uses("status");
+                    Ok(Terminal.Execute("checkstatus"));
+                    Check(Terminal.Uses("status") > uses, "Imported shortcut failed offline");
+                }
                 Focus(1);
                 Check(Terminal.Execute("stop 1").Status != ActionStatus.Cancelled, "Co-op intercepted a solo order");
                 var drone = World.FindDrone(1);
