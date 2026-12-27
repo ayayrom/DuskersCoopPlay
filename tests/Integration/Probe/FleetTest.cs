@@ -177,6 +177,33 @@ public sealed partial class Probe
         return true;
     }
 
+    static void CheckMountedScrap(LocalPlayer player)
+    {
+        var original = FleetOperations.State(player);
+        var drone = player.Drones.Find(member => member.NumberOfUpgradesInstalled() > 0);
+        var gear = drone.Upgrades.Find(item => item != null);
+        int value = ModificationsHelper.CalculateScrapValue(gear);
+        int count = Cargo.Count(InventoryTypeEnum.DroneUpgrade);
+        Ok(Cargo.Resize(count));
+        var full = FleetOperations.State(player);
+        using (var reader = new BinaryReader(new MemoryStream(full, false)))
+        {
+            ResourcesFrame.Read(reader);
+            FleetFrame.Read(reader);
+        }
+        var edit = new FleetEdit(FleetAction.Scrap, FleetOperations.Index(gear));
+        Check(FleetOperations.Apply(new[] { edit }, full) &&
+            !drone.Upgrades.Contains(gear) && Cargo.Count(InventoryTypeEnum.DroneUpgrade) == count &&
+            Cargo.Get(Supply.Scrap) == 8 + value, "Mounted scrap required a spare cargo slot");
+        using (var reader = new BinaryReader(new MemoryStream(original, false)))
+        {
+            var resources = ResourcesFrame.Read(reader);
+            FleetFrame.Read(reader).Restore(player);
+            resources.Apply(player);
+        }
+        Check(Protocol.Matches(original, FleetOperations.State(player)), "Mounted scrap fixture changed the fleet");
+    }
+
     void FleetTest()
     {
         Check(Session != null, "Session ended");
@@ -203,7 +230,9 @@ public sealed partial class Probe
                 };
                 if (Host)
                 {
+                    if (Maps.SelectedShip.IsQuarantined) Ok(Derelicts.Configure(Maps.SelectedShip, quarantined: false));
                     Ok(Cargo.Set(Supply.Scrap, 8));
+                    CheckMountedScrap(GlobalSettings.GameState.ThePlayer);
                     CheckFleetBytes(GlobalSettings.GameState.ThePlayer);
                     var before = FleetOperations.State(GlobalSettings.GameState.ThePlayer);
                     var buy = new FleetEdit(FleetAction.Craft, 0, 0, nameof(CraftGeneratorMod));
@@ -257,7 +286,13 @@ public sealed partial class Probe
                     FocusMods(ui, "QueuePanel", queue);
                     FleetFocus.RefreshMods(ui, false);
                     Check(queue.GetHighlightedItem() != null, "Another edit cleared the guest queue highlight");
-                    Check(queue.Execute() && Session.Editing, "Guest execution bypassed host");
+                    GameSaveFile.Save("HNT_DISABLE", false);
+                    GameSaveFile.Save("WS_FP_SCRAP", false);
+                    GameSaveFile.Save("MISSIONS", 0);
+                    Check(!queue.Execute() && Dialogs.Visible && !Session.Editing, "Guest skipped workshop confirmation");
+                    AccessTools.Method(typeof(DialogUI), "CloseDialogWithResult")
+                        .Invoke(DialogUI.Instance, new object[] { ModalWindowResult.Yes });
+                    Check(Session.Editing, "Confirmed guest execution bypassed host");
                 }
                 else Check(Session.RequestFleet(new FleetEdit(FleetAction.Craft, 0, 0, nameof(CraftGeneratorMod))),
                     "Purchase request");

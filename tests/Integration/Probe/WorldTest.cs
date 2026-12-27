@@ -53,6 +53,43 @@ public sealed partial class Probe
             "Repeated discovery permanently dimmed the corridor");
     }
 
+    void CheckRoomCommands()
+    {
+        var orders = new System.Collections.Generic.List<PilotInput>();
+        foreach (var prefix in new[] { "c", "cl", "cle", "clea", "clear" })
+        {
+            orders.Clear();
+            Check(OrderSyntax.Parse("flag " + prefix, Session, orders) == null && orders.Count == 1 &&
+                orders[0].Command == Order.Flag && orders[0].Target == -1, "Flag shortcut " + prefix);
+        }
+        bool docked = false, exterior = false;
+        foreach (var door in World.Doors)
+        {
+            if (!door.IsAirlock) continue;
+            var room = Array.Find(door.Rooms, r => !r.IsBoardingVessel);
+            if (room == null) continue;
+            int index = Array.FindIndex(World.Doors, candidate => candidate.Native == door.Native);
+            // Unexplored rooms have no command label yet. Give this parser
+            // fixture a unique label without revealing the room to either side.
+            string label = room.Native.LabelSimple;
+            try
+            {
+                room.Native.LabelSimple = "r999";
+                orders.Clear();
+                Check(OrderSyntax.Parse("close r999", Session, orders) == null &&
+                    orders.Exists(o => o.Command == Order.Close && o.Target == index), "Room cannot seal " + door.Label);
+                orders.Clear();
+                OrderSyntax.Parse("open r999", Session, orders);
+                Check(orders.Exists(o => o.Command == Order.Open && o.Target == index) == door.IsDocked,
+                    "Room opened the wrong airlock " + door.Label);
+                if (door.IsDocked) docked = true;
+                else exterior = true;
+            }
+            finally { room.Native.LabelSimple = label; }
+        }
+        Check(docked && exterior, "Missing docked or exterior airlock fixture");
+    }
+
     void WorldTest()
     {
         Check(Session != null, "Disconnected in world test");
@@ -81,6 +118,7 @@ public sealed partial class Probe
                     Authority.Set(inner.Corridor, "timeExpires", DateTime.MinValue);
                 }
                 if (!Together("known-door", inner.Label)) return;
+                CheckRoomCommands();
                 // Simulate a drone camera and room still active after switching to the map.
                 if (Host)
                 {

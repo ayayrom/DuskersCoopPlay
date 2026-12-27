@@ -164,7 +164,7 @@ namespace CoopPlay
             frame.ReadSignal(r);
             frame.savedSignal = r.ReadBoolean();
             frame.schematicFailed = r.ReadBoolean();
-            frame.capacity = r.Range(1, 256);
+            frame.capacity = r.Range(0, 256);
             frame.scrapLimit = r.Range(0);
             frame.droneId = r.Range(1);
             frame.shipId = r.Range(1);
@@ -257,6 +257,11 @@ namespace CoopPlay
                     player.Inventory.InsertItem(cargo[i].Create(), i);
                 player.Drones.Clear();
                 foreach (var member in crew) player.Drones.Add(member.Restore());
+                // DuskersAPI reloads the saved override during InitialRefresh.
+                // A previous fleet's limit must not replace the incoming one.
+                const string capacityKey = "DUSKERSAPI_CAPACITY";
+                if (UniverseSaveFile.Get(capacityKey, -1) != capacity)
+                    UniverseSaveFile.Save(capacityKey, capacity);
                 player.Inventory.InitialRefresh();
                 FleetFocus.RebindTrade();
             }

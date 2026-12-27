@@ -69,6 +69,90 @@ namespace CoopPlay
         static bool Fleet(int number) => number >= 1 && number <= PilotTable.Drones;
         static bool Slot(int number) => number >= 1 && number <= 4;
 
+        static string Reroute(string[] words, List<PilotInput> requests)
+        {
+            if (words.Length < 2 || words.Length > 34) return "Use reroute [inlet room] [rooms or status].";
+            int source = RoomIndex(words[1]);
+            if (source < 0) return "Unknown inlet room.";
+            var route = new List<int>();
+            var mode = Option.Default;
+            for (int i = 2; i < words.Length; i++)
+            {
+                var word = words[i];
+                if (word == "status" && words.Length == 3) break;
+                bool add = word.StartsWith("+"), remove = word.StartsWith("-");
+                var action = add ? Option.On : remove ? Option.Off : Option.Default;
+                if (route.Count > 0 && (mode == Option.Default) != (action == Option.Default))
+                    return "Use either a replacement grid or signed changes.";
+                mode = action;
+                int room = RoomIndex(add || remove ? word.Substring(1) : word);
+                if (room < 0 || room == source || route.Contains(room + 1) || route.Contains(-room - 1))
+                    return "Specify each destination room once.";
+                route.Add(remove ? -room - 1 : room + 1);
+            }
+            requests.Add(new PilotInput { Command = Order.Reroute, Target = source, Route = route.ToArray(),
+                Option = route.Count == 0 ? Option.List : mode == Option.Default ? Option.Default : Option.On });
+            return null;
+        }
+
+        static string Flag(string[] words, List<PilotInput> requests)
+        {
+            if (words.Length < 2) return "Specify rooms or clear.";
+            if (words.Length == 2 && "clear".StartsWith(words[1], StringComparison.Ordinal))
+            {
+                requests.Add(new PilotInput { Command = Order.Flag, Target = -1 });
+                return null;
+            }
+            for (int i = 1; i < words.Length; i++)
+            {
+                int room = RoomIndex(words[i]);
+                if (room < 0 || requests.Exists(p => p.Target == room)) return "Unknown or repeated room.";
+                requests.Add(new PilotInput { Command = Order.Flag, Target = room });
+            }
+            return null;
+        }
+
+        static string Doors(Order order, string[] words, int firstDoor, List<PilotInput> requests)
+        {
+            if (words.Length <= firstDoor) return "Specify a door or airlock.";
+            bool confirm = words[words.Length - 1] == "confirm";
+            bool group = order == Order.Open || order == Order.Close;
+            if (words.Length == 2 && words[1] == "all" && group)
+            {
+                requests.Add(new PilotInput { Command = order, Option = Option.All });
+                return null;
+            }
+            if (confirm && order == Order.Toggle) order = Order.Open;
+            if (confirm && (words.Length != firstDoor + 2 || order != Order.Open)) return "Confirm one door at a time.";
+            for (int i = firstDoor; i < words.Length - (confirm ? 1 : 0); i++)
+            {
+                var room = World.FindRoom(words[i]);
+                if (room != null && group && !confirm)
+                {
+                    foreach (var adjacent in room.Doors)
+                    {
+                        // Room commands include the docked airlock. Closing also
+                        // seals exterior airlocks, while opening must never vent.
+                        if (order == Order.Open && adjacent.ExposesVacuum) continue;
+                        int index = DoorIndex(adjacent);
+                        if (index >= 0 && !requests.Exists(v => v.Target == index))
+                            requests.Add(new PilotInput { Command = order, Target = index });
+                    }
+                    continue;
+                }
+                var door = World.FindDoor(words[i]);
+                if (door == null || order == Order.Dock && (!door.IsAirlock || words.Length != 2)) return "Invalid door.";
+                int id = DoorIndex(door);
+                if (id < 0 || requests.Exists(v => v.Target == id)) return "Unknown or repeated door.";
+                if ((order == Order.Open || order == Order.Toggle && door.State != DoorState.Open) &&
+                    door.ExposesVacuum && !confirm)
+                    return "Vacuum risk. To confirm, type open " + door.Label + " confirm";
+                requests.Add(new PilotInput { Command = order, Target = id,
+                    Option = confirm ? Option.Confirm : Option.Default });
+            }
+            return requests.Count > 0 ? null : "No eligible doors.";
+        }
+
         public static string Parse(string text, Session session, List<PilotInput> requests)
         {
             var words = (text ?? "").Trim().ToLowerInvariant().Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
@@ -98,81 +182,10 @@ namespace CoopPlay
                 order = Order.Toggle;
                 firstDoor = 0;
             }
-            if (order == Order.Reroute)
-            {
-                if (words.Length < 2 || words.Length > 34) return "Use reroute [inlet room] [rooms or status].";
-                int source = RoomIndex(words[1]);
-                if (source < 0) return "Unknown inlet room.";
-                var route = new List<int>();
-                var mode = Option.Default;
-                for (int i = 2; i < words.Length; i++)
-                {
-                    var word = words[i];
-                    if (word == "status" && words.Length == 3) break;
-                    bool add = word.StartsWith("+"), remove = word.StartsWith("-");
-                    var action = add ? Option.On : remove ? Option.Off : Option.Default;
-                    if (route.Count > 0 && (mode == Option.Default) != (action == Option.Default))
-                        return "Use either a replacement grid or signed changes.";
-                    mode = action;
-                    int room = RoomIndex(add || remove ? word.Substring(1) : word);
-                    if (room < 0 || room == source || route.Contains(room + 1) || route.Contains(-room - 1))
-                        return "Specify each destination room once.";
-                    route.Add(remove ? -room - 1 : room + 1);
-                }
-                requests.Add(new PilotInput { Command = order, Target = source, Route = route.ToArray(),
-                    Option = route.Count == 0 ? Option.List : mode == Option.Default ? Option.Default : Option.On });
-                return null;
-            }
-            if (order == Order.Flag)
-            {
-                if (words.Length < 2) return "Specify rooms or clear.";
-                for (int i = 1; i < words.Length; i++)
-                {
-                    int room = words[i] == "clear" && words.Length == 2 ? -1 : RoomIndex(words[i]);
-                    if (room < 0 && words[i] != "clear" || words[i] == "clear" && words.Length != 2 ||
-                        requests.Exists(p => p.Target == room)) return "Unknown or repeated room.";
-                    requests.Add(new PilotInput { Command = order, Target = room });
-                }
-                return null;
-            }
+            if (order == Order.Reroute) return Reroute(words, requests);
+            if (order == Order.Flag) return Flag(words, requests);
             if (order == Order.Open || order == Order.Close || order == Order.Toggle || order == Order.Dock)
-            {
-                if (words.Length <= firstDoor) return "Specify a door or airlock.";
-                bool confirm = words[words.Length - 1] == "confirm";
-                bool group = order == Order.Open || order == Order.Close;
-                if (words.Length == 2 && words[1] == "all" && group)
-                {
-                    requests.Add(new PilotInput { Command = order, Option = Option.All });
-                    return null;
-                }
-                if (confirm && order == Order.Toggle) order = Order.Open;
-                if (confirm && (words.Length != firstDoor + 2 || order != Order.Open)) return "Confirm one door at a time.";
-                for (int i = firstDoor; i < words.Length - (confirm ? 1 : 0); i++)
-                {
-                    var room = World.FindRoom(words[i]);
-                    if (room != null && group && !confirm)
-                    {
-                        foreach (var adjacent in room.Doors)
-                        {
-                            if (adjacent.IsAirlock || order == Order.Open && adjacent.ExposesVacuum) continue;
-                            int index = DoorIndex(adjacent);
-                            if (index >= 0 && !requests.Exists(v => v.Target == index))
-                                requests.Add(new PilotInput { Command = order, Target = index });
-                        }
-                        continue;
-                    }
-                    var door = World.FindDoor(words[i]);
-                    if (door == null || order == Order.Dock && (!door.IsAirlock || words.Length != 2)) return "Invalid door.";
-                    int id = DoorIndex(door);
-                    if (id < 0 || requests.Exists(v => v.Target == id)) return "Unknown or repeated door.";
-                    if ((order == Order.Open || order == Order.Toggle && door.State != DoorState.Open) &&
-                        door.ExposesVacuum && !confirm)
-                        return "Vacuum risk. To confirm, type open " + door.Label + " confirm";
-                    requests.Add(new PilotInput { Command = order, Target = id,
-                        Option = confirm ? Option.Confirm : Option.Default });
-                }
-                return requests.Count > 0 ? null : "No eligible doors.";
-            }
+                return Doors(order, words, firstDoor, requests);
 
             if (order == Order.Swap && words.Length != 5) return SwapOrders.Parse(words, requests);
             if (order == Order.Interface && words.Length >= 2 && words[1] == "list" &&

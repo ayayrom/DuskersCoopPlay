@@ -15,6 +15,8 @@ When a drone touches a wall, everyone sees the same explored segments in the sch
 
 On the map, press F to follow the host or stop following. Closing a configuration window opened by Follow Host returns you to independent browsing.
 
+Use DuskersAPI 2.1.1 or newer on every PC for the game's workshop warnings. The guest confirms the queue before it reaches the host. You can scrap a mounted upgrade even when cargo is full.
+
 When browsing independently, you can preview a scanned system without moving the crew's ship. The numbers on a guest's preview are provisional until the host opens that system.
 
 The host names constellations and records Super-Predator scans. Guests can browse systems independently without advancing the objective. Constellation names and their member galaxies survive a gate jump and a change of host.
@@ -51,8 +53,8 @@ The world probe checks command routing on both players against all 38 groups in 
 |---|---|---|
 | say | Session chat, plain text before alias expansion | Four-player message with a command separator |
 | help, clear, alias, info, status, time, degauss | Local display, alias editor and diagnostics | Private output checks |
-| a, d, toggle, open/close all, open/close r[x], open, close, openall, closeall | The host toggles each label in `d2 d3 d4` using its current state. Room lists such as `close r2 r3` count a shared door once. | World mixed door states and room routing, Terminal door and airlock |
-| flag | Shared room list or clear | Systems |
+| a, d, toggle, open/close all, open/close r[x], open, close, openall, closeall | The host toggles each label in `d2 d3 d4` using its current state. Room lists such as `close r2 r3` count a shared door once. Closing a room seals its airlocks. Opening a room can open the docked airlock and skips doors exposed to vacuum. | World mixed door states and room routing, Terminal door and airlock |
+| flag | Shared room list or `flag clear`. Short forms from `flag c` through `flag clea` also clear all flags. | Systems, World |
 | navigate, nav, stop | Specify a room, door, home or another drone. `navigate 1 2 3` sends 1 and 2 to drone 3. In drone view, `navigate 2` calls 2 to the selected drone. | Terminal interrupted sequence, Aliases `begin`, `end`, abbreviated rendezvous and round trip |
 | dock | Shared airlock | Security redock |
 | generator, gather, pickup | Shared drone number, power on/off, gather list/all, pickup all | Terminal power and gathering, World fuel followed by scrap and a queued cargo list, Abilities pickup |

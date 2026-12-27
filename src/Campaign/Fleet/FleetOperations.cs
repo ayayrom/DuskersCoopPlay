@@ -101,10 +101,9 @@ namespace CoopPlay
                     if (edit.Target < 1 || edit.Target > 7) return false;
                     items[i] = Drone(edit.Target);
                 }
-                else if (edit.Target < targets.Count) items[i] = targets[edit.Target];
+                else if (edit.Target >= 0 && edit.Target < targets.Count) items[i] = targets[edit.Target];
                 if (items[i] == null && edit.Action != FleetAction.Craft) return false;
-                if (edits.Length > 1 && edit.Action != FleetAction.Modify &&
-                    edit.Action != FleetAction.Craft && edit.Action != FleetAction.Scrap) return false;
+                if (edits.Length > 1 && !FleetWorkshop.Accepts(edit.Action)) return false;
             }
 
             bool committed = false;
@@ -169,66 +168,8 @@ namespace CoopPlay
                     return target is BaseShipUpgrade device && ShipSystems.Install(device).Succeeded;
                 case FleetAction.StoreShip:
                     return target is BaseShipUpgrade system && ShipSystems.Store(system).Succeeded;
-                case FleetAction.Scrap:
-                    return Scrap(target);
-                case FleetAction.Craft:
-                    if (edit.Target != 0) return false;
-                    if (edit.Detail == nameof(CraftGeneratorMod)) return Craft(new CraftGeneratorMod(), DroneUpgradeType.Generator);
-                    if (edit.Detail == nameof(CraftGathererMod)) return Craft(new CraftGathererMod(), DroneUpgradeType.Gatherer);
-                    if (edit.Detail == nameof(CraftTowMod)) return Craft(new CraftTowMod(), DroneUpgradeType.Tow);
-                    return false;
-                case FleetAction.Modify:
-                    var type = edit.Detail == nameof(RepairShipSlotMod) && target == Player.MyShip ?
-                        typeof(SlotInfo) : target.GetType();
-                    foreach (var template in ModificationsHelper.GetModificationsForType(type))
-                    {
-                        if (template.GetType().Name != edit.Detail) continue;
-                        var mod = template.CopyModification();
-                        mod.SetTarget(target);
-                        if (!mod.CanApplyModToTarget() || !Pay(mod)) return false;
-                        mod.ApplyModToTarget();
-                        return true;
-                    }
-                    return false;
-                default: return false;
+                default: return FleetWorkshop.Execute(edit, target);
             }
-        }
-
-        static bool Pay(IModification mod) => mod.ScrapCost <= 0 && Cargo.Add(Supply.Scrap, mod.ScrapCost).Succeeded;
-
-        static bool Craft(IModification mod, DroneUpgradeType type) =>
-            Cargo.Count(InventoryTypeEnum.DroneUpgrade) < Cargo.Capacity && Pay(mod) &&
-            DroneAbilities.Grant(type, out _).Succeeded;
-
-        static bool Scrap(object target)
-        {
-            if (!(target is IInventoryItem item)) return false;
-            int value = ModificationsHelper.CalculateScrapValue(item);
-            if (value <= 0) return false;
-            if (target is NonVisualDrone drone)
-            {
-                if (!Player.Drones.Exists(d => d != drone && !d.IsDead && d.CurrentHitPoints > 0) ||
-                    Cargo.Count(InventoryTypeEnum.DroneUpgrade) + drone.NumberOfUpgradesInstalled() > Cargo.Capacity)
-                    return false;
-                foreach (var upgrade in drone.Upgrades)
-                    if (upgrade != null && !Player.AddToInventory(upgrade)) return false;
-                drone.RemoveAllUpgrades();
-                Player.Drones.Remove(drone);
-                UniverseSaveFile.ClearGroup(drone.GroupKey);
-            }
-            else
-            {
-                if (!(target is BaseUpgrade) || target is BaseShipUpgrade ship && ship.IsPermanentUpgrade) return false;
-                if (!Player.Inventory.Items.Contains(item))
-                {
-                    var store = target is BaseShipUpgrade ? FleetAction.StoreShip : FleetAction.Store;
-                    if (!Execute(new FleetEdit(store, 0), target)) return false;
-                }
-                if (!Cargo.Discard(item).Succeeded) return false;
-                UniverseSaveFile.ClearGroup(item.GroupKey);
-            }
-            int space = Math.Max(0, Cargo.Limit(Supply.Scrap) - Cargo.Get(Supply.Scrap));
-            return Cargo.Add(Supply.Scrap, Math.Min(value, space)).Succeeded;
         }
     }
 }
