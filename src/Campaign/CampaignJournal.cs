@@ -24,7 +24,7 @@ namespace CoopPlay
         static readonly List<Page> inherited = new List<Page>();
         static string displayCache;
         static int archived, latestPage;
-        static List<Page> recent;
+        static byte[] recent;
         static readonly ShipInfestationType[] threats = {
             ShipInfestationType.PatrolBot, ShipInfestationType.Brute, ShipInfestationType.Swarm, ShipInfestationType.Slime
         };
@@ -270,10 +270,16 @@ namespace CoopPlay
             if (latest <= archived) { w.Size(0, 2048); return; }
             if (recent == null || latest != latestPage)
             {
-                latestPage = latest;
-                recent = Pages().FindAll(p => p.Number > archived);
+                // The same immutable pages can appear in every mission update.
+                using (var buffer = new MemoryStream())
+                using (var pages = new BinaryWriter(buffer))
+                {
+                    WritePages(pages, Pages().FindAll(p => p.Number > archived));
+                    recent = buffer.ToArray();
+                    latestPage = latest;
+                }
             }
-            WritePages(w, recent);
+            w.Write(recent);
         }
 
         internal static CampaignJournal ReadMission(BinaryReader r)

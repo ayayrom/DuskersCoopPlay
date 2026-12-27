@@ -31,30 +31,35 @@ namespace CoopPlay
             using (var stream = new MemoryStream())
             using (var w = new BinaryWriter(stream))
             {
-                var ship = player.MyShip;
-                w.Write(ship.InternalId);
-                w.Text(ship.Name);
-                ShipHull.Write(w, ship);
-                MapManifest.WriteThreats(w, ship);
-                WriteSignal(w, ship);
-                w.Write(HasSavedSignal);
-                w.Write(SchematicFailed(ship));
-                w.Write(player.Inventory.MaxInventorySpace);
-                w.Write(MapManifest.ScrapLimit(ship));
-                w.Write(UniverseSaveFile.Get("LAST_DU_ID", 1));
-                w.Write(UniverseSaveFile.Get("LAST_SU_ID", 1));
-                WriteLoadout(w, ship);
-                // Legacy universe files also hold mounts for earlier hulls.
-                // The live loadout above only describes the current ship.
-                StoredMount.Write(w, UniverseSaveFile.Instance, ship.GroupKey);
-                var inventory = player.Inventory.Items;
-                w.Size(inventory.Count, 256);
-                for (int i = 0; i < inventory.Count; i++)
-                    EquipmentState.Write(w, (BaseUpgrade)inventory[i], i);
-                w.Size(player.Drones.Count, 7);
-                foreach (var drone in player.Drones) CrewMember.Write(w, drone);
+                Write(w, player);
                 return stream.ToArray();
             }
+        }
+
+        internal static void Write(BinaryWriter w, LocalPlayer player)
+        {
+            var ship = player.MyShip;
+            w.Write(ship.InternalId);
+            w.Text(ship.Name);
+            ShipHull.Write(w, ship);
+            MapManifest.WriteThreats(w, ship);
+            WriteSignal(w, ship);
+            w.Write(HasSavedSignal);
+            w.Write(SchematicFailed(ship));
+            w.Write(player.Inventory.MaxInventorySpace);
+            w.Write(MapManifest.ScrapLimit(ship));
+            w.Write(UniverseSaveFile.Get("LAST_DU_ID", 1));
+            w.Write(UniverseSaveFile.Get("LAST_SU_ID", 1));
+            WriteLoadout(w, ship);
+            // Legacy universe files also hold mounts for earlier hulls.
+            // The live loadout above only describes the current ship.
+            StoredMount.Write(w, UniverseSaveFile.Instance, ship.GroupKey);
+            var inventory = player.Inventory.Items;
+            w.Size(inventory.Count, 256);
+            for (int i = 0; i < inventory.Count; i++)
+                EquipmentState.Write(w, (BaseUpgrade)inventory[i], i);
+            w.Size(player.Drones.Count, 7);
+            foreach (var drone in player.Drones) CrewMember.Write(w, drone);
         }
 
         internal static void WriteLoadout(BinaryWriter w, DungeonInfo ship)

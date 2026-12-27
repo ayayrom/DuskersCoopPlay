@@ -75,8 +75,8 @@ namespace CoopPlay
                 int id = item.Key.Number;
                 w.Write(id);
                 w.Write((int)item.Kind);
-                w.Write(e.CurrentRoom == null ? -1 : Array.IndexOf(dungeon.rooms, e.CurrentRoom));
-                w.Write(e.CurrentCorridor == null ? -1 : Array.IndexOf(dungeon.corridors, e.CurrentCorridor));
+                w.Write(e.CurrentRoom == null ? -1 : FrameIndex<Room>.Find(dungeon.rooms, e.CurrentRoom));
+                w.Write(e.CurrentCorridor == null ? -1 : FrameIndex<Corridor>.Find(dungeon.corridors, e.CurrentCorridor));
                 var pos = e.transform.position;
                 w.Write(pos.x);
                 w.Write(pos.y);

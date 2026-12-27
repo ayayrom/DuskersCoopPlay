@@ -54,6 +54,8 @@ namespace CoopPlay
         readonly MemoryStream delta = new MemoryStream();
         readonly BinaryWriter deltaWriter;
         readonly Peer.PacketHandler handlePacket;
+        readonly Action<Peer, BinaryWriter, byte[]> publishFrame;
+        readonly Action<BinaryWriter> writeInput;
         byte[] roster, lastWorld;
         byte[] key, snapshot;
         float nextWrite, retryUntil, retryAt;
@@ -127,6 +129,8 @@ namespace CoopPlay
             worldWriter = new BinaryWriter(worldBuffer);
             deltaWriter = new BinaryWriter(delta);
             handlePacket = HandlePacket;
+            publishFrame = Publish;
+            writeInput = WriteInput;
             Hosting = host;
             sampledAt = now;
             this.transport = transport;
@@ -766,6 +770,23 @@ namespace CoopPlay
             }
         }
 
+        void WriteInput(BinaryWriter w)
+        {
+            LocalInput.Write(w);
+            w.Write(Generation);
+            w.Write(TickNumber);
+            w.Write(appliedTick);
+            w.Write(lastEvent);
+            w.Write(ready);
+            w.Write(requested);
+            w.Write(Checkpoint);
+            w.Write(recoveryVersion);
+            w.Write(echo);
+            w.Write(sending != null);
+            if (sending != null) { w.Text(sending); sending = null; }
+            WriteEdit(w);
+        }
+
         public void Tick(float now, Func<PilotInput> controls, Action<BinaryWriter> publish, Action<BinaryReader> receive)
         {
             clock = now;
@@ -857,28 +878,13 @@ namespace CoopPlay
                 if (Hosting)
                 {
                     if (p.Name == null) continue;
-                    p.Write(Started ? Packet.World : Packet.Lobby, w => Publish(p, w, world));
+                    p.WriteFrame(Started ? Packet.World : Packet.Lobby, publishFrame, world);
                 }
                 else
                 {
                     if (!Joined || !p.Welcomed) continue;
-                    var input = Capture(controls);
-                    p.Write(Packet.Input, w =>
-                    {
-                        input.Write(w);
-                        w.Write(Generation);
-                        w.Write(TickNumber);
-                        w.Write(appliedTick);
-                        w.Write(lastEvent);
-                        w.Write(ready);
-                        w.Write(requested);
-                        w.Write(Checkpoint);
-                        w.Write(recoveryVersion);
-                        w.Write(echo);
-                        w.Write(sending != null);
-                        if (sending != null) { w.Text(sending); sending = null; }
-                        WriteEdit(w);
-                    });
+                    Capture(controls);
+                    p.Write(Packet.Input, writeInput);
                     requested = false;
                 }
                 try { p.Flush(); }

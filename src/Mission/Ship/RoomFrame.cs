@@ -82,7 +82,7 @@ namespace CoopPlay
             w.Text(d.LabelSimple);
             w.Write((int)bits);
             SensorFrame.Write(w, room);
-            w.Write(d.openAirlock == null ? -1 : Array.IndexOf(DungeonManager.Instance.corridors, d.openAirlock));
+            w.Write(d.openAirlock == null ? -1 : FrameIndex<Corridor>.Find(DungeonManager.Instance.corridors, d.openAirlock));
             w.Write(source(d));
             w.Write(d.isFlagged);
             w.Write(falseAlarm(d));

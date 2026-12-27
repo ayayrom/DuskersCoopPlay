@@ -49,18 +49,32 @@ namespace CoopPlay
 
         static int ScrapIndex(LootItem[] loot, LootItem item)
         {
-            int index = loot == null ? -1 : Array.IndexOf(loot, item);
+            int index = loot == null ? -1 : FrameIndex<LootItem>.Find(loot, item);
             if (index >= 0 && item != null && (item.roomLocation != null || item.collected)) return index;
             return -1 - (ReferenceEquals(item, null) ? 1 : Provenance(item));
         }
 
-        static IEnumerable<Drone> Carriers()
+        static int WriteGatherers(BinaryWriter w, List<Drone> drones, List<Drone> skip, LootItem[] loot)
         {
-            var active = DroneManager.Instance.dronesList;
-            foreach (var drone in active) if (drone != null) yield return drone;
-            var stored = CollectorFrame.Current?.collectedFleetDrones;
-            if (stored != null)
-                foreach (var drone in stored) if (drone != null && !active.Contains(drone)) yield return drone;
+            if (drones == null) return 0;
+            int count = 0;
+            foreach (var drone in drones)
+            {
+                if (drone == null || skip?.Contains(drone) == true) continue;
+                for (int i = 0; i < drone.Upgrades.Count; i++)
+                {
+                    if (!(drone.Upgrades[i] is GathererUpgrade gatherer)) continue;
+                    count++;
+                    w.Write(drone.DroneNumber);
+                    w.Write(i);
+                    w.Write(gatherer.propulsionFuel);
+                    w.Write(gatherer.jumpFuel);
+                    var items = gatherer.LootItems;
+                    w.Size(items.Count, 4096);
+                    foreach (var item in items) w.Write(ScrapIndex(loot, item));
+                }
+            }
+            return count;
         }
 
         public static void Write(BinaryWriter w)
@@ -72,7 +86,7 @@ namespace CoopPlay
                 foreach (var item in loot)
                 {
                     int room = item == null ? -1 : item.roomLocation != null ?
-                        Array.IndexOf(dungeon.rooms, item.roomLocation) :
+                        FrameIndex<Room>.Find(dungeon.rooms, item.roomLocation) :
                         item.collected || item.gameObject.activeInHierarchy ? Detached : -1;
                     w.Write(room);
                     if (room == -1) continue;
@@ -83,28 +97,17 @@ namespace CoopPlay
                     w.Write(item.FromSentry);
                     Discovery.Write(w, item.Found, item.WasScanned);
                 }
-            var manifest = new List<Gatherer>();
-            foreach (var drone in Carriers())
-            {
-                for (int i = 0; i < drone.Upgrades.Count; i++)
-                {
-                    if (!(drone.Upgrades[i] is GathererUpgrade gatherer)) continue;
-                    manifest.Add(new Gatherer {
-                        Drone = drone.DroneNumber, Slot = i, Propulsion = gatherer.propulsionFuel, Jump = gatherer.jumpFuel,
-                        Scrap = gatherer.LootItems.ConvertAll(item => ScrapIndex(loot, item)).ToArray()
-                    });
-                }
-            }
-            w.Size(manifest.Count, 64);
-            foreach (var item in manifest)
-            {
-                w.Write(item.Drone);
-                w.Write(item.Slot);
-                w.Write(item.Propulsion);
-                w.Write(item.Jump);
-                w.Size(item.Scrap.Length, 4096);
-                foreach (int index in item.Scrap) w.Write(index);
-            }
+            // Stream the manifest in roster order, then fill in its count.
+            var stream = w.BaseStream;
+            long countAt = stream.Position;
+            w.Size(0, 64);
+            var active = DroneManager.Instance.dronesList;
+            int count = WriteGatherers(w, active, null, loot);
+            count += WriteGatherers(w, CollectorFrame.Current?.collectedFleetDrones, active, loot);
+            long end = stream.Position;
+            stream.Position = countAt;
+            w.Size(count, 64);
+            stream.Position = end;
         }
 
         public static SalvageFrame Read(BinaryReader r)

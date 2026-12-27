@@ -75,13 +75,18 @@ namespace CoopPlay
 
         public static byte[] State(LocalPlayer player)
         {
-            using (var bytes = new MemoryStream())
-            using (var writer = new BinaryWriter(bytes))
-            {
-                ResourcesFrame.Write(writer, player);
-                writer.Write(FleetFrame.Capture(player));
-                return bytes.ToArray();
-            }
+            using (var writer = new BinaryWriter(new MemoryStream()))
+                return State(player, writer, null, out _);
+        }
+
+        internal static byte[] State(LocalPlayer player, BinaryWriter writer, byte[] previous, out int fleetOffset)
+        {
+            var buffer = (MemoryStream)writer.BaseStream;
+            buffer.SetLength(0);
+            ResourcesFrame.Write(writer, player);
+            fleetOffset = (int)buffer.Position;
+            FleetFrame.Write(writer, player);
+            return Session.Freeze(buffer, previous);
         }
 
         public static bool Apply(FleetEdit[] edits, byte[] before)

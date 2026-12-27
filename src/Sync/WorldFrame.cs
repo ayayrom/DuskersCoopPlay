@@ -36,6 +36,15 @@ namespace CoopPlay
         const CheckpointParts Runtime = CheckpointParts.Mods | CheckpointParts.Timers |
             CheckpointParts.Events | CheckpointParts.Random | CheckpointParts.Projectiles;
         const CheckpointParts Recovery = Runtime | CheckpointParts.Routes;
+        // Bind once so the same plugin can still run on older API installations.
+        delegate int CaptureWriter(BinaryWriter writer, CheckpointParts parts);
+        static readonly CaptureWriter captureTo = FindWriter();
+
+        static CaptureWriter FindWriter()
+        {
+            var method = typeof(MissionCheckpoint).GetMethod("CaptureTo", new[] { typeof(BinaryWriter), typeof(CheckpointParts) });
+            return method == null ? null : (CaptureWriter)Delegate.CreateDelegate(typeof(CaptureWriter), method);
+        }
         internal MissionCheckpoint Continuation;
         string appliedMission;
 
@@ -112,6 +121,10 @@ namespace CoopPlay
                 w.Write(restoring);
                 if (restoring) return;
             }
+            var dungeon = DungeonManager.Instance;
+            FrameIndex<Room>.Refresh(dungeon.rooms);
+            FrameIndex<Corridor>.Refresh(dungeon.corridors);
+            FrameIndex<LootItem>.Refresh(dungeon.LootItems);
             var manager = DroneManager.Instance;
             var pending = CollectorFrame.Pending;
             int count = 0;
@@ -148,6 +161,22 @@ namespace CoopPlay
             DeviceFrame.WriteAll(w);
             w.Write(EnemyManager.Instance != null && EnemyManager.Instance.DidEverHurtEnemy);
             EnemyFrame.WriteAll(w);
+            WriteContinuation(w);
+        }
+
+        static void WriteContinuation(BinaryWriter w)
+        {
+            if (captureTo != null && w.BaseStream is MemoryStream stream && stream.Position == stream.Length)
+            {
+                long start = stream.Position;
+                w.Write(0);
+                int length = captureTo(w, Recovery);
+                if (length > Protocol.MaxWorld) throw new InvalidDataException("Mission continuation is too large.");
+                stream.Position = start;
+                w.Write(length);
+                stream.Position = stream.Length;
+                return;
+            }
             var state = MissionCheckpoint.Capture(Recovery).ToBytes();
             if (state.Length > Protocol.MaxWorld) throw new InvalidDataException("Mission continuation is too large.");
             w.Write(state.Length);

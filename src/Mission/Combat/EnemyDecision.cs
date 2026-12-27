@@ -147,7 +147,7 @@ namespace CoopPlay
             w.Write(brain.LureDoorChewTimer);
             w.Write(brain.LastChewedDoorTimer);
             w.Write(CombatSync.Id(brain.LastChewedDoor));
-            w.Write(Array.IndexOf(DungeonManager.Instance.rooms, brain.LastChewedDoorInRoom));
+            w.Write(FrameIndex<Room>.Find(DungeonManager.Instance.rooms, brain.LastChewedDoorInRoom));
             w.Write(CombatSync.Id(brain.CollisionTarget));
             w.Write(brain.CollisionMemoryTimer);
             w.Write(brain.IgnoreCombatWhileNavigating);
@@ -157,7 +157,7 @@ namespace CoopPlay
             if (active.StateId == "NavigatePath" || active.StateId == "CombatNavigate")
             {
                 var end = active is StateNavigatePath ? (Waypoint)waypoint.GetValue(active) : null;
-                w.Write(end == null ? -1 : Array.IndexOf(DungeonManager.Instance.rooms, end.Room));
+                w.Write(end == null ? -1 : FrameIndex<Room>.Find(DungeonManager.Instance.rooms, end.Room));
                 w.Write(active is StateNavigatePath && previous.GetValue(active) is StateFlee);
                 w.Write(active is StateNavigatePath && (bool)rotating.GetValue(active));
                 var nodes = active is StateNavigatePath ? (List<Waypoint>)route.GetValue(active) : null;

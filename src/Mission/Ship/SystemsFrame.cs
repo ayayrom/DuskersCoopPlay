@@ -74,12 +74,12 @@ namespace CoopPlay
                     var list = (List<Drone>)passengers.GetValue(item);
                     w.Size(list.Count, 128);
                     foreach (var drone in list) w.Write(drone == null ? 0 : drone.DroneNumber);
-                    w.Write(Array.IndexOf(DungeonManager.Instance.rooms, (Room)destination.GetValue(item)));
+                    w.Write(FrameIndex<Room>.Find(DungeonManager.Instance.rooms, (Room)destination.GetValue(item)));
                 }
                 if (item is RemotePowerShipUpgrade)
                 {
                     var source = (DungeonPowerInlet)last.GetValue(item);
-                    w.Write(source == null ? -1 : Array.IndexOf(DungeonManager.Instance.rooms, source.roomLocation));
+                    w.Write(source == null ? -1 : FrameIndex<Room>.Find(DungeonManager.Instance.rooms, source.roomLocation));
                 }
             }
         }

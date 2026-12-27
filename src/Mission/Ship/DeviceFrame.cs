@@ -104,7 +104,7 @@ namespace CoopPlay
                         w.Write(inlet.powered);
                         GeneratorSound.Write(w, inlet);
                         w.Size(inlet.rooms.Count, 256);
-                        foreach (var connected in inlet.rooms) w.Write(Array.IndexOf(rooms, connected));
+                        foreach (var connected in inlet.rooms) w.Write(FrameIndex<Room>.Find(rooms, connected));
                     }
                     if (item is FuelAccess pump)
                     {

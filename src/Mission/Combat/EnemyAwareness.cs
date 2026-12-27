@@ -64,8 +64,8 @@ namespace CoopPlay
                 w.Write(memory.Position.x);
                 w.Write(memory.Position.y);
                 w.Write(memory.Position.z);
-                w.Write(Array.IndexOf(rooms, memory.CurrentRoom));
-                w.Write(Array.IndexOf(DungeonManager.Instance.corridors, memory.CurrentCorridor));
+                w.Write(FrameIndex<Room>.Find(rooms, memory.CurrentRoom));
+                w.Write(FrameIndex<Corridor>.Find(DungeonManager.Instance.corridors, memory.CurrentCorridor));
             }
             if (state is StateCurious)
             {
@@ -80,13 +80,13 @@ namespace CoopPlay
             WritePoint(w, bot.CurrentDestination);
             w.Write(bot.ContinuePathRetryCount);
             w.Write((bool)scanned.GetValue(scan));
-            w.Write(Array.IndexOf(rooms, (Room)last.GetValue(scan)));
+            w.Write(FrameIndex<Room>.Find(rooms, (Room)last.GetValue(scan)));
             w.Write(CombatSync.Id(opened.GetValue(scan)));
             var history = (Dictionary<Room, float>)visited.GetValue(scan);
             w.Size(history.Count, 256);
             foreach (var item in history)
             {
-                w.Write(Array.IndexOf(rooms, item.Key));
+                w.Write(FrameIndex<Room>.Find(rooms, item.Key));
                 w.Write(Time.time - item.Value);
             }
         }

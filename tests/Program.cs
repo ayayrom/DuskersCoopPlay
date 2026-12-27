@@ -21,6 +21,12 @@ static int FreePort()
     return ((IPEndPoint)socket.LocalEndpoint).Port;
 }
 
+if (args is ["--benchmark"])
+{
+    FrameIndexBenchmark.Run();
+    return;
+}
+
 if (args is ["--eos-check", var package])
 {
     EosPreflight.Run(Path.GetFullPath(package), packaged: true);
@@ -29,14 +35,37 @@ if (args is ["--eos-check", var package])
 }
 
 const string ip = "127.0.0.1";
+{
+    var a = new object();
+    var b = new object();
+    var values = new[] { a, null, b, a };
+    void VerifySlots()
+    {
+        FrameIndex<object>.Refresh(values);
+        foreach (var item in new[] { a, b, null, new object() })
+            Check(FrameIndex<object>.Find(values, item) == Array.IndexOf(values, item), "Frame index changed a native slot");
+    }
+    VerifySlots();
+    values[0] = b;
+    VerifySlots();
+    values = new[] { a, b };
+    VerifySlots();
+    FrameIndex<object>.Refresh(null);
+    Check(FrameIndex<object>.Find(values, b) == 1, "Standalone frame writer requires an index");
+}
 using (var link = new PartialLink())
 using (var peer = new Peer(link, 0))
 {
     byte[] payload = new byte[4096];
     new Random(7).NextBytes(payload);
-    peer.Write(Packet.World, w => w.Write(payload));
+    peer.WriteFrame(Packet.World, (target, w, world) =>
+    {
+        Check(target == peer && world == payload, "Wrong world or recipient");
+        w.Write(world);
+    }, payload);
     peer.Flush();
     Check(peer.Busy, "Partial send completed too early");
+    Reject<InvalidOperationException>(() => peer.WriteFrame(Packet.World, (_, w, world) => w.Write(world), payload));
     Reject<InvalidOperationException>(() => peer.Write(Packet.Input, w => w.Write(1)));
     while (peer.Busy) peer.Flush();
     peer.Write(Packet.Input, w => w.Write((byte)42));

@@ -58,6 +58,25 @@ public sealed partial class Probe
 
     static IDrone Member(int n) => Array.Find(Fleet.Members, d => d.DroneNumber == n);
 
+    static void CheckFleetBytes(LocalPlayer player)
+    {
+        using (var buffer = new MemoryStream())
+        using (var w = new BinaryWriter(buffer))
+        {
+            var state = FleetOperations.State(player, w, null, out int offset);
+            Check(state == FleetOperations.State(player, w, state, out _), "Unchanged fleet was copied");
+            var mods = Multiplayer.CaptureState();
+            var history = new byte[] { 0, 0, 0, 0, 19, 24 };
+            var snapshot = CampaignSnapshot.Capture(state, offset, mods, history);
+            buffer.SetLength(0);
+            w.Write(FleetFrame.Capture(player));
+            w.Write(mods.Length);
+            w.Write(mods);
+            w.Write(history);
+            Check(Protocol.Matches(snapshot, buffer.ToArray()), "Campaign snapshot changed wire format");
+        }
+    }
+
     void Refit()
     {
         Ok(Cargo.Set(Supply.Scrap, 31));
@@ -185,6 +204,7 @@ public sealed partial class Probe
                 if (Host)
                 {
                     Ok(Cargo.Set(Supply.Scrap, 8));
+                    CheckFleetBytes(GlobalSettings.GameState.ThePlayer);
                     var before = FleetOperations.State(GlobalSettings.GameState.ThePlayer);
                     var buy = new FleetEdit(FleetAction.Craft, 0, 0, nameof(CraftGeneratorMod));
                     Check(!FleetOperations.Apply(new[] { buy, buy }, before), "Accepted an unaffordable batch");

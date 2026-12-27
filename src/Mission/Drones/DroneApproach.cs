@@ -35,7 +35,7 @@ namespace CoopPlay
                     if (obj.GetComponent<LootItem>() is LootItem item && item != null)
                     {
                         task = Task.Gather;
-                        id = dungeon.LootItems == null ? -1 : Array.IndexOf(dungeon.LootItems, item);
+                        id = dungeon.LootItems == null ? -1 : FrameIndex<LootItem>.Find(dungeon.LootItems, item);
                     }
                     else
                     {
@@ -54,7 +54,7 @@ namespace CoopPlay
                     break;
                 case "pry":
                     task = Task.Pry;
-                    id = Array.IndexOf(dungeon.corridors, obj.GetComponent<Corridor>());
+                    id = FrameIndex<Corridor>.Find(dungeon.corridors, obj.GetComponent<Corridor>());
                     break;
                 case "tow":
                     var drone = obj.GetComponent<Drone>();

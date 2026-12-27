@@ -27,10 +27,12 @@ public sealed partial class Probe
             yield return AccessTools.Method(typeof(DeviceFrame), "WriteAll");
             yield return AccessTools.Method(typeof(EnemyFrame), "WriteAll");
             yield return AccessTools.Method(typeof(HazardFrame), "Write");
-            yield return AccessTools.Method(typeof(DuskersAPI.MissionCheckpoint), "Capture");
+            yield return typeof(DuskersAPI.MissionCheckpoint).GetMethod("CaptureTo") ??
+                AccessTools.Method(typeof(DuskersAPI.MissionCheckpoint), "Capture");
             yield return AccessTools.Method(typeof(GameSync), "ApplyState");
             yield return AccessTools.Method(typeof(MissionMemory), "Capture");
             yield return AccessTools.Method(typeof(Peer), "Write");
+            yield return AccessTools.Method(typeof(Peer), "WriteFrame");
             yield return AccessTools.Method(typeof(Protocol), "WriteRevision");
             yield return AccessTools.Method(typeof(WorldFrame), "Read");
             yield return AccessTools.Method(typeof(GameSync), "Update");

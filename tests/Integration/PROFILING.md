@@ -21,6 +21,39 @@ cover the whole game process. Sent bytes include all of that player's
 connections. These headless results measure local simulation and networking.
 Use a rendered game for frame rate and separate computers for live latency.
 
+## Protocol 29 comparison
+
+We compared CoopPlay 0.17.7 with DuskersAPI 2.0.2 against CoopPlay 0.17.8
+with DuskersAPI 2.1.0 on Windows. Each run used `--no-steam --fast --four
+--profile`, seed `610260618`, and a mission with six rooms and nine doors.
+Times are totals over 480 ticks. Guest ranges cover all three guests.
+
+| Measurement | Baseline 1 | Baseline 2 | Optimized 1 | Optimized 2 |
+| --- | ---: | ---: | ---: | ---: |
+| Map host `GameSync.CaptureFleet` (ms) | 102.55 | 86.73 | 48.12 | 64.39 |
+| Mission host `WorldFrame.Write` (ms) | 393.45 | 394.33 | 246.67 | 247.60 |
+| Mission host `Plugin.Update` (ms) | 943.12 | 859.38 | 666.17 | 671.67 |
+| Mission guest `Plugin.Update` (ms) | 761.47–769.60 | 624.20–665.90 | 520.58–567.27 | 592.04–641.17 |
+| Mission host bytes per tick | 1580.6 | 1492.8 | 1407.0 | 1549.0 |
+| Mission host collections | 1 | 1 | 0 | 0 |
+
+The host spent 37% less time writing mission frames and 41% less time
+capturing map fleet state on average. Compare the whole frame because
+`CaptureTo` includes encoding and the old `Capture` timer excluded `ToBytes`.
+The host sustained 39.5–40.1 Hz across both stages. No player resynced.
+Mission traffic varied between runs, with no clear bandwidth improvement.
+
+To isolate slot lookups, run the following from the CoopPlay root.
+
+```powershell
+dotnet run -c Release -p:TieredCompilation=false --project tests/NetworkTests.csproj -- --benchmark
+```
+
+Each sweep looks up every slot in a stable array of 6, 32, 256 or 512
+objects. Indexed sweeps include the refresh check. On .NET 10, scanning was
+faster at six slots and indexing was faster at the larger sizes. Use the
+game profile above to measure the combined changes on Unity's Mono runtime.
+
 ## Protocol 27 comparison
 
 The baseline was CoopPlay 0.17.0 (`111a4f1`). Both optimized runs used the same

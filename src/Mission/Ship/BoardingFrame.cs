@@ -58,7 +58,7 @@ namespace CoopPlay
             var port = ship == null ? null : ship.destinationAirlock ?? ship.CurrentAirlock;
             w.Write(port != null);
             if (port == null) return;
-            w.Write(Array.IndexOf(DungeonManager.Instance.corridors, port));
+            w.Write(FrameIndex<Corridor>.Find(DungeonManager.Instance.corridors, port));
             w.Write(port.LeadsIntoShip);
             w.Write(ship.isExecutingPandemicQuarantineObjective);
             if (ship.isExecutingPandemicQuarantineObjective)

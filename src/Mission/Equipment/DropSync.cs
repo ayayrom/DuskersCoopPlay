@@ -113,8 +113,8 @@ namespace CoopPlay
                 w.Write(gear?.Id ?? -1);
                 w.Write(gear?.drone?.DroneNumber ?? 0);
                 w.Write((int)item.ParentAppliedModifications);
-                w.Write(Array.IndexOf(dungeon.rooms, handle.Room?.Native));
-                w.Write(Array.IndexOf(dungeon.corridors, (item as ICombatTarget)?.CurrentCorridor));
+                w.Write(FrameIndex<Room>.Find(dungeon.rooms, handle.Room?.Native));
+                w.Write(FrameIndex<Corridor>.Find(dungeon.corridors, (item as ICombatTarget)?.CurrentCorridor));
                 w.Write(handle.Position.x);
                 w.Write(handle.Position.y);
                 w.Write(handle.Position.z);

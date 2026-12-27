@@ -64,8 +64,8 @@ namespace CoopPlay
             w.Write(d.InternalID);
             w.Write(d.DroneNumber);
             w.Text(d.DroneName);
-            w.Write(d.CurrentRoom == null ? -1 : Array.IndexOf(dungeon.rooms, d.CurrentRoom));
-            w.Write(d.CurrentCorridor == null ? -1 : Array.IndexOf(dungeon.corridors, d.CurrentCorridor));
+            w.Write(d.CurrentRoom == null ? -1 : FrameIndex<Room>.Find(dungeon.rooms, d.CurrentRoom));
+            w.Write(d.CurrentCorridor == null ? -1 : FrameIndex<Corridor>.Find(dungeon.corridors, d.CurrentCorridor));
             var position = d.Position;
             w.Write(position.x);
             w.Write(position.y);
@@ -147,7 +147,7 @@ namespace CoopPlay
                 w.Write(point.x); w.Write(point.y); w.Write(point.z);
                 w.Write(movement.x); w.Write(movement.y); w.Write(movement.z);
                 w.Write((float)distance.GetValue(d));
-                w.Write(Array.IndexOf(dungeon.corridors, d.airlockSuckingOut));
+                w.Write(FrameIndex<Corridor>.Find(dungeon.corridors, d.airlockSuckingOut));
             }
         }
 

@@ -30,8 +30,13 @@ namespace CoopPlay
         static readonly FieldInfo filling = AccessTools.Field(typeof(Room), "destructionTimer");
         static readonly FieldInfo fillDuration = AccessTools.Field(typeof(Room), "destructionTime");
         static readonly ActiveHazard[] empty = new ActiveHazard[0];
+        static readonly List<ActiveHazard> warnings = new List<ActiveHazard>();
         internal static ActiveHazard[] Active { get; private set; } = empty;
-        internal static void Clear() => Active = empty;
+        internal static void Clear()
+        {
+            warnings.Clear();
+            Active = empty;
+        }
         ActiveHazard[] records;
         internal static bool CloseDisabled => GlobalSettings.CrippledCommandList?.Contains("close") == true;
         bool lost, pending, shown, temporary, schematicFailed;
@@ -77,12 +82,12 @@ namespace CoopPlay
             if (ship.VideoSignalLost || ship.VideoSignalLostWarningShown)
                 Add(Danger.Signal, "Ship", (ship.VideoSignalLostWarningShown ?
                     ship.TimeOfNextVideoLoss : ship.TimeOfNextVideoRestore) - ship.TimePassed);
-            return list.ToArray();
+            return list.Count == 0 ? empty : list.ToArray();
         }
 
         internal static void Write(BinaryWriter w, DungeonInfo ship, RoomHandle[] rooms, DoorHandle[] doors)
         {
-            var warnings = new List<ActiveHazard>();
+            warnings.Clear();
             foreach (var e in Hazards.NativeEvents) PendingHazards.Describe(e, warnings, MissionControl.Seconds);
             w.Write(ship.TimeInMission);
             w.Write(ship.TimeOfNextVideoLoss);

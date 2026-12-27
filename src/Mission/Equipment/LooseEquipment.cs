@@ -49,7 +49,7 @@ namespace CoopPlay
                 bool valid = item != null && item.ThisUpgrade != null;
                 w.Write(valid);
                 if (!valid) continue;
-                WriteAt(w, item.transform, Array.IndexOf(dungeon.rooms, item.roomLocation), item.ThisUpgrade);
+                WriteAt(w, item.transform, FrameIndex<Room>.Find(dungeon.rooms, item.roomLocation), item.ThisUpgrade);
                 w.Write((int)item.ShipUpgradeStatus);
                 w.Write(item.CanBeTowed);
                 Discovery.Write(w, item.Found, item.WasScanned);

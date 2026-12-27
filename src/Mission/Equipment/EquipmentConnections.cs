@@ -91,7 +91,7 @@ namespace CoopPlay
         static void WriteList(BinaryWriter w, List<Room> rooms)
         {
             w.Size(rooms.Count, 256);
-            foreach (var room in rooms) w.Write(Array.IndexOf(DungeonManager.Instance.rooms, room));
+            foreach (var room in rooms) w.Write(FrameIndex<Room>.Find(DungeonManager.Instance.rooms, room));
         }
 
         static int[] ReadList(BinaryReader r)

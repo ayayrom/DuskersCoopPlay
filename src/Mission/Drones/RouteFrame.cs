@@ -60,7 +60,7 @@ namespace CoopPlay
                 }
             }
             if (target != null && target.Room != null)
-                route.Room = Array.IndexOf(DungeonManager.Instance.rooms, target.Room);
+                route.Room = FrameIndex<Room>.Find(DungeonManager.Instance.rooms, target.Room);
             return route;
         }
 

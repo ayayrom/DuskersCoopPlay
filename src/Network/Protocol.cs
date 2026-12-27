@@ -332,12 +332,30 @@ namespace CoopPlay
 
         public void Write(Packet type, Action<BinaryWriter> payload)
         {
+            Begin(type);
+            payload(writer);
+            Finish();
+        }
+
+        // Reuse the session's callback for every connection and tick.
+        public void WriteFrame(Packet type, Action<Peer, BinaryWriter, byte[]> publish, byte[] world)
+        {
+            Begin(type);
+            publish(this, writer, world);
+            Finish();
+        }
+
+        void Begin(Packet type)
+        {
             if (Busy) throw new InvalidOperationException("Send already in progress.");
             // A partial send owns this buffer until Flush has delivered its last byte.
             output.SetLength(0);
             writer.Write(0);
             writer.Write((byte)type);
-            payload(writer);
+        }
+
+        void Finish()
+        {
             if (output.Length > Protocol.MaxPacket + 4) throw new InvalidOperationException("Session packet too large.");
             output.Position = 0;
             writer.Write((int)output.Length - 4);

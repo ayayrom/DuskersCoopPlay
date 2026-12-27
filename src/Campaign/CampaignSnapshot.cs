@@ -17,45 +17,42 @@ namespace CoopPlay
         public FlightHistory Flights;
         public byte[] ModState;
 
-        public static byte[] Archive(GalaxyHistory.Cache galaxies)
+        public static byte[] Archive(GalaxyHistory.Cache galaxies, BinaryWriter data, byte[] previous)
         {
-            using (var raw = new MemoryStream())
-            using (var data = new BinaryWriter(raw))
+            var raw = (MemoryStream)data.BaseStream;
+            raw.SetLength(0);
+            data.Write(0); // Uncompressed length marker.
+            StarChart.Write(data);
+            GalaxyHistory.Write(data, galaxies);
+            CampaignJournal.Write(data);
+            FlightHistory.Write(data);
+            int length = (int)raw.Length - sizeof(int);
+            if (length > MaxArchive) throw new InvalidOperationException("Campaign history is too large.");
+            if (length < 128 * 1024) return Session.Freeze(raw, previous);
+            using (var packed = new MemoryStream())
+            using (var writer = new BinaryWriter(packed))
             {
-                StarChart.Write(data);
-                GalaxyHistory.Write(data, galaxies);
-                CampaignJournal.Write(data);
-                FlightHistory.Write(data);
-                if (raw.Length > MaxArchive) throw new InvalidOperationException("Campaign history is too large.");
-                using (var packed = new MemoryStream())
-                using (var writer = new BinaryWriter(packed))
-                {
-                    if (raw.Length < 128 * 1024)
-                    {
-                        writer.Write(0);
-                        writer.Write(raw.GetBuffer(), 0, (int)raw.Length);
-                        return packed.ToArray();
-                    }
-                    writer.Write((int)raw.Length);
-                    using (var zip = new DeflateStream(packed, CompressionMode.Compress, true))
-                        zip.Write(raw.GetBuffer(), 0, (int)raw.Length);
-                    return packed.ToArray();
-                }
+                writer.Write(length);
+                using (var zip = new DeflateStream(packed, CompressionMode.Compress, true))
+                    zip.Write(raw.GetBuffer(), sizeof(int), length);
+                return Session.Freeze(packed, previous);
             }
         }
 
-        public static byte[] Capture(LocalPlayer player, byte[] history)
+        // FleetOperations already captured the full fleet after its resource prefix.
+        // Publish a standalone immutable array only when a component changes.
+        internal static byte[] Capture(byte[] state, int fleetOffset, byte[] mods, byte[] history)
         {
-            using (var stream = new MemoryStream())
-            using (var w = new BinaryWriter(stream))
+            int size = state.Length - fleetOffset;
+            var snapshot = new byte[checked(size + sizeof(int) + mods.Length + history.Length)];
+            using (var w = new BinaryWriter(new MemoryStream(snapshot)))
             {
-                w.Write(FleetFrame.Capture(player));
-                var mods = Multiplayer.CaptureState();
+                w.Write(state, fleetOffset, size);
                 w.Write(mods.Length);
                 w.Write(mods);
                 w.Write(history);
-                return stream.ToArray();
             }
+            return snapshot;
         }
 
         public static CampaignSnapshot Read(BinaryReader reader)

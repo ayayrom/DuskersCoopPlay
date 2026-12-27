@@ -7,5 +7,6 @@
   <ItemGroup>
     <Compile Remove="Integration/**/*.cs" />
     <Compile Include="../src/Network/**/*.cs" LinkBase="Network" />
+    <Compile Include="../src/Sync/FrameIndex.cs" Link="FrameIndex.cs" />
   </ItemGroup>
 </Project>

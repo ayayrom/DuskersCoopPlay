@@ -21,7 +21,11 @@ namespace CoopPlay
         readonly CrewPanel crew = new CrewPanel();
         readonly GalaxyHistory.Cache galaxies = new GalaxyHistory.Cache();
         readonly BinaryWriter missionHistory = new BinaryWriter(new MemoryStream(8192));
+        readonly BinaryWriter campaignBuffer = new BinaryWriter(new MemoryStream());
+        readonly Action<int, PilotInput> applyOrder;
         CrewHighlights highlights;
+
+        internal GameSync() => applyOrder = (slot, input) => OrderExecution.Apply(game, slot, input);
 
         public void Render()
         {
@@ -45,7 +49,7 @@ namespace CoopPlay
                 if (room != null && room.IsVisible) room.Hide();
         }
         CampaignSnapshot pendingFleet;
-        byte[] published, history, fleetState;
+        byte[] published, publishedMods, history, fleetState;
         CrewNavigation navigation;
         int appliedRevision;
         byte[] appliedFleet = new byte[0];
@@ -171,6 +175,9 @@ namespace CoopPlay
             Presentation.ClearAlerts();
             HazardFrame.Clear();
             RoomEdges.Clear();
+            FrameIndex<Room>.Refresh(null);
+            FrameIndex<Corridor>.Refresh(null);
+            FrameIndex<LootItem>.Refresh(null);
             controls.Clear();
             Departure.Clear();
             Motion.Clear();
@@ -208,7 +215,10 @@ namespace CoopPlay
             primed = false;
             nextCheckpoint = 0;
             pendingFleet = null;
-            published = history = fleetState = null;
+            published = publishedMods = history = fleetState = null;
+            var scratch = (MemoryStream)campaignBuffer.BaseStream;
+            scratch.SetLength(0);
+            scratch.Capacity = 0;
             hostEdits = null;
             beforeHostEdit = null;
             fleetUpdates.Clear();
@@ -331,15 +341,18 @@ namespace CoopPlay
             if (!force && game.Epoch == fleetEpoch && now < nextFleet && fleetState != null &&
                 BitConverter.ToInt32(fleetState, 0) == player.Inventory.Scrap) return;
             nextFleet = now + 0.15f;
-            var state = FleetOperations.State(player);
-            bool changed = fleetState == null || !Protocol.Matches(fleetState, state);
+            var state = FleetOperations.State(player, campaignBuffer, fleetState, out int fleetOffset);
+            bool changed = state != fleetState;
+            bool archiveChanged = false;
             // A trade moves equipment between the fleet and the chart.
             // Commit both sides of the exchange in the same checkpoint.
             if (force || history == null || game.Epoch != fleetEpoch || now >= nextHistory ||
                 player.CurrentDockedDungeon is TradingPostInfo && (changed || CrewNavigation.Current == CrewView.Trading))
             {
                 nextHistory = now + 1;
-                history = CampaignSnapshot.Archive(galaxies);
+                var archive = CampaignSnapshot.Archive(galaxies, campaignBuffer, history);
+                archiveChanged = history != archive;
+                history = archive;
             }
             if (editor < 0) FinishHostEdits(state);
             if (changed)
@@ -348,20 +361,24 @@ namespace CoopPlay
                 game.FleetChanged(editor < 0 ? game.HostSlot : editor);
                 MapDisplay.Refresh();
             }
-            var bytes = CampaignSnapshot.Capture(player, history);
-            if (!force && now < nextCheckpoint && !changed && game.Epoch == fleetEpoch && published != null && Protocol.Matches(published, bytes)) return;
-            game.SetSnapshot(published = bytes);
+            // Mods can change independently of native inventory, even within one epoch.
+            var mods = Multiplayer.CaptureState();
+            if (published == null || changed || archiveChanged || !Protocol.Matches(publishedMods, mods))
+            {
+                published = CampaignSnapshot.Capture(state, fleetOffset, mods, history);
+                publishedMods = mods;
+            }
+            else if (!force && now < nextCheckpoint && game.Epoch == fleetEpoch) return;
+            game.SetSnapshot(published);
             nextCheckpoint = now + 3;
             if (!Travel.IsMoving && !Maps.Universe.IsInTravelMode &&
                 (game.Stage == Stage.Boarding || game.Stage == Stage.Map))
             {
-                using (var buffer = new MemoryStream())
-                using (var writer = new BinaryWriter(buffer))
-                {
-                    WorldFrame.Write(writer, Drops, true);
-                    if (buffer.Length > 1 && buffer.GetBuffer()[0] == (byte)game.Stage)
-                        game.SetCheckpoint(buffer.ToArray());
-                }
+                var buffer = (MemoryStream)campaignBuffer.BaseStream;
+                buffer.SetLength(0);
+                WorldFrame.Write(campaignBuffer, Drops, true);
+                if (buffer.Length > 1 && buffer.GetBuffer()[0] == (byte)game.Stage)
+                    game.SetCheckpoint(buffer.ToArray());
             }
             fleetEpoch = game.Epoch;
         }
@@ -577,7 +594,7 @@ namespace CoopPlay
                 try { Follow(game.Slot); }
                 finally { following = false; }
             }
-            else game.ApplyOrders((slot, input) => OrderExecution.Apply(game, slot, input));
+            else game.ApplyOrders(applyOrder);
             Departure.Tick(game);
             MissionLog.Tick(game);
             if (announcedPause != game.Synchronizing)

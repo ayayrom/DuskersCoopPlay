@@ -49,7 +49,7 @@ namespace CoopPlay
             w.Size(visits.Count, 256);
             foreach (var pair in visits)
             {
-                w.Write(Array.IndexOf(DungeonManager.Instance.rooms, pair.Key));
+                w.Write(FrameIndex<Room>.Find(DungeonManager.Instance.rooms, pair.Key));
                 w.Write(Time.time - pair.Value);
             }
             var path = (List<Waypoint>)route.GetValue(probe);
