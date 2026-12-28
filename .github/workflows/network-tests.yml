@@ -95,7 +95,7 @@ jobs:
     env:
       VERSION: ${{ needs.plan.outputs.version }}
       DUSKERS_GAME_DIR: ${{ github.workspace }}/BuildInputs/references
-      API_COMMIT: bc2946df70845f24b9e1b38bfc920fff74777dc4
+      API_COMMIT: 46037c0e9fb5f94d1eb0151eb6febe26683c1bd9
     steps:
       - name: Require the release environment inputs
         shell: bash
@@ -122,6 +122,16 @@ jobs:
           ref: ${{ github.sha }}
           path: CoopPlay
           persist-credentials: false
+      - name: Check the pinned API meets CoopPlay's minimum version
+        shell: pwsh
+        run: |
+          $api = [xml](Get-Content -Raw DuskersAPI/build/DuskersAPI.Version.props)
+          $mod = [xml](Get-Content -Raw CoopPlay/CoopPlay.csproj)
+          $pinned = [version]$api.Project.PropertyGroup.Version
+          $minimum = [version]$mod.Project.PropertyGroup.MinimumDuskersApiVersion
+          if ($pinned -lt $minimum) {
+            throw "API_COMMIT pins DuskersAPI $pinned. Update it to a commit providing $minimum or newer."
+          }
       - name: Fetch private compiler inputs
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
