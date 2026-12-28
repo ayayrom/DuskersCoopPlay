@@ -150,7 +150,8 @@ namespace CoopPlay
         public bool Connected => transport.Ready && Joined;
         void Connect(float now) => peers.Add(new Peer(transport.Connect(), now, true));
 
-        public bool ScriptedOpening { get; private set; }
+        public OpeningMode Opening { get; private set; }
+        public bool ScriptedOpening => Opening != OpeningMode.Procedural;
         // The start announcement can precede opening the host's save.
         internal int Difficulty { get; set; } = -1;
 
@@ -158,11 +159,11 @@ namespace CoopPlay
 
         static bool ReplacesUniverse(RunReset reset) => reset == RunReset.Universe || reset == RunReset.NewRun;
 
-        public void Start(int seed, bool scriptedOpening = false)
+        public void Start(int seed, OpeningMode opening = OpeningMode.Nursery)
         {
             if (!Hosting || !Connected || Started || seed <= 0) throw new InvalidOperationException("Only the host can start.");
             Seed = seed;
-            ScriptedOpening = scriptedOpening;
+            Opening = opening;
             nextWrite = 0;
         }
 
@@ -454,7 +455,10 @@ namespace CoopPlay
                 return;
             }
             int seed = r.ReadInt32(), tick = r.ReadInt32(), epoch = r.ReadInt32();
-            ScriptedOpening = r.ReadBoolean();
+            var opening = (OpeningMode)r.ReadByte();
+            if (opening > OpeningMode.Nursery || Started && opening != Opening)
+                throw new InvalidDataException("Invalid campaign opening.");
+            Opening = opening;
             Difficulty = r.ReadDifficulty();
             Stage stage = (Stage)r.ReadByte();
             int resetEpoch = r.ReadInt32();
@@ -570,7 +574,7 @@ namespace CoopPlay
             w.Write(Seed);
             w.Write(TickNumber);
             w.Write(Epoch);
-            w.Write(ScriptedOpening);
+            w.Write((byte)Opening);
             w.Write(Difficulty);
             w.Write((byte)Stage);
             w.Write(ResetEpoch);

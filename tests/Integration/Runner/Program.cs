@@ -267,10 +267,11 @@ void Play(string scenario, int seconds)
 if (args.Contains("--endurance")) Play("soak", 7500);
 else if (args.Contains("--collector") || args.Contains("--collector-breach") || args.Contains("--takeover") ||
     args.Contains("--takeover-opening") || args.Contains("--takeover-full") || args.Contains("--takeover-cancel") ||
-    args.Contains("--takeover-late"))
+    args.Contains("--takeover-late") || args.Contains("--takeover-legacy"))
 {
     var scenario = args.Contains("--collector") ? "collector" : args.Contains("--collector-breach") ? "collector-breach" :
-        args.Contains("--takeover-opening") ? "takeover-opening" : args.Contains("--takeover-full") ? "takeover-full" :
+        args.Contains("--takeover-opening") ? "takeover-opening" : args.Contains("--takeover-legacy") ? "takeover-legacy" :
+        args.Contains("--takeover-full") ? "takeover-full" :
         args.Contains("--takeover-cancel") ? "takeover-cancel" : args.Contains("--takeover-late") ? "takeover-late" : "takeover";
     Play(scenario, 240);
     // In two-player relay tests with a second handoff during extraction,

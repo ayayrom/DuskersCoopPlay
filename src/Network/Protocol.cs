@@ -6,10 +6,11 @@ using System.Text;
 namespace CoopPlay
 {
     internal enum Packet : byte { Challenge, Login, Rejected, Welcome, Lobby, World, Input }
+    internal enum OpeningMode : byte { Procedural, LegacyNursery, Nursery }
 
     internal static class Protocol
     {
-        public const int Version = 30;
+        public const int Version = 31;
         public const int MaxMissionData = 128 * 1024;
         public const int MaxExitData = 256 * 1024;
         public const int MaxWorld = 1024 * 1024;

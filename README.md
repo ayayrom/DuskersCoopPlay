@@ -37,7 +37,7 @@ LAN works independently of the online service. Use a trusted network because the
 
 ## Start playing
 
-The host can close or reopen the lobby with **O**. Once everyone's in, press **S** for a new campaign or **R** to resume the displayed save. Use **C** to switch saves.
+The host can close or reopen the lobby with **O**. Once everyone's in, press **S** to start a new campaign in the Nursery. Every new campaign starts with the four guided ships. Press **R** to resume the displayed save or **C** to switch saves. Older campaigns keep their original opening.
 
 New campaigns use upgrade history from games hosted on this computer, including completed campaigns. Under the default Duskers rules, you start with Motion until you use it, then Stealth until you use it. Interface is also guaranteed until first use. After that, Duskers rolls from discovered upgrades, so repeats are possible. Gather, Generator and Tow remain standard equipment. Solo saves and games you only joined stay separate.
 

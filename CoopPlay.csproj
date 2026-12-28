@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <TargetFramework>net35</TargetFramework>
-    <Version>0.17.14</Version>
+    <Version>0.17.15</Version>
     <MinimumDuskersApiVersion>2.2.0</MinimumDuskersApiVersion>
     <!-- The helper's self-contained runtime DLLs must never resolve as game references. -->
     <EnableDefaultItems>false</EnableDefaultItems>

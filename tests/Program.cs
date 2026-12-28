@@ -427,6 +427,7 @@ int settled = host.TickNumber;
 Pump(() => host.TickNumber >= settled + 85);
 Check(host.SendRate < steadyState.Length * 2, "Unchanged loading payload sent every tick");
 Check(guests.All(g => g.Seed == host.Seed), "Different universe seeds");
+Check(guests.All(g => g.Opening == OpeningMode.Nursery), "Different campaign openings");
 host.Cursors[0] = new CrewCursor(FocusKind.Map, 7384);
 first.Views[first.Slot] = CrewView.Drones;
 first.Cursors[first.Slot] = new CrewCursor(FocusKind.Drone, 3, 2);
@@ -767,7 +768,7 @@ Check(open.Chat.SequenceEqual(join.Chat) && join.Chat.Length == 2 &&
     "Missing mod warnings did not reach both players");
 Console.WriteLine("Open lobby and missing mod warnings passed.");
 
-foreach (int version in new[] { 9, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29 })
+foreach (int version in new[] { 9, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30 })
 {
     using var legacy = new TcpListener(IPAddress.Loopback, 0);
     legacy.Start();

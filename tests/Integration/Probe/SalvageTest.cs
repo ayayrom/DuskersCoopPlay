@@ -15,7 +15,9 @@ public sealed partial class Probe
     bool heardCollector, retiredVacuum;
     float stowedAt = -1;
     bool TakingOver => scenario.StartsWith("takeover", StringComparison.Ordinal);
-    bool ScriptedTakeover => scenario.StartsWith("takeover-opening", StringComparison.Ordinal);
+    bool LegacyTakeover => scenario.StartsWith("takeover-legacy", StringComparison.Ordinal);
+    bool ProceduralTakeover => scenario == "takeover" || scenario == "takeover-resume";
+    bool ScriptedTakeover => LegacyTakeover || scenario.StartsWith("takeover-opening", StringComparison.Ordinal);
     bool MissTakeover => scenario == "takeover-late" || ScriptedTakeover && simulateRelay;
     bool CancelTakeover => scenario == "takeover-cancel";
     bool CheckCapacity => CancelTakeover || scenario == "takeover-full";
@@ -25,14 +27,16 @@ public sealed partial class Probe
     bool ReopenHull => (Collecting || TakingOver) &&
         scenario.EndsWith("-resume", StringComparison.Ordinal);
 
-    // Reproduce the opening mode of a pre-0.15 save in a fresh test profile.
+    // Create old saves for the two compatibility scenarios. The normal
+    // Nursery test always starts through the unmodified lobby.
     [HarmonyPatch(typeof(CoopPlay.Session), nameof(CoopPlay.Session.Start))]
-    static class ScriptedStart
+    static class PreviousOpening
     {
-        static void Prefix(ref bool __1) => __1 = true;
+        internal static OpeningMode Mode;
+        static void Prefix(ref OpeningMode __1) => __1 = Mode;
     }
 
-    bool CheckOpening()
+    bool CheckOpening(string marker = "opening-backups")
     {
         var system = Maps.CurrentSystem;
         var ships = system.Dungeons;
@@ -55,7 +59,7 @@ public sealed partial class Probe
         string saved = string.Join("|", records.Concat(originals).OrderBy(k => k).Select(k => k + "/" +
             string.Join(",", UniverseSaveFile.GetGroupDataItems(k).OrderBy(f => f.Key)
                 .Select(f => f.Key + "=" + f.Value).ToArray())).ToArray());
-        return Together("opening-backups", UniverseSaveFile.Get("SYS_NURSERY", "SEED", 0) + "/" + saved);
+        return Together(marker, UniverseSaveFile.Get("SYS_NURSERY", "SEED", 0) + "/" + saved);
     }
 
     // Matching players after a host change can still mean that both

@@ -11,16 +11,29 @@ namespace CoopPlay
     {
         const string Marker = "hosted.txt";
         const string Completed = "completed.txt";
+        const string Procedural = "procedural.txt";
+        const string Nursery = "nursery.txt";
         public static string Root => Path.Combine(ModdedRun.RootDirectory, "CoopPlay");
         public string Folder { get; private set; }
         public int Seed { get; private set; }
-        public bool ScriptedOpening => !File.Exists(Path.Combine(Folder, "procedural.txt"));
+        public OpeningMode Opening { get; private set; }
         public DateTime Saved { get; private set; }
 
         public static void Record(string folder, int seed)
         {
             File.WriteAllText(Path.Combine(folder, Marker), seed.ToString(CultureInfo.InvariantCulture));
         }
+
+        // Pre-0.15 saves have no opening marker and require the old generator.
+        public static void RecordOpening(string folder, OpeningMode opening)
+        {
+            if (opening != OpeningMode.LegacyNursery)
+                File.WriteAllText(Path.Combine(folder, opening == OpeningMode.Nursery ? Nursery : Procedural), "1");
+        }
+
+        static OpeningMode ReadOpening(string folder) =>
+            File.Exists(Path.Combine(folder, Procedural)) ? OpeningMode.Procedural :
+            File.Exists(Path.Combine(folder, Nursery)) ? OpeningMode.Nursery : OpeningMode.LegacyNursery;
 
         public static void Finish(string folder) =>
             File.WriteAllText(Path.Combine(folder, Completed), DateTime.UtcNow.ToString("O", CultureInfo.InvariantCulture));
@@ -70,7 +83,9 @@ namespace CoopPlay
                 if (!Local(path)) return null;
             }
             if (new FileInfo(path).Length == 0) return null;
-            return new CampaignSlot { Folder = directory, Seed = seed, Saved = File.GetLastWriteTimeUtc(path) };
+            return new CampaignSlot {
+                Folder = directory, Seed = seed, Opening = ReadOpening(directory), Saved = File.GetLastWriteTimeUtc(path)
+            };
         }
 
         public static CampaignSlot[] List()

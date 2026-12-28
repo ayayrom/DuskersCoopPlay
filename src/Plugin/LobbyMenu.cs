@@ -129,7 +129,7 @@ namespace CoopPlay
                 var game = Owner.session;
                 if (game.Hosting)
                 {
-                    Row("[S]tart Game", KeyCode.S, "Start a new co-op campaign with the current players.", () => Owner.StartGame());
+                    Row("[S]tart Game", KeyCode.S, "Start a new co-op campaign in the Nursery.", () => Owner.StartGame());
                     var saves = CampaignSlot.List();
                     if (saves.Length > 0)
                     {

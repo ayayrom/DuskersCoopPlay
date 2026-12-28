@@ -158,7 +158,8 @@ namespace CoopPlay
         {
             if (session == null || !session.Hosting || !session.Connected || session.Started) return;
             resume = selected;
-            session.Start(selected?.Seed ?? Session.NewSeed(), selected?.ScriptedOpening == true);
+            if (selected == null) session.Start(Session.NewSeed());
+            else session.Start(selected.Seed, selected.Opening);
         }
 
         GameSync.MissionCheckpoint checkpoint;

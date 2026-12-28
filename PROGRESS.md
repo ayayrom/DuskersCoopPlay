@@ -1,8 +1,10 @@
 # CoopPlay — Multiplayer Progression Checklist
 
-### Development build (protocol 30)
+### Development build (protocol 31)
 
-Use CoopPlay 0.17.14 with DuskersAPI 2.2.0 and its matching profile patcher on every PC. Protocol 29 and earlier clients cannot join.
+Use CoopPlay 0.17.15 with DuskersAPI 2.2.0 and its matching profile patcher on every PC. Protocol 30 and earlier clients cannot join.
+
+- Every new campaign starts with the four guided Nursery ships. Resuming a save keeps the original opening and ship generation rules for the whole crew.
 
 - A guest gets a private refusal when the terminal is broken. Pending interface orders keep their exact action during recovery. Earlier clients could interpret a request to disconnect or list commands as an activation.
 
@@ -65,8 +67,8 @@ The integration runner launches separate game processes with isolated profiles. 
 | `--trade` | Buy and sell fuel and upgrades, check the guest's selection and test host-only purchasing through both the menu and the API. Compare stock and balances after reopening. |
 | `--difficulty` | Check the pause menu, start an easier universe and open a story target as a guest and as host. Compare two tied campaigns after a guest receives them in reverse order. Reload with a new guest. Compare story targets across all galaxies, the Top Campaigns report and changes to the rules during a mission. Add `--test-relay` to change hosts during that mission. |
 | `--video-repair` | Watch different drone cameras during static. Trigger both drone and schematic signal loss, recover the pictures, then have a guest repair each after extraction. Compare scrap, repair availability and the next failure times. |
-| `--takeover-opening` | Exchange the first scripted derelict. Compare the current opening and the original reset copy after a LAN reload or a missed swap using `--test-relay`. |
-| `--takeover` | Cancel the review, confirm a second attempt and compare the exchanged hulls, stored equipment owners, cargo and debrief. Reopen the save on LAN or transfer the host with `--test-relay`. |
+| `--takeover-opening`, `--takeover-legacy` | Compare the Nursery ships before exchanging the first derelict, after the exchange and after a LAN reload. The legacy test uses pre-0.15 generation rules. Add `--test-relay` to miss the swap during a host change. |
+| `--takeover` | Start with a procedural opening from an older version. Cancel the review, confirm a second attempt and compare the exchanged hulls, stored equipment owners, cargo and debrief. Reopen the save on LAN or transfer the host with `--test-relay`. |
 | `--takeover-late` | Disconnect through the swap. On LAN, change the guest's wear on one abandoned mount, fly to a second derelict, repeat the swap and reopen the save. Add `--four` to switch systems, trigger a scanner warning during travel and check both map selections. On the simulated relay, change hosts before the guest disconnects. |
 | `--takeover-full`, `--takeover-cancel` | Check both clocks during Fleet Full. Decline, inspect the old ship, then retry the swap or extract. Compare the fleet and each player's transfer record. Use `--takeover-full --test-relay` to transfer ownership during the mission and again during extraction. |
 | `--collector`, `--collector-breach` | Watch a guest's drone as it leaves through an airlock or a puncture with a wreck and two scrap. Force only the recovery roll. Retry the claim and compare supplies, drone identities and the reopened LAN save. The airlock run includes a probe, lure, stun charge, mine and trap. Add `--test-relay` to transfer ownership before recovery and during extraction. |

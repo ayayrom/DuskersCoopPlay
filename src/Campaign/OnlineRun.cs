@@ -108,7 +108,8 @@ namespace CoopPlay
                 // Pre-0.15 universes were generated without GAME_VER. Changing
                 // that also changes galaxy topology and breaks guest joins.
                 // Preserve their generator and repair legacy cargo limits separately.
-                if (NativePiloting.Game?.ScriptedOpening == true) GameSaveFile.Clear("GAME_VER");
+                var opening = NativePiloting.Game.Opening;
+                if (opening == OpeningMode.LegacyNursery) GameSaveFile.Clear("GAME_VER");
                 generation = Determinism.Begin(owner, seed);
                 if (resume != null)
                 {
@@ -123,13 +124,12 @@ namespace CoopPlay
                 GameSaveFile.Save("O_RIB", true);
                 GameSaveFile.Save("WS_NEVRVWD_TUT", true);
                 GameSaveFile.Save("VIEWED_TUT", true);
-                // Fresh profiles otherwise replay the fixed training ships even
-                // when each campaign has a different universe seed.
-                if (NativePiloting.Game?.ScriptedOpening != true)
+                // Guests keep the same generator marker in case they become host.
+                CampaignSlot.RecordOpening(directory, opening);
+                if (opening == OpeningMode.Procedural)
                 {
                     GameSaveFile.Save("NC", true);
                     GameSaveFile.Save("URESET", true);
-                    File.WriteAllText(Path.Combine(directory, "procedural.txt"), "1");
                 }
                 if (guest)
                 {

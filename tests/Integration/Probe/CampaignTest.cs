@@ -270,7 +270,6 @@ public sealed partial class Probe
                         "Expected a normal generated derelict");
                     var nursery = UniverseSaveFile.GetAllGroups("OBJN_", "P", "SYS_NURSERY")
                         .Select(key => UniverseSaveFile.Get(key, "EPIDX", -1)).OrderBy(n => n).ToArray();
-                    // Only legacy campaigns start in the scripted nursery.
                     // A procedural run must never save regular ships there.
                     Check((nursery.Length > 0) == Session.ScriptedOpening &&
                         nursery.SequenceEqual(Enumerable.Range(0, nursery.Length)),

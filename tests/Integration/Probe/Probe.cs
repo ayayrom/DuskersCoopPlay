@@ -83,7 +83,11 @@ public sealed partial class Probe : BaseUnityPlugin
                 return () => sharedMarker = data[0];
             });
         var hooks = new Harmony("test.coopplay.probe");
-        if (Host && ScriptedTakeover && !Resume) hooks.PatchAll(typeof(ScriptedStart));
+        if (Host && !Resume && (LegacyTakeover || ProceduralTakeover))
+        {
+            PreviousOpening.Mode = LegacyTakeover ? OpeningMode.LegacyNursery : OpeningMode.Procedural;
+            hooks.PatchAll(typeof(PreviousOpening));
+        }
         if ((scenario == "reset-resume" || scenario == "difficulty") && Host) hooks.PatchAll(typeof(ReplayReset));
         if (scenario == "map-reset" && index == 1) hooks.PatchAll(typeof(DelayFirstMap));
         if (scenario == "profile")
@@ -485,11 +489,14 @@ public sealed partial class Probe : BaseUnityPlugin
                     ModdedRun.ProfileDirectory.StartsWith(Path.Combine(ModdedRun.RootDirectory, "CoopPlay") +
                     Path.DirectorySeparatorChar), "Profile escaped");
                 Check(Determinism.Seed == Session.Seed && sharedMarker == 37, "Campaign seed or mod state not replicated");
-                Check(GameSaveFile.Get("GAME_VER", 0f) == (Session.ScriptedOpening ? 0f : GlobalSettings.Constants.GAME_VERSION),
-                    "Wrong generation rules for session");
+                float version = Session.Opening == OpeningMode.LegacyNursery ? 0f : GlobalSettings.Constants.GAME_VERSION;
+                Check(GameSaveFile.Get("GAME_VER", 0f) == version, "Wrong generation rules for session");
+                if (!Resume || ScriptedTakeover || ProceduralTakeover)
+                    Check(Session.Opening == (LegacyTakeover ? OpeningMode.LegacyNursery :
+                        ProceduralTakeover ? OpeningMode.Procedural : OpeningMode.Nursery), "Wrong campaign opening");
                 // Native startup still labels the first system a nursery. URESET
                 // controls whether it overwrites generated ships with tutorial data.
-                Check(Session.ScriptedOpening ? Resume || ScriptedTakeover :
+                Check(Session.ScriptedOpening ? !GameSaveFile.Get("URESET", false) || Resume :
                     GameSaveFile.Get("URESET", false) && GameSaveFile.Get("NC", false), "Unexpected opening mode");
                 foreach (var location in Maps.CurrentSystem.Dungeons)
                     if (location.DungeonType == DungeonTypeEnum.Derelict && location.Definition.Value != null &&
@@ -505,6 +512,7 @@ public sealed partial class Probe : BaseUnityPlugin
                 Check(online.Read("probe") != "offline", "Solo data visible online");
                 if (online.Read("probe") == null) online.Write("probe", "online");
                 string ship = Campaign.UniverseSeed + "/" + Maps.CurrentSystem.InternalId + "/" + Maps.SelectedShip.InternalId;
+                if (!Resume && (scenario == "lobby" || ScriptedTakeover) && !CheckOpening("initial-opening")) return;
                 if (scenario == "late" && Host && Session.StableMap) Mark("admit");
                 if (Session.Count != count || !Together("map", ship)) return;
                 if (scenario == "chat")
