@@ -30,13 +30,13 @@ namespace CoopPlay
             { "safety", Option.Safety }, { "confirm", Option.Confirm }
         };
 
-        static int RoomIndex(string word)
+        internal static int RoomIndex(string word)
         {
             var room = word == "home" ? World.BoardingRoom : World.FindRoom(word);
             return room == null ? -1 : Array.FindIndex(World.Rooms, r => r.Native == room.Native);
         }
 
-        static int DoorIndex(DoorHandle door) => door == null ? -1 :
+        internal static int DoorIndex(DoorHandle door) => door == null ? -1 :
             Array.FindIndex(World.Doors, d => d.Native == door.Native);
 
         internal static Drone Find(int number)
@@ -45,29 +45,6 @@ namespace CoopPlay
             return manager.dronesList.Find(d => d != null && d.DroneNumber == number) ??
                 manager.LootableDronesList.Find(d => d != null && d.DroneNumber == number);
         }
-
-        static bool HasUpgrade(DroneHandle drone, Order order)
-        {
-            var type = OrderExecution.Upgrade(order);
-            return type == DroneUpgradeType.Undefined || drone.Upgrade(type) != null ||
-                order == Order.Turret && drone.Upgrade(DroneUpgradeType.SwarmTurret) != null;
-        }
-
-        static int Operator(Order order)
-        {
-            if (Views.Mode == CameraMode.Drone) return NativePiloting.Selected?.Number ?? 0;
-            int only = 0;
-            foreach (var drone in World.Drones)
-            {
-                if (drone.Native.IsDead || !Fleet(drone.Number) || !HasUpgrade(drone, order)) continue;
-                if (only != 0) return 0;
-                only = drone.Number;
-            }
-            return only;
-        }
-
-        static bool Fleet(int number) => number >= 1 && number <= PilotTable.Drones;
-        static bool Slot(int number) => number >= 1 && number <= 4;
 
         static string Reroute(string[] words, List<PilotInput> requests)
         {
@@ -157,6 +134,16 @@ namespace CoopPlay
         {
             var words = (text ?? "").Trim().ToLowerInvariant().Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
             if (words.Length == 0) return null;
+
+            // Reject the entire line if even its last target is invalid.
+            var batch = new List<PilotInput>();
+            string error = ParseWords(words, session, batch);
+            if (error == null) requests.AddRange(batch);
+            return error;
+        }
+
+        static string ParseWords(string[] words, Session session, List<PilotInput> requests)
+        {
             string verb = words[0];
             if (!names.ContainsKey(verb) && World.FindDoor(verb) == null)
             {
@@ -187,34 +174,38 @@ namespace CoopPlay
             if (order == Order.Open || order == Order.Close || order == Order.Toggle || order == Order.Dock)
                 return Doors(order, words, firstDoor, requests);
 
-            if (order == Order.Swap && words.Length != 5) return SwapOrders.Parse(words, requests);
+            if (order == Order.Swap) return SwapOrders.Parse(words, requests);
             if (order == Order.Interface && words.Length >= 2 && words[1] == "list" &&
                 (words.Length == 2 && Views.Mode == CameraMode.Schematic || words.Length == 3 && words[2] == "all"))
                 return null; // Native local terminal directory.
+            return ParseArguments(order, words, session, requests);
+        }
+
+        static string ParseArguments(Order order, string[] words, Session session, List<PilotInput> requests)
+        {
             var numbers = new List<int>();
             string target = null;
             var option = Option.Default;
             for (int i = 1; i < words.Length; i++)
             {
                 string token = words[i];
-                // Native tow IDs can include spaces, for example Remote Power_2.
-                // Resolve the entire name locally before sending an equipment ID.
-                if (order == Order.Tow && target != null)
-                {
-                    target += " " + token;
-                    continue;
-                }
                 if (int.TryParse(token, out int value))
                 {
                     if (value < 1 || value > 1024) return "Invalid drone or slot number.";
                     numbers.Add(value);
                 }
-                else if (order == Order.Trap && "boom".StartsWith(token) && option == Option.Default)
+                else if (order == Order.Trap && "boom".StartsWith(token, StringComparison.Ordinal) && option == Option.Default)
                     option = Option.Detonate;
                 else if (options.TryGetValue(token, out var flag))
                 {
                     if (option != Option.Default) return "Specify one action.";
                     option = flag;
+                }
+                else if (order == Order.Tow)
+                {
+                    // Native equipment IDs can contain spaces, e.g. Remote Power_2.
+                    target = string.Join(" ", words, i, words.Length - i);
+                    break;
                 }
                 else if (target == null) target = token;
                 else return "Specify one target.";
@@ -226,152 +217,8 @@ namespace CoopPlay
                 option = Option.Pickup;
                 target = null;
             }
-            var input = new PilotInput { Command = order, Option = option };
-            if (target == "drop" && order >= Order.Sensor && order <= Order.Probe && option == Option.Default)
-                target = null;
-            if (order == Order.Repair && target != null)
-            {
-                if (target.Length > 32 || target.IndexOfAny(new[] { '|', '=', ':', '<', '>' }) >= 0)
-                    return "Invalid repair ID.";
-                input.RepairId = target;
-                target = null;
-            }
-            if (order == Order.Destruct)
-            {
-                int seconds = 3;
-                if (target != null && (!target.StartsWith("t") || !int.TryParse(target.Substring(1), out seconds) ||
-                    seconds < 1 || seconds > 60)) return "Use destruct [drone] t1 through t60.";
-                input.Target = seconds;
-                target = null;
-            }
-            if (order == Order.Solder)
-            {
-                input.Target = target == null ? -1 : DoorIndex(World.FindDoor(target));
-                if (input.Target < 0) return "Specify a door or airlock.";
-                target = null;
-            }
             if (order == Order.Transport) return TransportOrders.Parse(numbers, target, option, session, requests);
-            if (order == Order.Remote && target == null && option == Option.Default)
-                input.Option = Option.List;
-            else if (order == Order.Remote || order == Order.Cannon || order == Order.Overload ||
-                order == Order.Decontaminate)
-            {
-                input.Target = target == null ? -1 : RoomIndex(target);
-                if (input.Target < 0) return "Specify a known room.";
-                target = null;
-            }
-            if (order == Order.Swap)
-            {
-                if (numbers.Count != 4 || !Fleet(numbers[0]) || !Slot(numbers[1]) || !Slot(numbers[3]) ||
-                    option != Option.Default || target != null) return "Use swap [drone] [slot] [other drone] [slot].";
-                input.OrderDrone = numbers[0];
-                input.SourceSlot = numbers[1];
-                input.Target = numbers[2];
-                input.TargetSlot = numbers[3];
-                requests.Add(input);
-                return null;
-            }
-            if (order == Order.Loot)
-            {
-                if (numbers.Count < 1 || numbers.Count > 2 || option != Option.Default)
-                    return "Use loot [optional drone] [optional upgrade] [target drone].";
-                input.Target = numbers[numbers.Count - 1];
-                numbers.RemoveAt(numbers.Count - 1);
-                if (target != null)
-                {
-                    var source = Find(input.Target);
-                    if (source == null) return "Unknown salvage drone.";
-                    input.SourceSlot = source.Upgrades.FindIndex(u => u != null &&
-                        string.Equals(u.CommandValue, target, StringComparison.OrdinalIgnoreCase)) + 1;
-                    if (!Slot(input.SourceSlot)) return "Upgrade unavailable on that drone.";
-                    target = null;
-                }
-                else input.Option = Option.List;
-            }
-            if (order == Order.Tow)
-            {
-                if (numbers.Count == 2 || numbers.Count == 1 && (!Fleet(numbers[0]) || Find(numbers[0])?.IsDead == true))
-                {
-                    input.Target = numbers[numbers.Count - 1];
-                    numbers.RemoveAt(numbers.Count - 1);
-                }
-                if (target != null)
-                {
-                    if (input.Target != 0) return "Specify one tow target.";
-                    string name = target;
-                    var unit = DroneManager.Instance.LootableDronesList.Find(d => d != null &&
-                        string.Equals(d.DroneName, name, StringComparison.OrdinalIgnoreCase));
-                    if (unit != null) input.Target = unit.DroneNumber;
-                    else
-                    {
-                        var item = DungeonManager.Instance.ShipUpgrades.Find(u => u != null && u.ThisUpgrade != null &&
-                            (string.Equals(u.ThisUpgrade.Name, name, StringComparison.OrdinalIgnoreCase) ||
-                             string.Equals(u.TowId, name, StringComparison.OrdinalIgnoreCase)));
-                        if (item == null) return "Unknown tow target.";
-                        input.Command = Order.TowEquipment;
-                        input.Target = item.ThisUpgrade.Id;
-                    }
-                    target = null;
-                }
-            }
-            int destinationDrone = 0;
-            if (order == Order.Navigate && target == null && numbers.Count > 0)
-            {
-                if (numbers.Count > 1 || option == Option.All)
-                {
-                    destinationDrone = numbers[numbers.Count - 1];
-                    numbers.RemoveAt(numbers.Count - 1);
-                }
-                else if (Views.Mode == CameraMode.Drone) destinationDrone = NativePiloting.Selected?.Number ?? 0;
-                if (destinationDrone == 0) return "Specify a destination drone or room.";
-                var destination = Find(destinationDrone)?.CurrentRoom;
-                if (destination == null || numbers.Contains(destinationDrone)) return "Specify a different destination drone.";
-                input.Target = Array.FindIndex(World.Rooms, r => r.Native == destination);
-                if (input.Target < 0) return "Unknown destination room.";
-            }
-            else if (order == Order.Navigate || order == Order.Teleport || order == Order.Pry || order == Order.ShipScan && target != null)
-            {
-                if (target == null) return "Specify a destination.";
-                input.Target = order == Order.Pry ? -1 : RoomIndex(target);
-                if (input.Target < 0 && (order == Order.Navigate || order == Order.Pry))
-                {
-                    input.Target = DoorIndex(World.FindDoor(target));
-                    if (order == Order.Navigate) input.Command = Order.NavigateDoor;
-                }
-                if (input.Target < 0) return "Unknown room or door.";
-                target = null;
-            }
-            else if (order == Order.ShipScan) input.Option = Option.All;
-            if (target != null) return "Unexpected target.";
-            if (!input.NeedsDrone)
-            {
-                if (numbers.Count != 0) return "This command does not take a drone number.";
-                requests.Add(input);
-                return null;
-            }
-            bool multiple = order != Order.Tow && order != Order.Loot && order != Order.Destruct;
-            bool all = multiple && option == Option.All && order != Order.Gather && order != Order.Pickup && order != Order.Repair;
-            if (all || order == Order.Trap && option == Option.Detonate && numbers.Count == 0 && Views.Mode == CameraMode.Schematic)
-            {
-                if (numbers.Count > 0) return "Choose all or specific drones.";
-                foreach (var d in World.Drones)
-                    if (!d.Native.IsDead && d.Number != destinationDrone && HasUpgrade(d, order)) numbers.Add(d.Number);
-                if (all) input.Option = Option.Default;
-            }
-            else if (numbers.Count == 0) numbers.Add(Operator(order));
-            if (!multiple && numbers.Count > 1 || numbers.Count == 0 || numbers.Contains(0)) return "Specify a drone number.";
-            foreach (int drone in numbers)
-            {
-                if (!Fleet(drone) || requests.Exists(r => r.OrderDrone == drone)) return "Select a valid drone once.";
-                // Stock 'end' names all four slots, including empty ones.
-                if (numbers.Count > 1 && World.FindDrone(drone)?.Native.IsDead != false) continue;
-                input.OrderDrone = drone;
-                // A second destruct cancels immediately. Never let a stale cancel arm a new fuse.
-                if (order == Order.Destruct && option == Option.Default && Find(drone) is Drone unit &&
-                    DroneFrame.DestructTime(unit) > 0) input.Option = Option.Off;
-                requests.Add(input);
-            }
-            return requests.Count == 0 ? "No available drones." : null;
+            return OrderTargets.Parse(order, numbers, target, option, requests);
         }
     }
 }

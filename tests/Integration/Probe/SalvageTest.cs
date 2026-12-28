@@ -520,6 +520,13 @@ public sealed partial class Probe
                 if (World.IsLoaded || !Session.AllReady || Session.Stage != Stage.Map || Maps.SelectedShip == null) return;
                 if (Session.Hosting) Mark("landed");
                 if (Session.Count != count || Session.Reconnecting) return;
+                if (TransferExit)
+                {
+                    // The original host must be able to publish the new fleet
+                    // after giving up ownership and then taking it back.
+                    Check(Session.Hosting == Host, "Extraction did not return to the original host");
+                    if (!Together("repromoted-fleet", FleetKey())) return;
+                }
                 if (ScriptedTakeover && !CheckOpening()) return;
                 Check(MissionControl.Last?.Outcome == (Collecting || CancelTakeover ? MissionOutcome.Extracted : MissionOutcome.Commandeered),
                     "Unexpected debrief");

@@ -214,7 +214,7 @@ public sealed partial class Probe
         return true;
     }
 
-    static void CheckMountedScrap(LocalPlayer player)
+    void CheckMountedScrap(LocalPlayer player)
     {
         var original = FleetOperations.State(player);
         var drone = player.Drones.Find(member => member.NumberOfUpgradesInstalled() > 0);
@@ -232,13 +232,20 @@ public sealed partial class Probe
         Check(FleetOperations.Apply(new[] { edit }, full) &&
             !drone.Upgrades.Contains(gear) && Cargo.Count(InventoryTypeEnum.DroneUpgrade) == count &&
             Cargo.Get(Supply.Scrap) == 8 + value, "Mounted scrap required a spare cargo slot");
+        int resizes = 0;
+        using (GameActions.Before.Subscribe(probeMod, action =>
+        {
+            if (action.Name == "cargo.resize") resizes++;
+        }))
         using (var reader = new BinaryReader(new MemoryStream(original, false)))
         {
             var resources = ResourcesFrame.Read(reader);
             FleetFrame.Read(reader).Restore(player);
             resources.Apply(player);
+            player.Inventory.InitialRefresh();
         }
-        Check(Protocol.Matches(original, FleetOperations.State(player)), "Mounted scrap fixture changed the fleet");
+        Check(resizes == 0 && Protocol.Matches(original, FleetOperations.State(player)),
+            "Fleet restore issued a resize or lost the original capacity");
     }
 
     void FleetTest()
@@ -279,6 +286,9 @@ public sealed partial class Probe
                 }
                 else
                 {
+                    int limit = Cargo.Capacity;
+                    Check(Cargo.Resize(limit + 1).Status == ActionStatus.Cancelled && Cargo.Capacity == limit,
+                        "Guest could resize the host's cargo");
                     Session.FollowHost = true;
                     CrewNavigation.Toggle(Panel);
                     Check(!Session.FollowHost, "Follow locked the guest out of " + Panel);

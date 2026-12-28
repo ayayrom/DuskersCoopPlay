@@ -1,6 +1,6 @@
 # Duskers 1.205 command and upgrade coverage
 
-The development build uses protocol 29 and requires DuskersAPI 1.2.3 or newer. The
+The development build uses protocol 29 and requires DuskersAPI 2.2.0 or newer. The
 command coverage below identifies the builds on which it was recorded.
 
 The crew panel appears on the left of the system, galaxy and universe maps and below the ship specs during boarding. It shows each operator's screen. The arrow marks you and [H] marks the host.
@@ -15,7 +15,7 @@ When a drone touches a wall, everyone sees the same explored segments in the sch
 
 On the map, press F to follow the host or stop following. Closing a configuration window opened by Follow Host returns you to independent browsing.
 
-Use DuskersAPI 2.1.1 or newer on every PC for the game's workshop warnings. The guest confirms the queue before it reaches the host. You can scrap a mounted upgrade even when cargo is full.
+The guest confirms the game's workshop warnings before the queue reaches the host. You can scrap a mounted upgrade even when cargo is full. The host's cargo limit follows the fleet through resynchronization.
 
 When browsing independently, you can preview a scanned system without moving the crew's ship. The numbers on a guest's preview are provisional until the host opens that system.
 
@@ -55,7 +55,7 @@ The world probe checks command routing on both players against all 38 groups in 
 | help, clear, alias, info, status, time, degauss | Local display, alias editor and diagnostics | Private output checks |
 | a, d, toggle, open/close all, open/close r[x], open, close, openall, closeall | The host toggles each label in `d2 d3 d4` using its current state. Room lists such as `close r2 r3` count a shared door once. Closing a room seals its airlocks. Opening a room can open the docked airlock and skips doors exposed to vacuum. | World mixed door states and room routing, Terminal door and airlock |
 | flag | Shared room list or `flag clear`. Short forms from `flag c` through `flag clea` also clear all flags. | Systems, World |
-| navigate, nav, stop | Specify a room, door, home or another drone. `navigate 1 2 3` sends 1 and 2 to drone 3. In drone view, `navigate 2` calls 2 to the selected drone. | Terminal interrupted sequence, Aliases `begin`, `end`, abbreviated rendezvous and round trip |
+| navigate, nav, stop | Specify a room, door, `home` (also `h`, `ho` or `hom`) or another drone. `navigate 1 2 3` sends 1 and 2 to drone 3. In drone view, `navigate 2` calls 2 to the selected drone. | Terminal interrupted sequence, Aliases `begin`, `end`, abbreviated rendezvous and round trip |
 | dock | Shared airlock | Security redock |
 | generator, gather, pickup | Shared drone number, power on/off, gather list/all, pickup all | Terminal power and gathering, World fuel followed by scrap and a queued cargo list, Abilities pickup |
 | scan, motion, stealth, shield, sonic | Shared drone number and toggles where applicable | Abilities scan, activation and deactivation |
@@ -64,8 +64,8 @@ The world probe checks command routing on both players against all 38 groups in 
 | sensor, lure, probe, mine, trap, stun | Supports explicit `drop`, pickup by type and `trap boom`. In schematic view, unnumbered `trap boom` targets trap carriers subject to pilot permissions. | Equipment deployed six, recovered five and detonated a replacement trap. Native sensor retrieval always refuses |
 | repair | One eligible item is repaired directly. Multiple items produce a list. A repair ID selects one, and `repair all` checks available charges. | Legacy fixture listed two damaged upgrades, repaired one by ID and the remaining one with all |
 | teleport, pry | Shared room or adjacent door | Abilities teleport and Security pry |
-| tow | Use a drone number, wreck name or the full equipment ID, including spaces. For example, `tow 3 Remote Power_2` drives drone 3 to the module and attaches it. Use `tow 3 off` to release it. | Terminal drone tow, Security equipment tow and Gather Approach host transfer |
-| swap, loot | Use `swap` from drone view to open the local window, or supply upgrade names and an optional target. Guest selections send numbered slots for host validation. Loot accepts a salvage item name. | Terminal transfers, Aliases guest panel exchange and named reversal |
+| tow | Use a drone number, wreck name or equipment ID, including spaces. A unique prefix works in the pilot's room. For example, `tow 3 Remote Power_2` drives drone 3 to the module and attaches it. Use `tow 3 off` to release it. | Terminal drone tow, Security equipment tow and Gather Approach host transfer |
+| swap, loot | Use `swap` from drone view to open the local window, or supply upgrade names and an optional target. Guest selections send numbered slots for host validation. Loot accepts an upgrade name or a unique prefix such as `sca` for `scan`. | Terminal transfers, Aliases guest panel exchange and named reversal |
 | destruct | Shared drone and optional t1 through t60. Defaults to three seconds. Confirm before arming. Repeat while armed to cancel immediately. | Abilities compared arming, cancellation and a separate host detonation with matching casualties |
 | remote, power | Shared inlet room and optional on/off. Omit the room to list inlets | Abilities listing and on/off |
 | reroute | Shared inlet room plus status, destination rooms or signed changes | Abilities status, disconnect and reconnect with matching grids |

@@ -12,6 +12,21 @@ public sealed partial class Probe
     static int finalDays;
     static bool nativeDefeat;
     bool soloStarted;
+
+    static void CheckSoloFleet(LocalPlayer player)
+    {
+        var inventory = player.Inventory;
+        var before = FleetFrame.Capture(player);
+        bool refused = false;
+        using (var reader = new BinaryReader(new MemoryStream(before, false)))
+        {
+            var snapshot = FleetFrame.Read(reader);
+            try { snapshot.Restore(player); }
+            catch (InvalidOperationException) { refused = true; }
+        }
+        Check(refused && player.Inventory == inventory && Protocol.Matches(before, FleetFrame.Capture(player)),
+            "Session restore touched a solo fleet");
+    }
     string soloRoot;
     int originalSeed;
 
@@ -108,6 +123,7 @@ public sealed partial class Probe
             case 15:
                 if (Maps.SelectedShip == null || MissionLog.Reading || frames < 120) return;
                 Check(originalSeed == Campaign.UniverseSeed && !OnlineRun.Active, "Wrong solo universe");
+                CheckSoloFleet(GlobalSettings.GameState.ThePlayer);
                 GameSaveFile.Save("HNT_DISABLE", true);
                 Ok(Maps.SwitchTo(GalaxyMapState.StarSystems));
                 Ok(Maps.SwitchTo(GalaxyMapState.Dungeons));

@@ -24,6 +24,12 @@ public sealed partial class Probe
             Check(orders.Count == count && orders.TrueForAll(o => o.Command == expected), "Wrong routing for " + line);
             commands.Add(line.Split(' ')[0]);
         }
+        void Invalid(string line)
+        {
+            var orders = new List<PilotInput> { new PilotInput { Command = Order.Stop, OrderDrone = 1 } };
+            Check(OrderSyntax.Parse(line, Session, orders) != null && orders.Count == 1 &&
+                orders[0].Command == Order.Stop && orders[0].OrderDrone == 1, "Partial order for " + line);
+        }
 
         foreach (string local in new[] { "help", "clear", "alias", "info", "status", "time", "degauss", "list" })
         {
@@ -40,20 +46,41 @@ public sealed partial class Probe
         Shared("navigate all 2", Order.Navigate, 1); // Drone 3 was removed in the world scenario.
         Shared("navigate 1 2", Order.Navigate);
         Shared("nav 1 " + door.Label, Order.NavigateDoor);
+        int home = Array.FindIndex(World.Rooms, r => r.Native == World.BoardingRoom.Native);
+        foreach (var prefix in new[] { "h", "ho", "hom", "home" })
+        {
+            var batch = Parse("NAV 1 2 " + prefix);
+            Check(home >= 0 && batch.Count == 2 && batch[0].OrderDrone == 1 && batch[1].OrderDrone == 2 &&
+                batch.TrueForAll(o => o.Command == Order.Navigate && o.Target == home), "Home shortcut " + prefix);
+        }
+        foreach (var prefix in new[] { "b", "bo", "boo", "boom" })
+            Check(Parse("trap 1 " + prefix)[0].Option == Option.Detonate, "Detonation shortcut " + prefix);
         Shared("open all", Order.Open);
         Shared("close all", Order.Close);
+        Check(Parse("openall")[0].Option == Option.All && Parse("closeall")[0].Option == Option.All,
+            "Door group shortcuts");
         Shared("toggle d2 d3", Order.Toggle, 2);
         Shared("d2 d3", Order.Toggle, 2);
         Shared(World.DockedAirlock.Label, Order.Toggle);
         Shared("dock " + World.DockedAirlock.Label, Order.Dock);
-        var adjacent = new HashSet<int>();
+        var opening = new HashSet<int>();
+        var closing = new HashSet<int>();
         foreach (var room in door.Rooms)
             foreach (var d in room.Doors)
-                if (!d.IsAirlock) adjacent.Add(d.Native.GetInstanceID());
+            {
+                closing.Add(d.Native.GetInstanceID());
+                if (!d.ExposesVacuum) opening.Add(d.Native.GetInstanceID());
+            }
         string rooms = door.Rooms[0].Label + " " + door.Rooms[1].Label;
-        Shared("open " + rooms, Order.Open, adjacent.Count);
-        Shared("close " + rooms, Order.Close, adjacent.Count);
+        Shared("open " + rooms, Order.Open, opening.Count);
+        Shared("close " + rooms, Order.Close, closing.Count);
         Shared("flag " + rooms, Order.Flag, 2);
+        foreach (var line in new[] { "toggle d2 d2", "d2 d9999", "open d2 d3 confirm", "closeall d3",
+            "flag " + rooms + " r9999", "flag " + rooms + " " + door.Rooms[0].Label, "flag clear r1",
+            "motion 1 2 1", "motion 1 999", "navigate 1 1", "nav 1 hoax", "navigate all 1 r1",
+            "swap 1 0 2 1", "swap 1 1 1 2", "swap 1 1 2 5", "destruct 1 tbad", "destruct 1 2",
+            "loot 1 2 3", "tow 1 2 3", "transport 1 1 r1", "reroute r1 +r1", "trap 1 b off" })
+            Invalid(line);
         commands.UnionWith(new[] { "a", "d", "open/close all", "open/close r[x]" });
         Shared("swap 1 1 2 1", Order.Swap);
         Shared("transport 1 2", Order.Transport);

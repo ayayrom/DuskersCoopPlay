@@ -186,13 +186,18 @@ namespace CoopPlay
 
         public void Apply(LocalPlayer player)
         {
-            if (!OnlineRun.Active || !NavigationGuard.Applying || World.IsLoaded)
+            if (!NavigationGuard.Applying)
                 throw new InvalidOperationException("Fleet updates require a guest map.");
             Restore(player);
         }
 
         internal void Restore(LocalPlayer player)
         {
+            // Guest updates and host rollbacks both replace native save groups.
+            // Reject an expired session before touching the previous fleet.
+            if (!OnlineRun.Active || World.IsLoaded || !Cargo.Available ||
+                !ReferenceEquals(player, GlobalSettings.GameState.ThePlayer))
+                throw new InvalidOperationException("Fleet restoration requires the current session map.");
             UniverseSaveFile.BeginBatch();
             try
             {
@@ -257,12 +262,7 @@ namespace CoopPlay
                     player.Inventory.InsertItem(cargo[i].Create(), i);
                 player.Drones.Clear();
                 foreach (var member in crew) player.Drones.Add(member.Restore());
-                // DuskersAPI reloads the saved override during InitialRefresh.
-                // A previous fleet's limit must not replace the incoming one.
-                const string capacityKey = "DUSKERSAPI_CAPACITY";
-                if (UniverseSaveFile.Get(capacityKey, -1) != capacity)
-                    UniverseSaveFile.Save(capacityKey, capacity);
-                player.Inventory.InitialRefresh();
+                CampaignContent.RefreshCargo();
                 FleetFocus.RebindTrade();
             }
             finally { UniverseSaveFile.EndBatch(); }

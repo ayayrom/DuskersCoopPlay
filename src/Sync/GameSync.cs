@@ -21,7 +21,7 @@ namespace CoopPlay
         readonly CrewPanel crew = new CrewPanel();
         readonly GalaxyHistory.Cache galaxies = new GalaxyHistory.Cache();
         readonly BinaryWriter missionHistory = new BinaryWriter(new MemoryStream(8192));
-        readonly BinaryWriter campaignBuffer = new BinaryWriter(new MemoryStream());
+        BinaryWriter campaignBuffer;
         readonly Action<int, PilotInput> applyOrder;
         CrewHighlights highlights;
 
@@ -78,6 +78,9 @@ namespace CoopPlay
             navigation = new CrewNavigation();
             if (!Guest)
             {
+                // A former host can be promoted again. Unity's Mono cannot
+                // grow a MemoryStream after its capacity was reset to zero.
+                campaignBuffer = new BinaryWriter(new MemoryStream());
                 game.ExecuteFleet = ExecuteFleet;
                 game.PrepareLaunch = () =>
                 {
@@ -216,9 +219,8 @@ namespace CoopPlay
             nextCheckpoint = 0;
             pendingFleet = null;
             published = publishedMods = history = fleetState = null;
-            var scratch = (MemoryStream)campaignBuffer.BaseStream;
-            scratch.SetLength(0);
-            scratch.Capacity = 0;
+            campaignBuffer?.Close();
+            campaignBuffer = null;
             hostEdits = null;
             beforeHostEdit = null;
             fleetUpdates.Clear();

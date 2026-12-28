@@ -2,7 +2,7 @@
 
 ### Development build (protocol 29)
 
-Use CoopPlay 0.17.11 with DuskersAPI 2.1.1 and its matching profile patcher on every PC. Protocol 28 and earlier clients cannot join.
+Use CoopPlay 0.17.13 with DuskersAPI 2.2.0 and its matching profile patcher on every PC. Protocol 28 and earlier clients cannot join.
 
 - The host still checks idle map checkpoints every three seconds. Once every guest confirms the same campaign and map, the host can skip up to three identical repeats. Edits, recovery requests, boarding and travel keep their normal updates.
 - A host without native Deflate support can send larger campaign histories in the existing uncompressed format when the complete snapshot fits the 512 KiB limit.

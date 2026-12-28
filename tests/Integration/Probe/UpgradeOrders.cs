@@ -185,6 +185,12 @@ public sealed partial class Probe
                         u.roomLocation == World.BoardingRoom.Native && u.ThisUpgrade?.UpgradeType == ShipUpgradeType.RemotePower);
                     if (hardware == null || !hardware.CanBeTowed || World.FindDrone(1).Upgrade(DroneUpgradeType.Interface) == null ||
                         Array.Exists(World.Drones, d => d.Number != 1 && d.Upgrade(DroneUpgradeType.Interface) != null)) return;
+                    var abbreviated = new List<PilotInput>();
+                    string towError = OrderSyntax.Parse("tow 3 Remote P", Session, abbreviated);
+                    Check(towError == null &&
+                        abbreviated.Count == 1 && abbreviated[0].Command == Order.TowEquipment &&
+                        abbreviated[0].Target == hardware.ThisUpgrade.Id,
+                        "Abbreviated equipment tow ID " + hardware.TowId + " " + towError);
                     if (Host)
                     {
                         Ok(terminal.Room.SetPower(true));

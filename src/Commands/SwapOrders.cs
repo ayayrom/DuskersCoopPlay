@@ -10,15 +10,28 @@ namespace CoopPlay
         static readonly System.Reflection.MethodInfo targetDrone =
             AccessTools.Method(typeof(SwapDroneCommandHandler), "GetTargetDrone");
 
-        static int Slot(Drone drone, string name)
+        internal static int Slot(Drone drone, string name)
         {
             if (name == null) return drone.Upgrades.FindIndex(u => u == null);
             if (!drone.ParseStringAsUpgrade(name, out var type, out _)) return -1;
             return drone.Upgrades.FindIndex(u => u != null && u.Definition.Type == type);
         }
 
+        static string ParseSlots(string[] words, List<PilotInput> requests)
+        {
+            if (!int.TryParse(words[1], out int left) || left < 1 || left > PilotTable.Drones ||
+                !int.TryParse(words[2], out int from) || from < 1 || from > 4 ||
+                !int.TryParse(words[3], out int right) || right < 1 || right > 1024 || right == left ||
+                !int.TryParse(words[4], out int to) || to < 1 || to > 4)
+                return "Use swap [drone] [slot] [other drone] [slot].";
+            requests.Add(new PilotInput { Command = Order.Swap, OrderDrone = left,
+                SourceSlot = from, Target = right, TargetSlot = to });
+            return null;
+        }
+
         public static string Parse(string[] words, List<PilotInput> requests)
         {
+            if (words.Length == 5) return ParseSlots(words, requests);
             var left = NativePiloting.Selected?.Native;
             if (Views.Mode != CameraMode.Drone || left == null) return "Select a drone to swap upgrades.";
             var numbers = new List<int>();

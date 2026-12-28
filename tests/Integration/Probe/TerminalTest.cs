@@ -577,6 +577,10 @@ public sealed partial class Probe
                 break;
             case 19:
                 if (!three.Native.IsDead || !Together("victim")) return;
+                var namedTow = new List<PilotInput>();
+                Check(OrderSyntax.Parse("tow 2 " + three.Native.DroneName, Session, namedTow) == null &&
+                    namedTow.Count == 1 && namedTow[0].Command == Order.Tow && namedTow[0].Target == 3,
+                    "Cannot target a disabled fleet drone by name");
                 if (pilot) Issue("tow 2 3");
                 Next();
                 break;
@@ -593,7 +597,7 @@ public sealed partial class Probe
                 break;
             case 22:
                 if (!AllObserved("freed", two.Native.Upgrades[1] == null)) return;
-                if (pilot) Issue("loot 2 scan 3");
+                if (pilot) Issue("loot 2 sca 3");
                 Next();
                 break;
             case 23:
