@@ -1,8 +1,10 @@
 # CoopPlay — Multiplayer Progression Checklist
 
-### Development build (protocol 29)
+### Development build (protocol 30)
 
-Use CoopPlay 0.17.13 with DuskersAPI 2.2.0 and its matching profile patcher on every PC. Protocol 28 and earlier clients cannot join.
+Use CoopPlay 0.17.14 with DuskersAPI 2.2.0 and its matching profile patcher on every PC. Protocol 29 and earlier clients cannot join.
+
+- A guest gets a private refusal when the terminal is broken. Pending interface orders keep their exact action during recovery. Earlier clients could interpret a request to disconnect or list commands as an activation.
 
 - The host still checks idle map checkpoints every three seconds. Once every guest confirms the same campaign and map, the host can skip up to three identical repeats. Edits, recovery requests, boarding and travel keep their normal updates.
 - A host without native Deflate support can send larger campaign histories in the existing uncompressed format when the complete snapshot fits the 512 KiB limit.
@@ -75,7 +77,8 @@ The integration runner launches separate game processes with isolated profiles. 
 | `--world` | Check doorway markers, both outline panels and label colors in both cameras. Compare power, damage, pressure, salvage and interrupted gathering. Restore an old corridor discovery and check for a spurious flash. |
 | `--gather-approach`, `--gather-pump` | Transfer ownership during the approach or pumping. During the approach, a second drone must finish towing the requested module without another order. |
 | `--combat --test-relay`, `--migration` | Hold a guest update during combat. Check attack targets, swarm membership, projectiles, commands and a stopped drone's heading after a transfer. |
-| `--security`, `--redock` | Compare door and corridor power at the new airlock. Transfer control during arrival and compare the bay and its contents at the new airlock and on return. The default redocking seed is 32711. |
+| `--security` | Restore all four interface actions. Check the private refusal at a broken terminal and retry after repair. Check equipment names, defense fire and redocking. |
+| `--redock` | Compare door and corridor power at the new airlock. Transfer control during arrival and compare the bay and its contents at the new airlock and on return. The default redocking seed is 32711. |
 | `--campaign`, `--resume`, `--ending` | Compare mission reports, campaign statistics, equipment, the reopened save and each player's return to solo play. |
 
 ### Previous changes through 0.17.3 (protocol 28)

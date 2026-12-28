@@ -71,6 +71,8 @@ public sealed partial class Probe
     }
 
     readonly List<string> abilities = new List<string>();
+    int ExpectedRejections => index != 1 ? 0 :
+        scenario == "abilities" ? (int)Order.Flag : scenario == "security" ? 1 : 0;
     int tested;
     bool heardInterface, heardTeleport, heardDock, heardPry, heardTransport, heardDestruct;
     static int explosions;
@@ -185,18 +187,14 @@ public sealed partial class Probe
                         u.roomLocation == World.BoardingRoom.Native && u.ThisUpgrade?.UpgradeType == ShipUpgradeType.RemotePower);
                     if (hardware == null || !hardware.CanBeTowed || World.FindDrone(1).Upgrade(DroneUpgradeType.Interface) == null ||
                         Array.Exists(World.Drones, d => d.Number != 1 && d.Upgrade(DroneUpgradeType.Interface) != null)) return;
-                    var abbreviated = new List<PilotInput>();
-                    string towError = OrderSyntax.Parse("tow 3 Remote P", Session, abbreviated);
-                    Check(towError == null &&
-                        abbreviated.Count == 1 && abbreviated[0].Command == Order.TowEquipment &&
-                        abbreviated[0].Target == hardware.ThisUpgrade.Id,
-                        "Abbreviated equipment tow ID " + hardware.TowId + " " + towError);
+                    CheckTowNames(hardware);
                     if (Host)
                     {
                         Ok(terminal.Room.SetPower(true));
                         Ok(terminal.Configure(TerminalFeatures.Defense | TerminalFeatures.ShipScan | TerminalFeatures.Survey));
                         Ok(gun.Room.SetPower(true));
                         var operatorDrone = World.FindDrone(1).Native;
+                        CheckInterfaceApproaches(operatorDrone, (DungeonTerminal)terminal.Native);
                         operatorDrone.MoveToPosition(terminal.Native.transform.position);
                         operatorDrone.CurrentRoom = terminal.Room.Native;
                         var pry = World.FindDrone(2).Native;
@@ -271,7 +269,8 @@ public sealed partial class Probe
                 step = weak ? 9 : 12;
                 break;
             case 9:
-                int expected = scenario == "abilities" && index == 1 ? (int)Order.Flag : 0;
+                if (scenario == "security" && !CheckBrokenInterface()) return;
+                int expected = ExpectedRejections;
                 if (!Seen("private", index))
                 {
                     if (denied < expected || scenario == "decontaminate" && !isolated.IsContaminated) return;
@@ -300,8 +299,7 @@ public sealed partial class Probe
                 if (scenario == "abilities") heardTeleport |= World.FindDrone(2).Native.teleportSound.isPlaying;
                 if (scenario == "transport") heardTransport |= World.FindDrone(1).Native.transportSound.isPlaying;
                 if (scenario == "security") heardPry |= World.FindDrone(2).Native.prySound.isPlaying;
-                int baseline = scenario == "abilities" && index == 1 ? (int)Order.Flag : 0;
-                Check(denied == baseline, "Rejected valid order " + abilities[tested]);
+                Check(denied == ExpectedRejections, "Rejected valid order " + abilities[tested]);
                 int reply = scenario == "security" ? tested + 1 : tested; // int expands to navigate and interface.
                 if (results.Count <= reply || !Together("order-" + tested, results[reply])) return;
                 if (scenario == "abilities" && abilities[tested].StartsWith("reroute ") &&

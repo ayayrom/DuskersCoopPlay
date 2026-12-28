@@ -39,6 +39,46 @@ public sealed partial class Probe
         return module;
     }
 
+    void CheckTowNames(ShipUpgradeInGameObject hardware)
+    {
+        var orders = new List<PilotInput>();
+        void Expect(string target, ShipUpgradeInGameObject match)
+        {
+            orders.Clear();
+            string error = OrderSyntax.Parse("tow 3 " + target, Session, orders);
+            if (match == null)
+                Check(error != null && orders.Count == 0, "Ambiguous tow ID " + target);
+            else
+                Check(error == null && orders.Count == 1 && orders[0].Command == Order.TowEquipment &&
+                    orders[0].Target == match.ThisUpgrade.Id, "Wrong equipment tow ID " + target + " " + error);
+        }
+
+        Expect("Remote P", hardware);
+        // The full ID of one module can itself be a prefix of another.
+        var items = DungeonManager.Instance.ShipUpgrades;
+        var other = Instantiate(ResourceManager.ShipUpgradeObjectPrefab).GetComponent<ShipUpgradeInGameObject>();
+        try
+        {
+            other.ThisUpgrade = ShipUpgradeFactory.CreateUpgrade(ShipUpgradeType.RemotePower, hardware.ThisUpgrade.Id * 10 + 1);
+            other.roomLocation = hardware.roomLocation;
+            other.ShipUpgradeStatus = ShipUpgradeInGameObject.ShipUpgradeStatusEnum.Loose;
+            other.CanBeTowed = true;
+            foreach (int position in new[] { 0, items.Count })
+            {
+                items.Insert(position, other);
+                Expect("Remote P", null);
+                Expect(hardware.TowId, hardware);
+                Expect(other.TowId, other);
+                items.Remove(other);
+            }
+        }
+        finally
+        {
+            items.Remove(other);
+            Destroy(other.gameObject);
+        }
+    }
+
     bool PrepareSharedItem()
     {
         var bag = Equipment.Current;

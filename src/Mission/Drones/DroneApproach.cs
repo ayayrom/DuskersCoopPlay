@@ -17,13 +17,20 @@ namespace CoopPlay
         static readonly FieldInfo command = AccessTools.Field(typeof(StateMoveToAndExecuteCommand), "_commandToExecute");
         Task task;
         int target;
-        bool pickup, all, enable;
+        bool pickup, all;
+        // The previous enable byte used 0 for the bare command and 1 for on.
+        // A restored list or off request must never activate the terminal.
+        enum InterfaceMode : byte { Default, On, Off, List }
+        InterfaceMode terminal;
+
+        internal static ExecutedCommand PendingCommand(DroneBrain brain) =>
+            brain == null ? null : (ExecutedCommand)command.GetValue(brain.StateMoveToAndExecuteCommand);
 
         internal bool IsGatherApproach => task == Task.Gather || task == Task.Pump;
 
         void CaptureApproach(DroneBrain brain, GameObject obj)
         {
-            var pending = (ExecutedCommand)command.GetValue(brain.StateMoveToAndExecuteCommand);
+            var pending = PendingCommand(brain);
             var dungeon = DungeonManager.Instance;
             int id = -1;
             switch (pending?.Command?.CommandNameLower)
@@ -49,7 +56,9 @@ namespace CoopPlay
                     break;
                 case "interface":
                     task = Task.Interface;
-                    enable = pending.Arguments?.Contains("on") == true;
+                    if (pending.Arguments?.Contains("on") == true) terminal = InterfaceMode.On;
+                    else if (pending.Arguments?.Contains("off") == true) terminal = InterfaceMode.Off;
+                    else if (pending.Arguments?.Contains("list") == true) terminal = InterfaceMode.List;
                     id = DeviceFrame.Index(obj.GetComponent<DungeonTerminal>());
                     break;
                 case "pry":
@@ -76,7 +85,7 @@ namespace CoopPlay
             w.Write(target);
             w.Write(pickup);
             w.Write(all);
-            w.Write(enable);
+            w.Write((byte)(task == Task.Interface ? terminal : InterfaceMode.Default));
         }
 
         void ReadApproach(BinaryReader r)
@@ -85,7 +94,9 @@ namespace CoopPlay
             target = r.Range(0, 4095);
             pickup = r.ReadBoolean();
             all = r.ReadBoolean();
-            enable = r.ReadBoolean();
+            terminal = (InterfaceMode)r.ReadByte();
+            if (terminal > InterfaceMode.List || task != Task.Interface && terminal != InterfaceMode.Default)
+                throw new InvalidDataException("Invalid interface action.");
         }
 
         bool ResumeApproach(Drone drone)
@@ -116,7 +127,7 @@ namespace CoopPlay
                     break;
                 case Task.Interface:
                     name = "interface";
-                    if (enable) args.Add("on");
+                    if (terminal != InterfaceMode.Default) args.Add(terminal.ToString().ToLowerInvariant());
                     obj = (DeviceFrame.At(target) as DungeonTerminal)?.gameObject;
                     break;
                 case Task.Pry:

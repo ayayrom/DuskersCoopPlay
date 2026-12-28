@@ -1,6 +1,6 @@
 # Duskers 1.205 command and upgrade coverage
 
-The development build uses protocol 29 and requires DuskersAPI 2.2.0 or newer. The
+The development build uses protocol 30 and requires DuskersAPI 2.2.0 or newer. The
 command coverage below identifies the builds on which it was recorded.
 
 The crew panel appears on the left of the system, galaxy and universe maps and below the ship specs during boarding. It shows each operator's screen. The arrow marks you and [H] marks the host.
@@ -60,7 +60,7 @@ The world probe checks command routing on both players against all 38 groups in 
 | generator, gather, pickup | Shared drone number, power on/off, gather list/all, pickup all | Terminal power and gathering, World fuel followed by scrap and a queued cargo list, Abilities pickup |
 | scan, motion, stealth, shield, sonic | Shared drone number and toggles where applicable | Abilities scan, activation and deactivation |
 | turret | Shared on, off or safety. Brute or legacy swarm turret | Terminal brute turret and Legacy swarm turret on/off |
-| interface, shipscan, defense, survey | Shared interface, room scan, defenses and survey | Security |
+| interface, shipscan, defense, survey | Shared interface, room scan, defenses and survey. A broken terminal reports its refusal to the issuing player. Pending interface orders retain `on`, `off` or `list` through a host change. | Security |
 | sensor, lure, probe, mine, trap, stun | Supports explicit `drop`, pickup by type and `trap boom`. In schematic view, unnumbered `trap boom` targets trap carriers subject to pilot permissions. | Equipment deployed six, recovered five and detonated a replacement trap. Native sensor retrieval always refuses |
 | repair | One eligible item is repaired directly. Multiple items produce a list. A repair ID selects one, and `repair all` checks available charges. | Legacy fixture listed two damaged upgrades, repaired one by ID and the remaining one with all |
 | teleport, pry | Shared room or adjacent door | Abilities teleport and Security pry |

@@ -455,7 +455,8 @@ namespace CoopPlay
                 new List<int>(), name + (arguments.Count > 0 ? " " + parameter : ""));
             item.ExecuteCommand(command, false);
             if (command.RequestConfirmation) return ActionResult.Reject("Ask the host to confirm this operation.");
-            return command.Handled ? ActionResult.Success : invalid;
+            if (!command.Handled) return invalid;
+            return item is InterfaceUpgrade link ? InterfaceOrders.Result(link, command, parameter) : ActionResult.Success;
         }
 
         static ActionResult Tow(PilotInput input, DroneHandle drone, BaseDroneUpgrade item)
