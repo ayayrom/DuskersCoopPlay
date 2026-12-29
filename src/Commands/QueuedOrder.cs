@@ -135,7 +135,7 @@ namespace CoopPlay
             {
                 var drone = __instance.drone;
                 __state = false;
-                if (NativePiloting.Game?.Hosting == false || Authority.Replica || drone == null) return;
+                if (NativePiloting.Game?.Hosting != true || Authority.Replica || drone == null) return;
                 // Steering, timing out or starting another route leaves the
                 // pump approach flag set. The native gatherer then waits forever.
                 if (___isNavigatingToFuelPump && !drone.isPumpingFuel && drone.brain?.CurrentState != "MoveAndExecuteCommand")
@@ -152,55 +152,17 @@ namespace CoopPlay
                 if (!__state) return;
                 var drone = __instance.drone;
                 if (drone == null || Gathering(drone) || busy(drone)) return;
-                var pending = queue(drone);
-                if (NativePiloting.Game == null ? pending.Count != 0 : pending.Exists(command => command is QueuedOrder))
-                    drone.ArrivedAtDestination();
+                if (queue(drone).Exists(command => command is QueuedOrder)) drone.ArrivedAtDestination();
             }
         }
 
-        // In solo play ExecuteCommandAfterState replays the chain at the pump
-        // and at each pile. Native dispatch clears isGatheringLoot even before
-        // checking whether to queue, then rejects navigation during pumping.
-        static bool SoloCommand(Drone drone, ExecutedCommand command, bool chained, out bool gatherAll)
+        static bool Prefix(Drone __instance, ExecutedCommand __0)
         {
-            gatherAll = false;
-            if (command?.GetType() != typeof(ExecutedCommand) || command.Command == null || drone.IsDead ||
-                command.DroneNumbers?.Count > 0 && command.Command.CommandTarget != ConsoleCommandTarget.OtherDrone)
-                return true;
-
-            string name = command.Command.CommandNameLower;
-            if (chained && Gathering(drone))
-            {
-                if (drone.QueryAvailableCommands().Exists(c => c?.CommandNameLower == name))
-                {
-                    queue(drone).Add(new ExecutedCommand(command));
-                    command.Handled = command.Queued = true;
-                }
-                return false;
-            }
-
-            // The gatherer clears the shared argument list during dispatch.
-            var args = command.Arguments;
-            gatherAll = !drone.isPumpingFuel && (name == "gather" || name == "pickup") &&
-                args?.Count > 0 && string.Equals(args[args.Count - 1], "all", System.StringComparison.OrdinalIgnoreCase);
-            return true;
-        }
-
-        static bool Prefix(Drone __instance, ExecutedCommand __0, bool __1, out bool __state)
-        {
-            __state = false;
-            if (!(__0 is QueuedOrder next))
-                return NativePiloting.Game != null || SoloCommand(__instance, __0, __1, out __state);
+            if (!(__0 is QueuedOrder next)) return true;
             if (next.game == NativePiloting.Game && __instance.DroneNumber == next.input.OrderDrone &&
                 next.game.CanApplyOrder(next.slot, next.input))
                 OrderExecution.Apply(next.game, next.slot, next.input);
             return false;
-        }
-
-        static void Postfix(Drone __instance, ExecutedCommand __0, bool __state)
-        {
-            if (__state && __0.Handled && !__0.Queued)
-                EquipmentState.KeepGathering(__instance.GetUpgrade(DroneUpgradeType.Gatherer));
         }
     }
 }
