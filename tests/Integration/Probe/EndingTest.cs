@@ -11,7 +11,7 @@ public sealed partial class Probe
     static string finalReport, finalStatistics;
     static int finalDays;
     static bool nativeDefeat;
-    bool soloStarted;
+    bool soloStarted, soloMoveRejected;
 
     static void CheckSoloFleet(LocalPlayer player)
     {
@@ -29,6 +29,53 @@ public sealed partial class Probe
     }
     string soloRoot;
     int originalSeed;
+
+    static void PrepareSoloPump()
+    {
+        var board = new ShipBoard();
+        board.Room("bay", 4, 4, 7, 7);
+        board.Passage("start", "bay", BoardSide.Left, 2, start: true);
+        board.Place("power", BoardKind.PowerInlet, "bay", 5, 5);
+        board.Place("pump", BoardKind.FuelAccess, "bay", 6, 7);
+        Ok(Boards.Apply(Maps.SelectedShip, board));
+    }
+
+    void StartSoloGather(DroneHandle worker)
+    {
+        var room = World.Rooms.Single(r => !r.IsBoardingVessel);
+        Ok(room.Discover());
+        Ok(room.SetExplored(true));
+        var hatch = room.Doors.Single(d => d.IsAirlock);
+        if (hatch.State == DoorState.Closed) Ok(hatch.Open());
+        pump = room.ItemsOfType<FuelAccess>().Single();
+        pump.Scanned();
+        pump.countPropulsionFuel = 1;
+        pump.countJumpFuel = 1;
+        worker.Native.CurrentRoom = room.Native;
+        worker.Native.MoveToPosition(Host ? room.Center + Vector3.right * 2 : pump.transform.position);
+        scrapBefore = worker.Scrap;
+        Ok(MissionControl.SetSpeed(2));
+        Terminal.Output.Subscribe(probeMod, line => soloMoveRejected |= line.Text.Contains("gathering fuel - cannot move"));
+        Ok(Terminal.Execute(Host ? "gather 1 all; navigate 1 r1" : "gather 1; navigate 1 r1"));
+    }
+
+    bool SoloGatherReturned()
+    {
+        Check(!soloMoveRejected, "Queued navigation ran during fuel collection");
+        var worker = World.FindDrone(1);
+        if (worker.IsPumpingFuel && !sawPump)
+        {
+            sawPump = true;
+            // The pile becomes visible only after the gather command starts.
+            Ok(Loot.Place(worker.Room, worker.Room.Center + Vector3.right, out firstPile));
+        }
+        if (worker.IsPumpingFuel) firstPile.Native.Scanned();
+        if (!sawPump || worker.Room?.IsBoardingVessel != true) return false;
+        Check(!worker.IsPumpingFuel && !worker.IsGathering && worker.PropulsionFuel == 1 && worker.JumpFuel == 1 &&
+            worker.Scrap == scrapBefore + (Host ? 1 : 0), "Solo gather returned with incorrect cargo");
+        Log("Solo gather finished and queued navigation returned drone 1 to the ship");
+        return true;
+    }
 
     // Continue the three-mission campaign through an actual fleet loss.
     // No call to InitiateGameOver or a synthetic campaign rule in the probe.
@@ -127,6 +174,7 @@ public sealed partial class Probe
                 GameSaveFile.Save("HNT_DISABLE", true);
                 Ok(Maps.SwitchTo(GalaxyMapState.StarSystems));
                 Ok(Maps.SwitchTo(GalaxyMapState.Dungeons));
+                if (scenario == "offline") PrepareSoloPump();
                 Ok(Boarding.Open());
                 Next();
                 break;
@@ -168,10 +216,12 @@ public sealed partial class Probe
                 Check(drone.Health < health, "Damage cancelled offline");
                 Ok(MissionControl.Pause());
                 Ok(MissionControl.Resume());
+                if (scenario == "offline") StartSoloGather(drone);
                 Next();
                 break;
             case 18:
                 if (MissionControl.IsPaused || frames < 80) return;
+                if (scenario == "offline" && !SoloGatherReturned()) return;
                 var action = MissionControl.Extract();
                 if (!action.Succeeded && !Dialogs.Visible) action = MissionControl.Extract();
                 Check(DungeonManager.Instance.IsExiting, "Solo extraction blocked " + action.Reason);
