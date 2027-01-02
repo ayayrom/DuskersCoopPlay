@@ -34,29 +34,38 @@ namespace CoopPlay
             {
                 string id = reader.GameName(128);
                 if (id.Length == 0 || result.mods.ContainsKey(id)) throw new InvalidDataException("Invalid plugin identifier.");
-                result.mods.Add(id, reader.Text());
+                string value = reader.Text();
+                if (value.IndexOf('/') < 1) throw new InvalidDataException("Invalid plugin version.");
+                result.mods.Add(id, value);
             }
             return result;
         }
 
+        // Only the first separator is unambiguous. Base64 content hashes can contain slashes.
+        static string VersionOf(string value) => value.Substring(0, value.IndexOf('/'));
+
         internal string Rejection(Compatibility guest)
         {
-            if (Game != guest.Game) return "Duskers version mismatch. Host uses " + Protocol.Line(Game);
-            if (Api != guest.Api) return "DuskersAPI version mismatch. Host uses " + Protocol.Line(Api);
             foreach (var entry in mods)
-                if (guest.mods.TryGetValue(entry.Key, out var value) && value != entry.Value)
-                    return "Different version, content or settings for " + Protocol.Line(entry.Key);
+                if (guest.mods.TryGetValue(entry.Key, out var value) && value != entry.Value &&
+                    VersionOf(value) == VersionOf(entry.Value))
+                    return "Different content or settings for " + Protocol.Line(entry.Key);
             return null;
         }
 
-        // Keep each side's warning to one chat line, even for a full manifest.
-        internal string MissingFrom(Compatibility other)
+        internal string MissingFrom(Compatibility other) => ModList(id => !other.mods.ContainsKey(id));
+
+        internal string DifferentVersions(Compatibility other) => ModList(id =>
+            other.mods.TryGetValue(id, out var value) && VersionOf(value) != VersionOf(mods[id]));
+
+        // Keep each warning to one chat line, even for a full manifest.
+        string ModList(Func<string, bool> include)
         {
             string list = null;
             int omitted = 0;
             foreach (string id in mods.Keys)
             {
-                if (other.mods.ContainsKey(id)) continue;
+                if (!include(id)) continue;
                 string name = Protocol.Line(id);
                 if (list == null) list = name;
                 else if (list.Length + 2 + name.Length <= 100) list += ", " + name;

@@ -95,7 +95,9 @@ foreach (var difference in new[] { "Game", "Api", "Version", "Content", "Setting
         actual.Add("example", difference == "Version" ? "2" : "1", difference == "Content" ? "other" : "hash",
             difference == "Settings" ? "other" : "setting", false);
     actual.Add("hud", "1", "hash", "", true);
-    Check((required.Rejection(actual) == null) == (difference is "Missing" or "None"), "Manifest " + difference);
+    Check((required.Rejection(actual) != null) == (difference is "Content" or "Settings"), "Manifest " + difference);
+    Check(required.DifferentVersions(actual) == (difference == "Version" ? "example" : null),
+        "Unexpected version warning for " + difference);
     Check(required.MissingFrom(actual) == (difference == "Missing" ? "example" : null) &&
         actual.MissingFrom(required) == null, "Unexpected mod warning for " + difference);
 }
@@ -396,7 +398,7 @@ host.Manifest.Add("example.missing", "1", "content", "config", false);
 host.Manifest.Add("example.game", "2", "content", "config", false);
 using (var incompatible = Join("Incompatible"))
 {
-    incompatible.Manifest.Add("example.game", "1", "content", "config", false);
+    incompatible.Manifest.Add("example.game", "2", "other", "config", false);
     try { Pump(() => false); }
     catch (IOException e) when (e.Message.Contains("example.game")) { }
     Check(!incompatible.Joined && host.Chat.Length == 0, "Missing mod masked a conflict or warned before admission");
@@ -753,7 +755,13 @@ using var open = new Session(true, ip, port, "Host", "", 0);
 using var join = new Session(false, ip, port, "Guest", "", 0);
 open.Manifest.Add("host.mod", "1", "content", "", false);
 open.Manifest.Add("another.mod", "1", "content", "", false);
-for (int i = 0; i < 128; i++)
+open.Manifest.Game = "1.205";
+join.Manifest.Game = "1.204";
+open.Manifest.Api = "2.2.2";
+join.Manifest.Api = "2.2.0";
+open.Manifest.Add("shared.mod", "2", "a/b", "", false);
+join.Manifest.Add("shared.mod", "1", "c/d", "", false);
+for (int i = 0; i < 127; i++)
     join.Manifest.Add("guest.mod." + i.ToString("D3") + new string('x', 115), "1", "content", "", false);
 for (int i = 0; i < 300 && !join.Joined; i++)
 {
@@ -762,13 +770,16 @@ for (int i = 0; i < 300 && !join.Joined; i++)
     Thread.Sleep(1);
 }
 Check(join.Joined && !join.Locked && join.Count == 2, "Open lobby failed");
-Check(open.Chat.SequenceEqual(join.Chat) && join.Chat.Length == 2 &&
-    join.Chat[0] == "[Warning] Guest is missing host.mod, another.mod" &&
-    join.Chat[1].StartsWith("[Warning] Host is missing guest.mod.") && join.Chat[1].EndsWith("and 127 more used by Guest"),
-    "Missing mod warnings did not reach both players");
-Console.WriteLine("Open lobby and missing mod warnings passed.");
+Check(open.Chat.SequenceEqual(join.Chat) && join.Chat.Length == 5 &&
+    join.Chat[0] == "[Warning] Duskers version mismatch with Guest. Host uses 1.205" &&
+    join.Chat[1] == "[Warning] DuskersAPI version mismatch with Guest. Host uses 2.2.2" &&
+    join.Chat[2] == "[Warning] Guest has different mod versions: shared.mod" &&
+    join.Chat[3] == "[Warning] Guest is missing host.mod, another.mod" &&
+    join.Chat[4].StartsWith("[Warning] Host is missing guest.mod.") && join.Chat[4].EndsWith("and 126 more used by Guest"),
+    "Compatibility warnings did not reach both players");
+Console.WriteLine("Open lobby and compatibility warnings passed.");
 
-foreach (int version in new[] { 9, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30 })
+foreach (int version in new[] { 9, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, Protocol.Version, Protocol.Version + 1 })
 {
     using var legacy = new TcpListener(IPAddress.Loopback, 0);
     legacy.Start();
@@ -781,15 +792,20 @@ foreach (int version in new[] { 9, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 2
     legacyWriter.Write(version);
     legacyWriter.Write(new byte[32]);
     legacyWriter.Flush();
-    bool mismatch = false;
-    for (int i = 1; !mismatch && i < 200; i++)
+    var notices = new List<string>();
+    current.ChatReceived += notices.Add;
+    for (int i = 1; connection.Available < 5 && i < 200; i++)
     {
-        try { current.Tick(i / 100f, () => default, null, null); }
-        catch (IOException error) when (error.Message.Contains("Different CoopPlay versions")) { mismatch = true; }
+        current.Tick(i / 100f, () => default, null, null);
         Thread.Sleep(1);
     }
-    Check(mismatch && !current.Joined, "Old protocol was accepted or failed silently");
-    Console.WriteLine($"Explicit protocol {version} mismatch passed.");
+    using var login = new BinaryReader(connection.GetStream());
+    Check(connection.Available >= 5 && login.ReadInt32() > 1 && login.ReadByte() == (byte)Packet.Login,
+        "Protocol version blocked login");
+    Check(version == Protocol.Version ? notices.Count == 0 :
+        notices.Count == 1 && notices[0].StartsWith("[Warning] CoopPlay protocol mismatch") &&
+        notices[0].Contains("Host uses " + version + ","), "Incorrect protocol warning");
+    Console.WriteLine($"Protocol {version} login passed.");
 }
 
 sealed class PartialLink : ILink

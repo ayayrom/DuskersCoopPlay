@@ -337,6 +337,12 @@ namespace CoopPlay
             p.Write(Packet.Welcome, w => { w.Write((byte)slot); w.Write(states[slot].Key); w.Write((byte)HostSlot); w.Write(Generation); });
             if (!returning)
             {
+                if (Manifest.Game != manifest.Game)
+                    RecordChat(++chatId, "[Warning] Duskers version mismatch with " + name + ". Host uses " + Protocol.Line(Manifest.Game));
+                if (Manifest.Api != manifest.Api)
+                    RecordChat(++chatId, "[Warning] DuskersAPI version mismatch with " + name + ". Host uses " + Protocol.Line(Manifest.Api));
+                string versions = Manifest.DifferentVersions(manifest);
+                if (versions != null) RecordChat(++chatId, "[Warning] " + name + " has different mod versions: " + versions);
                 string guestMissing = Manifest.MissingFrom(manifest);
                 string hostMissing = manifest.MissingFrom(Manifest);
                 if (guestMissing != null) RecordChat(++chatId, "[Warning] " + name + " is missing " + guestMissing);
@@ -403,7 +409,11 @@ namespace CoopPlay
             }
             if (type == Packet.Challenge && p.Challenge == null && !p.Busy)
             {
-                if (r.ReadInt32() != Protocol.Version) throw new IOException("Different CoopPlay versions.");
+                int version = r.ReadInt32();
+                // Only the guest sees the challenge. Keep this notice outside the host's chat sequence.
+                if (version != Protocol.Version)
+                    ChatReceived?.Invoke("[Warning] CoopPlay protocol mismatch. Host uses " + version +
+                        ", you use " + Protocol.Version + ". Play may be out of sync.");
                 p.Challenge = r.ReadBytes(32);
                 bool returning = Started && key != null;
                 byte[] proof = returning ? Protocol.Proof(key, p.Challenge, player) :
